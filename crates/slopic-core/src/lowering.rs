@@ -343,6 +343,16 @@ pub fn is_pointer_like(ty: &Type) -> bool {
     )
 }
 
+/// Whether a borrow of this type is the word itself rather than the address of
+/// the slot holding it, with the module's enum layouts in hand (`D-140`).
+///
+/// A fieldless enum is a machine word whose borrow is its slot's address, not a
+/// pointer-like handle, so every stage that holds the module asks this rather
+/// than [`is_pointer_like`], which has no module and cannot tell the two apart.
+pub fn is_pointer_like_in(module: &MirModule, ty: &Type) -> bool {
+    is_pointer_like(ty) && !is_fieldless_enum(module, ty)
+}
+
 /// The width of one machine access, for the narrow loads and stores a raw
 /// pointer reaches memory through (`D-067`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -517,7 +527,7 @@ pub fn address_taken(module: &MirModule, function: &MirFunction) -> Vec<bool> {
                 let scalar = function
                     .locals
                     .get(*src)
-                    .is_some_and(|local| !is_pointer_like(&local.ty));
+                    .is_some_and(|local| !is_pointer_like_in(module, &local.ty));
                 if scalar {
                     pin(*src);
                 }
@@ -699,14 +709,7 @@ pub fn builtin(
                 "get" => true,
                 _ => matches!(
                     result,
-                    Type::Ref { inner, .. } if matches!(
-                        inner.as_ref(),
-                        Type::String
-                            | Type::List(_)
-                            | Type::Array { .. }
-                            | Type::Slice(_)
-                            | Type::Named(_)
-                    )
+                    Type::Ref { inner, .. } if is_pointer_like_in(module, inner)
                 ),
             };
             if dereference {
@@ -1071,5 +1074,84 @@ mod tests {
         assert_eq!(function_symbol("a:b", true), "sl_test_613a62");
         assert_eq!(struct_drop_symbol("a:b"), "sl_drop_struct_613a62");
         assert_eq!(enum_clone_symbol("a:b"), "sl_clone_enum_613a62");
+    }
+
+    fn module_with_fieldless() -> MirModule {
+        let mut module = module();
+        module.enums.push(MirEnum {
+            name: "Form".into(),
+            variants: vec![
+                MirVariant {
+                    name: "A".into(),
+                    tag: 0,
+                    fields: Vec::new(),
+                },
+                MirVariant {
+                    name: "B".into(),
+                    tag: 1,
+                    fields: Vec::new(),
+                },
+            ],
+            emit: true,
+            fieldless: true,
+        });
+        module
+    }
+
+    /// A fieldless enum is `Named`, so the module-blind question says it is
+    /// pointer-like; the module-aware one knows its layout is a single word
+    /// (`D-140`).
+    #[test]
+    fn a_fieldless_enum_is_not_pointer_like_in_its_module() {
+        let module = module_with_fieldless();
+        let form = Type::Named("Form".into());
+        let option = Type::Named("Option".into());
+        assert!(is_pointer_like(&form));
+        assert!(!is_pointer_like_in(&module, &form));
+        assert!(is_pointer_like_in(&module, &option));
+    }
+
+    /// `get-ref` yields the slot's address for a scalar element and the
+    /// element's pointer for a pointer-like one, so a list of a fieldless enum
+    /// must not be dereferenced (`D-140`).
+    #[test]
+    fn get_ref_keeps_the_slot_of_a_fieldless_enum() {
+        let module = module_with_fieldless();
+        let form = Type::Named("Form".into());
+        let option = Type::Named("Option".into());
+        let borrowed = |inner: &Type| Type::Ref {
+            mutable: false,
+            inner: Box::new(inner.clone()),
+        };
+        let list = |element: &Type| Type::Ref {
+            mutable: false,
+            inner: Box::new(Type::List(Box::new(element.clone()))),
+        };
+        let steps = builtin(
+            &module,
+            0,
+            "get-ref",
+            &[1, 2],
+            &[list(&form), Type::I64],
+            &borrowed(&form),
+        )
+        .unwrap();
+        assert_eq!(
+            steps,
+            vec![Step::Invoke {
+                arguments: vec![Argument::Value(1), Argument::Value(2)],
+                tail: Tail::Call("sl_rt_list_get".into()),
+            }]
+        );
+        let steps = builtin(
+            &module,
+            0,
+            "get-ref",
+            &[1, 2],
+            &[list(&option), Type::I64],
+            &borrowed(&option),
+        )
+        .unwrap();
+        assert!(steps.contains(&Step::Load), "{steps:?}");
     }
 }

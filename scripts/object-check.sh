@@ -54,6 +54,11 @@ programs=(
   # `insert` and `delete` store into a map they were lent, which is the one
   # store in this compiler that is not part of building an aggregate.
   "tests/projects/pass/maps/src/main.slp"
+  # A fieldless enum is a word in a slot, so borrowing one takes its slot's
+  # address and matching or cloning it through that borrow loads the tag
+  # (`D-140`): the same `lea`, `mov` and `add` the assemblers had, now beside a
+  # direct borrow of a fieldless local rather than only a scalar field.
+  "tests/projects/pass/fieldless-enums/src/main.slp"
   # The largest single addition to this corpus so far (`D-106`): a remainder,
   # six bitwise operations, two shifts and four comparisons, on both widths.
   # Nine of those encodings neither backend had ever emitted, and the AArch64
