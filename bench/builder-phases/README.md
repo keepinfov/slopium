@@ -4,6 +4,10 @@ These diagnostics accompany issue #153. The original `string-builder` kernels
 remain unchanged and are built and checked alongside the probes. No timing
 threshold is added to correctness CI.
 
+The final landed-source comparison on `baabc36`, including the direct
+original-to-final run and goal disposition, is in
+[the 2026-12-14 report](../2026-12-14-builder-final.md).
+
 The [2026-10-26 baseline](2026-10-26.md) records measured phase shares,
 profiling/allocation evidence and numerical goals for the next changes.
 
