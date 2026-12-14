@@ -4,7 +4,9 @@ use serde::Deserialize;
 use slopic_core::ast::{
     build_program, Annotation, AnnotationArg, Expr, ExprKind, Pattern, PatternKind, Program,
 };
-use slopic_core::codegen::{Environment, DEFAULT_TARGET, TARGETS};
+use slopic_core::codegen::{
+    default_cc_for_host, Environment, DEFAULT_TARGET, HOST_ARCHITECTURE, TARGETS,
+};
 use slopic_core::diagnostic::CompileResult;
 use slopic_core::syntax::{
     format_source, parse_lossless, FormatOptions, SyntaxElement, SyntaxKind, SyntaxNode,
@@ -3217,17 +3219,13 @@ fn cc_for(project: &Project, target: &str, override_cc: Option<String>) -> Strin
                 .and_then(|config| config.cc.clone())
         })
         .or_else(|| project.config.toolchain.cc.clone())
-        // A target's own default rather than a bare `cc`: the host driver
-        // would accept the assembly and quietly produce host objects that
-        // fail only at link time, with a message about the wrong
-        // architecture rather than about the missing cross toolchain.
-        .unwrap_or_else(|| {
-            TARGETS
-                .iter()
-                .find(|spec| spec.triple == target)
-                .map(|spec| spec.default_cc.to_owned())
-                .unwrap_or_else(|| "cc".into())
-        })
+        // The target's default for this host rather than a bare `cc`: the
+        // host driver would accept foreign assembly and quietly produce
+        // objects that fail only at link time, with a message about the wrong
+        // architecture rather than about the missing cross toolchain. On a
+        // matching architecture the bare driver is already right, including
+        // for the freestanding target.
+        .unwrap_or_else(|| default_cc_for_host(target, HOST_ARCHITECTURE))
 }
 
 #[derive(Clone, Copy)]

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use slopic_core::codegen::X86_64_LINUX_GNU;
 use slopic_core::{compile_to_hir, CompileOptions};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,8 +34,14 @@ fn compile_fail_fixtures_match_codes_spans_and_rendering() {
             .file_name()
             .expect("fixture has a name")
             .to_string_lossy();
-        let diagnostics = compile_to_hir(&name, &source, &CompileOptions::default())
-            .expect_err("compile-fail fixture must fail");
+        // Snapshots are recorded against x86-64 so a fixture about a
+        // declaration for another target keeps its meaning on every host.
+        let options = CompileOptions {
+            target: X86_64_LINUX_GNU.triple.into(),
+            ..CompileOptions::default()
+        };
+        let diagnostics =
+            compile_to_hir(&name, &source, &options).expect_err("compile-fail fixture must fail");
         let expected = diagnostics
             .iter()
             .map(|diagnostic| ExpectedDiagnostic {

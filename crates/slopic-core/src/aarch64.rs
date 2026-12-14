@@ -2109,7 +2109,7 @@ fn float_condition(op: BinaryOp) -> Cond {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen::{is_location, AARCH64_LINUX_GNU, DEFAULT_TARGET};
+    use crate::codegen::{is_location, AARCH64_LINUX_GNU, X86_64_LINUX_GNU};
     use crate::{compile_to_assembly, CompileOptions};
 
     /// Building a function of a megabyte to prove this would cost minutes and
@@ -2165,7 +2165,7 @@ mod tests {
             "test.slp",
             source,
             &CompileOptions {
-                target: DEFAULT_TARGET.into(),
+                target: X86_64_LINUX_GNU.triple.into(),
                 ..Default::default()
             },
         )

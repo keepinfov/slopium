@@ -115,8 +115,10 @@ struct Cli {
     #[arg(long = "runtime", value_name = "FILE")]
     runtimes: Vec<PathBuf>,
 
-    #[arg(long, default_value = "cc")]
-    cc: String,
+    /// Assembler/linker driver. Defaults to `cc` when the target's
+    /// architecture matches the host and to `<triple>-cc` otherwise.
+    #[arg(long)]
+    cc: Option<String>,
 
     #[arg(long, value_enum, default_value = "human")]
     diagnostic_format: DiagnosticFormat,
@@ -287,8 +289,12 @@ fn main() {
     }
     // The language items the bundled library supplies are filled in by the
     // compiler, from the library, for whoever asked for it.
+    let target = cli.target;
+    let cc = cli.cc.unwrap_or_else(|| {
+        slopic_core::codegen::default_cc_for_host(&target, slopic_core::codegen::HOST_ARCHITECTURE)
+    });
     let options = CompileOptions {
-        target: cli.target,
+        target,
         test_harness: cli.test,
         optimize: cli.optimize,
         codegen_module: cli.codegen_module,
@@ -330,7 +336,7 @@ fn main() {
         },
         options,
         runtimes: cli.runtimes,
-        cc: cli.cc,
+        cc,
     };
     match compile(&request) {
         // A warning is reported and the compilation still succeeded, which is

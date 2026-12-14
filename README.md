@@ -113,7 +113,7 @@ slopic --completions fish > ~/.config/fish/completions/slopic.fish
 
 - актуальный Rust toolchain с Cargo;
 - GNU-compatible `cc` с libc development files;
-- Linux x86-64 с glibc.
+- Linux x86-64 или aarch64 с glibc.
 
 ```sh
 cargo build --workspace
@@ -256,7 +256,7 @@ slopic examples/match.slp --emit exe --test -o /tmp/match-tests
 --debug                     DWARF line tables для отладки
 --target <triple>           x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu,
                             x86_64-unknown-none
---cc <command>              assembler/linker driver
+--cc <command>              assembler/linker driver (cc на своей архитектуре, иначе <triple>-cc)
 --diagnostic-format json    JSON diagnostics для IDE/CI
 --source-root <directory>   собрать все .slp модули дерева
 --dependency NAME=ROOT      добавить namespaced path dependency
@@ -956,11 +956,16 @@ Target выбирается в порядке:
 2. `SLOPIUM_CC_<TARGET>`, например `SLOPIUM_CC_AARCH64_UNKNOWN_LINUX_GNU`;
 3. target config;
 4. общий toolchain config;
-5. `cc` по умолчанию для target.
+5. `cc` по умолчанию для target: `cc`, если архитектура target совпадает с
+   архитектурой хоста (включая `x86_64-unknown-none` на x86-64), и
+   `<triple>-cc` для target другой архитектуры.
 
-Для не-host target значение по умолчанию — cross-driver с именем target
-(`aarch64-unknown-linux-gnu-cc`), а не голый `cc`: host-компилятор молча собрал
-бы объекты не той архитектуры.
+Для target другой архитектуры значение по умолчанию — cross-driver с именем
+target (`aarch64-unknown-linux-gnu-cc` на x86-64 хосте,
+`x86_64-unknown-linux-gnu-cc` на aarch64 хосте, а для freestanding —
+`x86_64-unknown-none-cc` на aarch64), а не голый `cc`: host-компилятор молча
+собрал бы объекты не той архитектуры. На совпадающей архитектуре это `cc`:
+сам компилятор по умолчанию выбирает hosted target своей архитектуры.
 
 `.slopium/config.toml`:
 

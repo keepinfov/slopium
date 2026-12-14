@@ -179,6 +179,7 @@ of what was believed at the time is the part worth keeping.
 - [D-164 — a closure block nothing reads loses its allocation and its drop](#d-164--a-closure-block-nothing-reads-loses-its-allocation-and-its-drop)
 - [D-165 — packed byte storage needs its own measurement first](#d-165--packed-byte-storage-needs-its-own-measurement-first)
 - [D-167 — the builder packs bytes inside ordinary words](#d-167--the-builder-packs-bytes-inside-ordinary-words)
+- [D-168 — the default target and C driver follow the host architecture](#d-168--the-default-target-and-c-driver-follow-the-host-architecture)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4119,3 +4120,34 @@ byte decoding, while every earlier runtime ABI entry remains available.
 cost of reading a clone through a String. Module interface keys already include
 field names/types, so the migration needs verification and bundled digest
 regeneration rather than a new cache design or version increment.
+
+## D-168 — the default target and C driver follow the host architecture
+
+Status: approved · 2026-12-15
+
+`DEFAULT_TARGET` was always `x86_64-unknown-linux-gnu`, and each `TargetSpec`
+carried a fixed `default_cc`, so a compiler built natively for AArch64 still
+defaulted to x86-64 and either generated the wrong architecture or asked for
+the cross driver on its own host; `slopic` separately defaulted `--cc` to bare
+`cc` whatever `--target` said.
+
+The host architecture is now a compile-time constant: `HOST_ARCHITECTURE` and
+`DEFAULT_TARGET` select `aarch64-unknown-linux-gnu` when compiled with
+`#[cfg(target_arch = "aarch64")]` and `x86_64-unknown-linux-gnu` otherwise.
+`TargetSpec` no longer stores a driver; the pure
+`default_cc_for_host(triple, host_arch)` answers bare `cc` when the target's
+architecture matches the host and `<triple>-cc` when it differs, so
+`x86_64-unknown-none` on an AArch64 host is `x86_64-unknown-none-cc` and every
+hosted or freestanding target on its own architecture remains `cc`. Both
+`slopic` and `slopium` call that one helper, and `slopic`'s `--cc` is resolved
+after `--target` is known so an explicit override is still distinguishable from
+the default. The target table and the order and contents of `TARGET_TRIPLES`
+are unchanged.
+
+This makes a native AArch64 build work without `--target` or a cross toolchain
+while leaving every x86-64 command line, including the cross and freestanding
+paths `core-check.sh` and `object-check.sh` exercise, behaving as before. It
+supersedes only the sentence in `D-142` that described `slopic`'s `--cc`
+default as `cc` whatever the target is; the debug path still hands assembly to
+the resolved driver, which is now the target's default instead of always the
+host's.
