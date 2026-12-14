@@ -72,7 +72,7 @@ No wall-time threshold is added to correctness CI.
 
 All 31 paired workloads improved or tied in whole-process wall time: the
 change range is **-80.4% to +0.2%**, with the only non-improving round being
-`pieces-8192-4096` round 2 at +0.2% (2.02→2.03 ms, within the small-process
+`pieces-8192-4096` round 2 at +0.2% (2.153→2.157 ms, within the small-process
 noise floor). Peak RSS changed from -83.1% to 0.0%; 8 KiB workloads sit at the
 1,996 KiB process floor. Selected rows (round 1 / round 2 medians):
 
@@ -144,7 +144,7 @@ The full paired matrix below isolates installing the public packed `Builder`
 (`D-167`). The old implementation is `f7445995b4a4` (#169); the new one is
 `baabc3693c06` (#170). Every output matched before timing.
 
-## Paired wall time
+### Paired wall time
 
 | Case | Before 1 / 2 (ms) | After 1 / 2 (ms) | Change 1 / 2 | C 1 / 2 (ms) | Rust 1 / 2 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -180,7 +180,7 @@ The full paired matrix below isolates installing the public packed `Builder`
 | pieces-4194304-4096 | 110.157 / 109.116 | 30.531 / 29.424 | -72.3% / -73.0% | 7.211 / 7.116 | 7.611 / 7.838 |
 | original-control | 23.613 / 22.909 | 8.528 / 8.551 | -63.9% / -62.7% | 3.419 / 3.599 | 3.287 / 3.205 |
 
-## Paired peak RSS
+### Paired peak RSS
 
 | Case | Before (KiB) | After (KiB) | Change | C (KiB) | Rust (KiB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -216,7 +216,7 @@ The full paired matrix below isolates installing the public packed `Builder`
 | pieces-4194304-4096 | 38356 / 38360 | 9816 | -74.4% / -74.4% | 9692 | 10516 / 10456 |
 | original-control | 9668 | 2500 | -74.1% / -74.1% | 2264 | 2748 / 2756 |
 
-## Paired interval medians (selected)
+### Paired interval medians (selected)
 
 | Case | App before→after 1 / 2 (ms) | Finalize before→after 1 / 2 (ms) | Checksum before→after 1 / 2 (ms) |
 | --- | ---: | ---: | ---: |
@@ -237,7 +237,7 @@ The full paired matrix below isolates installing the public packed `Builder`
 | pieces-4194304-8 | 107.328→21.230 / 106.124→20.699 | 10.930→2.799 / 10.934→2.698 | 9.817→9.966 / 9.803→9.719 |
 | pieces-4194304-4096 | 87.297→14.801 / 85.663→14.423 | 10.787→2.855 / 10.607→2.595 | 9.770→9.613 / 9.775→9.629 |
 
-## Warm repeated small cases (100 documents per process)
+### Warm repeated small cases (100 documents per process)
 
 | Case | Wall before→after 1 / 2 (ms) | Change 1 / 2 | Append change 1 / 2 | Finalize change 1 / 2 |
 | --- | ---: | ---: | ---: | ---: |
@@ -259,7 +259,7 @@ finalization path. `records-50000` checksum and a few other checksum rows move
 by a few percent in one round without repeating in both rounds; no append,
 finalization or checksum interval regressed above 3% in both rounds. Cold
 finalization improves in every diagnostic row in this run, including all 8 KiB
-rows (-27.6% to -52.3% across rounds); the earlier 2026-10-28 cold small-row
+rows (-27.3% to -52.3% across rounds); the earlier 2026-10-28 cold small-row
 regression is not reproduced under this toolchain.
 
 The full-suite snapshot on final source agrees with the paired result:
@@ -331,8 +331,9 @@ timing: 7×5 full-suite cells, 3,720 processes in each full paired matrix,
 is documentation-only; it was checked with `git diff --check`,
 `scripts/release-check.sh --check` and `scripts/changelog-check.sh`.
 
-Limits: the host load rose during the original-to-final matrix (4.05 average
-slope to 8.00), and CPU frequency/thermal state and unrelated host work remain
+Limits: the host load rose during the original-to-final matrix (1-minute load
+average 4.05 to 8.00), and CPU frequency/thermal state and unrelated host work
+remain
 uncontrolled. Absolute times are therefore not comparable across the three
 fresh runs or with 2026-10-28; paired ratios within one interleaved run are the
 evidence. Valgrind Memcheck/Callgrind attribution comes from the identical
