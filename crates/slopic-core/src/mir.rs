@@ -1998,9 +1998,25 @@ impl Builder {
             }
             TPattern::Enum { tag, fields, .. } => {
                 // A fieldless enum is its tag, so there is nothing to read out
-                // of it and the value compares directly (`D-140`).
+                // of it and the value compares directly (`D-140`). Through a
+                // borrow the local holds the slot's address rather than the tag
+                // — `value_type` has the borrow stripped — so the tag is one
+                // load away; a nested pattern inside a borrowed struct has
+                // already loaded it and its local is the enum itself.
                 let tag_value = if self.is_copy(value_type) {
-                    value
+                    if matches!(
+                        self.locals.get(value).map(|local| &local.ty),
+                        Some(Type::Ref { .. })
+                    ) {
+                        let read = self.temp(value_type.clone());
+                        self.emit(Instruction::Load {
+                            dst: read,
+                            src: value,
+                        });
+                        read
+                    } else {
+                        value
+                    }
                 } else {
                     let read = self.temp(Type::I64);
                     self.emit(Instruction::EnumTag {
@@ -3012,6 +3028,88 @@ mod tests {
                 .expect("an error arm built for the return instance never reached MIR");
             assert_eq!(rebuilt.len(), 1);
             assert!(matches!(&finish.locals[rebuilt[0]].ty, Type::String));
+        }
+    }
+
+    /// Matching a borrowed fieldless enum must load the tag from the slot the
+    /// borrow points at, while a nested literal pattern inside a borrowed
+    /// struct has already had its field word loaded by the field read (`D-140`).
+    #[test]
+    fn matching_a_borrowed_fieldless_enum_loads_its_tag() {
+        let source = r#"
+            (enum Form A B)
+            (struct Target ((form Form) (raw i64)))
+            (fn direct ((form &Form)) -> i64
+              (match form
+                ((Form:A) 1)
+                ((Form:B) 2)))
+            (fn direct-mut ((form &mut Form)) -> i64
+              (match form
+                ((Form:A) 1)
+                ((Form:B) 2)))
+            (fn nested ((target &Target)) -> i64
+              (match target
+                ((Target :form (Form:A) :raw _) 1)
+                ((Target :form (Form:B) :raw _) 2)
+                (_ 3)))
+            (fn main () -> i32 0)
+        "#;
+        for optimize in [false, true] {
+            let mir = compile_to_mir(
+                "test.slp",
+                source,
+                &CompileOptions {
+                    optimize,
+                    ..CompileOptions::default()
+                },
+            )
+            .unwrap();
+            for name in ["direct", "direct-mut"] {
+                let function = mir
+                    .functions
+                    .iter()
+                    .find(|function| function.name.ends_with(name))
+                    .expect("the function is lowered");
+                let instructions = function
+                    .blocks
+                    .iter()
+                    .flat_map(|block| block.instructions())
+                    .collect::<Vec<_>>();
+                assert!(
+                    instructions
+                        .iter()
+                        .any(|instruction| matches!(instruction, Instruction::Load { .. })),
+                    "{name} optimize={optimize}: {instructions:?}"
+                );
+                assert!(
+                    !instructions
+                        .iter()
+                        .any(|instruction| matches!(instruction, Instruction::EnumTag { .. })),
+                    "{name} optimize={optimize}: {instructions:?}"
+                );
+            }
+            let nested = mir
+                .functions
+                .iter()
+                .find(|function| function.name.ends_with("nested"))
+                .expect("the function is lowered");
+            let instructions = nested
+                .blocks
+                .iter()
+                .flat_map(|block| block.instructions())
+                .collect::<Vec<_>>();
+            assert!(
+                instructions
+                    .iter()
+                    .any(|instruction| matches!(instruction, Instruction::FieldLoad { .. })),
+                "optimize={optimize}: {instructions:?}"
+            );
+            assert!(
+                !instructions
+                    .iter()
+                    .any(|instruction| matches!(instruction, Instruction::Load { .. })),
+                "optimize={optimize}: {instructions:?}"
+            );
         }
     }
 }
