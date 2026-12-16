@@ -54,6 +54,10 @@ registry publishing and application runtime images are separate work.
    module-level `const` disappears: the declaration's literal is typed once and
    a use is a copy of it, so nothing after this pass knows the name existed
    (`D-121`).
+   A fieldless enum is its tag word, so borrowing one takes its slot's address
+   and matching or cloning it through that borrow loads the tag; the
+   representation question is answered with the module's enum layouts in hand,
+   never from `Named` alone (`D-140`).
 6. Reachability-driven monomorphization materializes concrete generic
    functions and aggregate layouts.
 7. Lowering produces whole-package target-independent MIR with locals, basic
@@ -123,9 +127,11 @@ registry publishing and application runtime images are separate work.
    that assembles and links (`D-092`, `D-101`). So is every read and address
    taken through a
    borrow: a borrow of a pointer-shaped value is that pointer and a borrow of
-   anything else is the address of a slot, so the two field instructions are
-   each garbage in the other's place, and getting it wrong reads an integer as
-   a pointer rather than failing (`D-099`, `D-100`). So is every field write,
+   anything else is the address of a slot — a fieldless enum is a scalar word,
+   so its borrow is its slot's address and its tag is one load away (`D-140`) —
+   so the two field instructions are each garbage in the other's place, and
+   getting it wrong reads an integer as a pointer rather than failing
+   (`D-099`, `D-100`). So is every field write,
    against the layout it writes into: a word stored where a pointer belongs is a
    heap block the drop glue will follow, and the enum case can only be checked
    as far as the instruction names a layout, since the variant decides a payload

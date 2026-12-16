@@ -137,6 +137,7 @@ check_checker() {
 # ---------------------------------------------------------------------------
 
 differential_count=0
+fieldless_enum_count=0
 
 compare_program() {
   local label="$1"
@@ -225,8 +226,16 @@ for profile in dev release; do
     [[ ! -f "$project/expected.status" ]] || expected="$(cat "$project/expected.status")"
     compare_program "fixture $name" "$result_dir/pass-$name-$profile" "$profile" "$expected" "" \
       "$compiler" "$entry" --source-root "$project/src" --toolchain-dependency std --emit exe
+    if [[ "$name" == fieldless-enums ]]; then
+      fieldless_enum_count=$((fieldless_enum_count + 1))
+    fi
   done
 done
+
+# This is a compiler regression fixture, not a syntax-only example: an
+# SL0700 on a borrowed enum must fail the gate rather than skip its comparison.
+[[ "$fieldless_enum_count" == 2 ]] ||
+  fail "the fieldless-enums fixture must run in both profiles"
 
 echo "cross-check: $differential_count differential comparisons ... ok"
 

@@ -35,6 +35,10 @@ fn write_runtime(directory: &Path) -> Vec<PathBuf> {
 }
 
 fn native_program(source: &str) -> (PathBuf, PathBuf) {
+    native_program_with_optimize(source, false)
+}
+
+fn native_program_with_optimize(source: &str, optimize: bool) -> (PathBuf, PathBuf) {
     let id = NEXT_TEST.fetch_add(1, Ordering::Relaxed);
     let directory = std::env::temp_dir().join(format!("slopic-native-{}-{id}", std::process::id()));
     if directory.exists() {
@@ -53,7 +57,10 @@ fn native_program(source: &str) -> (PathBuf, PathBuf) {
         toolchain_dependencies: vec![STD_PACKAGE.to_owned()],
         output: Some(output.clone()),
         emit: EmitKind::Executable,
-        options: CompileOptions::default(),
+        options: CompileOptions {
+            optimize,
+            ..CompileOptions::default()
+        },
         runtimes: Vec::new(),
         cc: "cc".into(),
     })
@@ -926,4 +933,97 @@ fn an_object_asked_for_with_debug_information_is_refused() {
     // Without it, the same request is an ordinary object.
     slopic_core::compile_to_object("test.slp", source, &CompileOptions::default())
         .expect("an object with no debug information asked for");
+}
+
+/// A fieldless enum is a machine word, so a borrow of one is the address of its
+/// slot — whether that slot sits in a local, in a struct field, or in a list
+/// element (`D-140`). Matching, cloning, comparing and writing one through a
+/// borrow must all agree with that representation, and the optimizer must not
+/// turn the load back into a pointer read.
+#[test]
+fn borrowed_fieldless_enums_work_in_dev_and_release() {
+    let source = r#"
+        (enum Form
+          A
+          B)
+
+        (struct Target ((form Form) (raw i64)))
+
+        (fn classify ((form &Form)) -> i64
+          (match form
+            ((Form:A) 1)
+            ((Form:B) 2)
+            (_ 3)))
+
+        (fn read-field ((target &Target)) -> i64
+          (match target
+            ((Target :form form :raw _)
+              (match form
+                ((Form:A) 1)
+                ((Form:B) 2)
+                (_ 3)))))
+
+        (fn nested-literal ((target &Target)) -> i64
+          (match target
+            ((Target :form (Form:A) :raw _) 1)
+            ((Target :form (Form:B) :raw _) 2)
+            (_ 3)))
+
+        (fn cloned-field-equals ((target &Target)) -> bool
+          (match target
+            ((Target :form form :raw _)
+              (= (clone form) (Form:B)))))
+
+        (fn ignored-field ((target &Target)) -> i64
+          (match target
+            ((Target :form _ :raw raw) (clone raw))))
+
+        (fn mutate-field ((target &mut Target)) -> i64
+          (match target
+            ((Target :form form :raw _)
+              (do
+                (set form (Form:B))
+                (match form
+                  ((Form:A) 1)
+                  ((Form:B) 2)
+                  (_ 3))))))
+
+        (fn ignored-mut-field ((target &mut Target)) -> i64
+          (match target
+            ((Target :form _ :raw raw) (clone raw))))
+
+        (fn check-borrow ((form &Form)) -> i64
+          (let copied (clone form))
+          (+ (match form ((Form:A) 1) ((Form:B) 2) (_ 3))
+             (match copied ((Form:A) 10) ((Form:B) 20) (_ 30))))
+
+        (fn main () -> i32
+          (let target (Target :form (Form:A) :raw 7))
+          (println-i64 (read-field &target))
+          (println-i64 (nested-literal &target))
+          (println-bool (cloned-field-equals &target))
+          (println-i64 (ignored-field &target))
+          (let mut mutable (Target :form (Form:A) :raw 3))
+          (println-i64 (ignored-mut-field &mut mutable))
+          (println-i64 (mutate-field &mut mutable))
+          (let form (Form:B))
+          (println-i64 (classify &form))
+          (println-i64 (check-borrow &form))
+          0)
+    "#;
+    for optimize in [false, true] {
+        let (directory, executable) = native_program_with_optimize(source, optimize);
+        let output = Command::new(&executable).output().unwrap();
+        assert!(
+            output.status.success(),
+            "optimize={optimize}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "1\n1\n0\n7\n3\n2\n2\n22\n",
+            "optimize={optimize}"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

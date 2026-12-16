@@ -39,6 +39,94 @@
     ((Option:Some inner) inner)
     ((Option:None) fallback)))
 
+; A fieldless enum inside a struct is a scalar field: a borrow of the struct
+; points at the block, a borrow of the field is the slot's address, and reading
+; or writing one is a word move rather than a pointer dereference (`D-140`).
+(struct Entry ((status Status) (value i64)))
+
+; Matching a borrowed fieldless enum reads the tag from the slot the borrow
+; points at, whether the borrow came from a field, a local, or a list element.
+(fn status-rank ((status &Status)) -> i64
+  (match status
+    ((Status:Pending) 0)
+    ((Status:Done) 1)
+    ((Status:Failed) 2)))
+
+(fn borrowed-field-ignored ((entry &Entry)) -> i64
+  (match entry
+    ((Entry :status _ :value value) (clone value|)
+
+(fn borrowed-field-matched ((entry &Entry)) -> i64
+  (match entry
+    ((Entry :status status :value _)
+      (match status
+        ((Status:Pending) 0)
+        ((Status:Done) 1)
+        ((Status:Failed) 2|)
+
+(fn borrowed-field-nested ((entry &Entry)) -> i64
+  (match entry
+    ((Entry :status (Status:Pending) :value _) 0)
+    ((Entry :status (Status:Done) :value _) 1)
+    ((Entry :status (Status:Failed) :value _) 2)
+    (_ 3)))
+
+(fn borrowed-field-cloned-equal ((entry &Entry)) -> bool
+  (match entry
+    ((Entry :status status :value _) (= (clone status) (Status:Done|)
+
+(fn mut-field-ignored ((entry &mut Entry)) -> i64
+  (match entry
+    ((Entry :status _ :value value) (clone value|)
+
+(fn mut-field-matched ((entry &mut Entry)) -> i64
+  (match entry
+    ((Entry :status status :value _)
+      (match status
+        ((Status:Pending) 0)
+        ((Status:Done) 1)
+        ((Status:Failed) 2|)
+
+(fn mut-field-set-then-read ((entry &mut Entry)) -> i64
+  (match entry
+    ((Entry :status status :value _)
+      (do
+        (set status (Status:Done))
+        (match status
+          ((Status:Pending) 0)
+          ((Status:Done) 1)
+          ((Status:Failed) 2|)
+
+(fn check-borrowed-status ((status &Status)) -> i64
+  (let copied (clone status))
+  (+
+    (match status
+      ((Status:Pending) 0)
+      ((Status:Done) 1)
+      ((Status:Failed) 2))
+    (match copied
+      ((Status:Pending) 10)
+      ((Status:Done) 11)
+      ((Status:Failed) 12|)
+
+(fn read-mut-status ((status &mut Status)) -> i64
+  (match status
+    ((Status:Pending) 0)
+    ((Status:Done) 1)
+    ((Status:Failed) 2)))
+
+(fn list-element-status ((statuses &(List Status)) (index i64)) -> i64
+  (let borrowed (get-ref statuses index))
+  (+
+    (match borrowed
+      ((Status:Pending) 0)
+      ((Status:Done) 1)
+      ((Status:Failed) 2))
+    (match (clone borrowed)
+      ((Status:Pending) 10)
+      ((Status:Done) 11)
+      ((Status:Failed) 12|)
+
 (fn main () -> i32
   (let status (Status:Done))
   ; compared, and still there afterwards — it was copied, not moved
@@ -52,8 +140,56 @@
   (println-bool (= (opposite (Direction:North)) (Direction:South)))
   (println-i64 (unwrap-or (Option:Some 7) 0))
   (println-i64 (unwrap-or (Option:None) 9))
+  (let entry (Entry :status (Status:Failed) :value 7))
+  (println-i64 (borrowed-field-ignored &entry))
+  (println-i64 (borrowed-field-matched &entry))
+  (println-i64 (borrowed-field-nested &entry))
+  (println-bool (borrowed-field-cloned-equal &entry))
+  (let mut mutable (Entry :status (Status:Pending) :value 3))
+  (println-i64 (mut-field-ignored &mut mutable))
+  (println-i64 (mut-field-matched &mut mutable))
+  (println-i64 (mut-field-set-then-read &mut mutable))
+  (println-i64 (mut-field-matched &mut mutable))
+  (let failed (Status:Failed))
+  (println-i64 (check-borrowed-status &failed))
+  (println-i64 (status-rank &failed))
+  (let mut status-mut (Status:Pending))
+  (println-i64 (read-mut-status &mut status-mut))
+  (let statuses (list (Status:Pending) (Status:Failed)))
+  (println-i64 (list-element-status &statuses 1))
   0)
 
 (test "a fieldless enum compares and survives the comparison"
   (let status (Status:Failed))
   (and (= status (Status:Failed)) (and (!= status (Status:Done)) (= (rank status) 2|)
+
+(test "a borrowed field ignores its fieldless enum field"
+  (let entry (Entry :status (Status:Failed) :value 9))
+  (= 9 (borrowed-field-ignored &entry)))
+
+(test "a borrowed fieldless enum field matches through the borrow"
+  (let entry (Entry :status (Status:Done) :value 9))
+  (and (= 1 (borrowed-field-matched &entry)) (= 1 (borrowed-field-nested &entry|)
+
+(test "a borrowed fieldless enum field clones and compares"
+  (let entry (Entry :status (Status:Done) :value 9))
+  (borrowed-field-cloned-equal &entry))
+
+(test "a mutable borrow ignores, reads and writes a fieldless enum field"
+  (let mut entry (Entry :status (Status:Failed) :value 4))
+  (and (= 4 (mut-field-ignored &mut entry))
+       (= 2 (mut-field-matched &mut entry))
+       (= 1 (mut-field-set-then-read &mut entry))
+       (= 1 (mut-field-matched &mut entry|)
+
+(test "a direct borrow of a fieldless enum local matches and clones"
+  (let status (Status:Failed))
+  (and (= 14 (check-borrowed-status &status)) (= 2 (status-rank &status|)
+
+(test "a mutable borrow of a fieldless enum local matches"
+  (let mut status (Status:Pending))
+  (= 0 (read-mut-status &mut status)))
+
+(test "a list element fieldless enum borrows through its slot"
+  (let statuses (list (Status:Pending) (Status:Failed)))
+  (= 14 (list-element-status &statuses 1)))
