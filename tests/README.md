@@ -8,6 +8,16 @@
   **never regenerated**; `scripts/publish-check.sh` proves it still unpacks,
   verifies and builds.
 
+## Container consumer gate
+
+`scripts/container-check.sh` stages only tracked `registry/` and `consumer/`
+files into a temporary directory, including the consumer's committed public
+trust configuration. The final slim image builds the consumer with networking
+disabled, as a non-root user, after vendoring and moving its bootstrap store
+out of the build path. Frozen dev/release builds must preserve the lock and
+produce `100`. This checks the packaged toolchain without Rust or the compiler
+checkout, not a new registry fixture or an image publication.
+
 ## Why the registry is committed
 
 `nix flake check` builds `checks.lock-build`: the consumer, built by
