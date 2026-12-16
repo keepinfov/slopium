@@ -179,6 +179,7 @@ of what was believed at the time is the part worth keeping.
 - [D-164 — a closure block nothing reads loses its allocation and its drop](#d-164--a-closure-block-nothing-reads-loses-its-allocation-and-its-drop)
 - [D-165 — packed byte storage needs its own measurement first](#d-165--packed-byte-storage-needs-its-own-measurement-first)
 - [D-167 — the builder packs bytes inside ordinary words](#d-167--the-builder-packs-bytes-inside-ordinary-words)
+- [D-169 — the slim container builds its own toolchain on its runtime baseline](#d-169--the-slim-container-builds-its-own-toolchain-on-its-runtime-baseline)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4119,3 +4120,33 @@ byte decoding, while every earlier runtime ABI entry remains available.
 cost of reading a clone through a String. Module interface keys already include
 field names/types, so the migration needs verification and bundled digest
 regeneration rather than a new cache design or version increment.
+
+## D-169 — the slim container builds its own toolchain on its runtime baseline
+
+Status: approved · 2026-12-16
+
+The slim application-builder image builds `slopic` and `slopium` with locked
+Cargo dependencies in a digest-pinned official Rust Debian trixie stage and
+copies only their executables into a digest-pinned Debian trixie final stage.
+The final stage supplies GCC, binutils, glibc development files, Git, curl and
+CA certificates. The runtime C sources and bundled Slopium libraries are already
+embedded in the executables; application compilation needs the host C tools,
+not Rust, Cargo or the compiler's source checkout. LSP and debug/cross tools do
+not belong in this image.
+
+A host-built binary is not a portable build input. In particular a Nix binary
+names a loader inside the Nix store, while a binary from a newer distribution
+may require a newer glibc than the final image provides. Building both programs
+inside the matching distribution establishes the baseline rather than relying
+on the machine that happened to create an archive. Both base indexes are
+pinned, but APT repositories remain mutable: this is not a promise of
+byte-identical image rebuilds. Updating a base digest or installed packages
+requires repeating the container checks.
+
+The first supported image target is `linux/amd64`; the Dockerfile refuses an
+ARM64 builder until native ARM64-host validation supports that distribution.
+An ARM64 entry in an upstream manifest and QEMU execution of emitted code are
+not such validation. The local image has no release tag or registry publication
+contract. Publishing, provenance and application runtime images are separate
+work; the compiler/manager protocol, runtime ABI and release version do not
+change with this distribution.

@@ -15,6 +15,15 @@ roots; it does not discover manifests or access the network. Their
 command-line protocol is internal and versioned, and stays internal at 1.0:
 `slopium` is the interface a user of the toolchain holds (`D-159`).
 
+## Container distribution
+
+The slim image (`D-169`) packages this compiler/manager boundary unchanged.
+Both executables are built inside the same Debian release used by the final
+stage, with their runtime and standard library embedded. The final image keeps
+native C assembly/link tools and dependency transport tools, not Rust or the
+compiler source. It is an amd64 application builder; native ARM64 validation,
+registry publishing and application runtime images are separate work.
+
 ## Compiler stages
 
 1. The lossless syntax layer retains exact tokens, comments, and whitespace
