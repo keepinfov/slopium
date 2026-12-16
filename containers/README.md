@@ -62,3 +62,40 @@ The size is Docker's reported local `Size`, not registry transfer size.
 The initial 2026-12-16 amd64 build reports 590,734,530 bytes (about 563.4 MiB)
 with Docker 29.9.3, glibc 2.41 and GCC 14.2.0. This is a measurement of that
 local build, not a maximum or a size guarantee for future APT updates.
+
+
+## Container checks
+
+```sh
+scripts/container-check.sh                       # build locally, then check
+scripts/container-check.sh --image slopium:local-slim  # check an existing image
+```
+
+This explicit gate requires Docker with Buildx and a local native amd64 daemon;
+a missing tool is a failure, never a successful skip. It loads a local image,
+never logs into a registry or pushes. The default build tag is unique to the
+check process and is printed at completion; the image/build cache remains local.
+The daemon must be able to bind-mount the checkout's smoke script and staged
+fixture directory, so an unrelated remote Docker context is not supported.
+
+The check asserts the default command, compiler/manager version, host C tools,
+HTTPS transport helpers and CA bundle. It rejects Rust/Cargo/LSP and leftover
+builder paths, then builds/runs/tests a fresh project in dev and release and
+uses `slopic` directly. All application checks run as UID 10001, with a read-only
+root filesystem, no network, dropped capabilities, a bounded writable tmpfs,
+and memory/process limits. No host project or package store is mounted writable.
+
+Only tracked files from `tests/consumer` and `tests/registry` are staged; the
+committed public trust configuration is preserved, not a developer's ignored
+credentials or cache. Vendoring bootstraps the local signed registry fixture;
+`slopium verify --frozen` checks the archive while that store is present. The
+bootstrap store is then moved out of the build path. Frozen dev/release
+consumer builds use a new store and must preserve the committed lock bytes and
+print exactly `100`. This proves the offline/vendored path, not Internet
+registry availability. Archive verification against the new empty store must
+still report `SL1011`: unlike a build, `verify` needs the stored archive rather
+than the vendor tree. Fixtures in the checkout are never regenerated here.
+
+This is additional to `scripts/verify.sh`, which does not assume a Docker
+daemon. Neither manifest availability nor this amd64 gate validates a native
+ARM64 toolchain or an application server's network behavior.

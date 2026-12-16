@@ -84,6 +84,10 @@ docker run --rm -v "$PWD:/work" -w /work slopium:local-slim slopium build
 [`containers/README.md`](containers/README.md). Этот образ — сборщик приложений,
 а не минимальный runtime для готового сервиса. Официальный образ здесь не
 публикуется; ARM64-вариант требует отдельной проверки на нативном ARM64-хосте.
+Сборку образа и проверки приложений без сети, от непривилегированного UID,
+запускает `scripts/container-check.sh`; готовый локальный образ можно передать
+через `--image slopium:local-slim`. Этот gate дополняет `scripts/verify.sh`,
+а не заменяет его.
 
 ## Установка в конфигурацию NixOS
 
