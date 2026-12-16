@@ -29,6 +29,17 @@ SLOPIUM_STRICT=1 scripts/verify.sh           # everything, and no silent skips
 A plain `cargo build` works without Nix, and so does most of the suite; say
 which parts you could not run rather than leaving the question open.
 
+## Check the container distribution
+
+Changes to the slim distribution also run `scripts/container-check.sh` with
+Docker/Buildx and a local native amd64 daemon. It builds and loads an image,
+checks non-root dev/release applications and a signed frozen consumer with
+networking disabled, and reports image size. Missing Docker is a failure, not
+a skip. This explicit gate is separate from `scripts/verify.sh`; see
+[`containers/README.md`](containers/README.md) for its inventory and limits.
+The container CI workflow runs the same build-only gate on pull requests and
+`main`, without registry credentials, a push step or publication permissions.
+
 ## Find something to do
 
 - Bugs and proposals live in the

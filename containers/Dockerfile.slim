@@ -1,0 +1,35 @@
+# The builder and final stage share Debian's glibc baseline. Host/Nix binaries
+# cannot be copied here: their ELF loader and minimum glibc may differ.
+FROM rust:1.97.0-slim-trixie@sha256:686a437ead83701e8f871e66e838c3ec55f46b5fc235b025756396ac823bdc51 AS builder
+
+# ARM64 promotion needs native host-toolchain validation, not just a base image
+# with an ARM64 manifest. Keep this first distribution explicitly amd64-only.
+RUN test "$(dpkg --print-architecture)" = amd64
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev binutils ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY std/ std/
+COPY runtime/ runtime/
+RUN cargo build --release --locked -p slopic -p slopium \
+    && install -Dm755 target/release/slopic /out/bin/slopic \
+    && install -Dm755 target/release/slopium /out/bin/slopium
+
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        gcc libc6-dev binutils git curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /out/bin/ /usr/local/bin/
+COPY LICENSE /usr/share/doc/slopium/LICENSE
+LABEL org.opencontainers.image.title="Slopium slim application builder" \
+      org.opencontainers.image.source="https://github.com/keepinfov/slopium" \
+      org.opencontainers.image.licenses="MIT"
+ENV LANG=C.UTF-8
+WORKDIR /work
+CMD ["slopium", "--help"]
