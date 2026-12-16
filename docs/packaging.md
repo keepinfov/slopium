@@ -703,3 +703,19 @@ What is still impossible offline is a package no run has ever fetched the index
 of (`SL1011`, naming the path it looked in), and any git dependency the lock
 does not already pin: which commit a branch names today is a question only the
 repository can answer.
+
+## Toolchain container distribution
+
+`containers/Dockerfile.slim` packages the compiler/manager pair rather than a
+Slopium package archive (`D-169`). It builds both programs against Debian
+trixie's glibc baseline and keeps the native C build tools and dependency
+transport tools in the final image. Bundled libraries and the C runtime travel
+inside the programs; application builds need neither Rust nor a compiler
+checkout. No package format, checksum, lockfile or trust-key rule changes.
+
+The image is currently a local `linux/amd64` application builder, not a
+published release artifact or a minimal application runtime. Its base image
+indexes are pinned by digest; installed APT packages are not snapshot-pinned,
+so rebuilds can change package versions and image bytes. Repeat validation when
+updating either. `containers/README.md` documents the inventory and local use;
+registry publication and native ARM64-host support are separate gates.

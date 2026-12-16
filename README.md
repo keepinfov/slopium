@@ -64,6 +64,31 @@ Rust/Cargo, rustfmt, Clippy, GCC, binutils, GDB, aarch64 cross-toolchain и
 `qemu-aarch64`. Два последних нужны, чтобы собирать и запускать код второго
 backend на x86-64-хосте.
 
+## Локальный slim-контейнер
+
+Для сборки приложений без установленного Rust есть Dockerfile для
+`linux/amd64`. Он собирает `slopic` и `slopium` внутри Debian trixie и оставляет
+в итоговом образе GCC, binutils, glibc development files, Git, curl и CA
+certificates. Rust/Cargo, LSP и отладочные инструменты в slim не входят.
+
+```sh
+docker build --platform linux/amd64 -f containers/Dockerfile.slim \
+  -t slopium:local-slim .
+docker run --rm slopium:local-slim slopium --version
+docker run --rm -v "$PWD:/work" -w /work slopium:local-slim slopium build
+```
+
+Последняя команда пишет в смонтированный проект с правами пользователя
+контейнера, по умолчанию root. Для сборки от своего UID/GID нужны доступный для
+записи `HOME` и каталог `SLOPIUM_HOME`; пример приведён в
+[`containers/README.md`](containers/README.md). Этот образ — сборщик приложений,
+а не минимальный runtime для готового сервиса. Официальный образ здесь не
+публикуется; ARM64-вариант требует отдельной проверки на нативном ARM64-хосте.
+Сборку образа и проверки приложений без сети, от непривилегированного UID,
+запускает `scripts/container-check.sh`; готовый локальный образ можно передать
+через `--image slopium:local-slim`. Этот gate дополняет `scripts/verify.sh`,
+а не заменяет его.
+
 ## Установка в конфигурацию NixOS
 
 Flake отдаёт overlay и два модуля, поэтому toolchain ставится системно, а не
