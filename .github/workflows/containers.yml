@@ -1,0 +1,26 @@
+name: containers
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  slim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Docker/Buildx come from the runner. --load and the smoke script keep
+      # every artifact local: no registry login, packages-write or push step.
+      - name: build and check the amd64 application builder
+        run: scripts/container-check.sh
