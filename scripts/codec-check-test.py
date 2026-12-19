@@ -5,9 +5,15 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+import shutil
+import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
+
+# Keep ordinary verification from creating source-tree bytecode artifacts.
+sys.dont_write_bytecode = True
 
 SPEC = importlib.util.spec_from_file_location("codec_check", Path(__file__).with_name("codec-check.py"))
 CHECK = importlib.util.module_from_spec(SPEC)
@@ -25,6 +31,23 @@ class CodecChecks(unittest.TestCase):
 
     def test_exact_pins(self):
         CHECK.validate_lock(self.manifest, self.pins, self.lock)
+
+    def test_no_bytecode_in_checkout(self):
+        with tempfile.TemporaryDirectory(prefix="slopium-codec-clean-") as temporary:
+            root = Path(temporary)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            unit = scripts / Path(__file__).name
+            shutil.copy2(__file__, unit)
+            shutil.copy2(CHECK.ROOT / "scripts/codec-check.py", scripts)
+            shutil.copytree(CHECK.FIXTURE, root / "tests/codecs",
+                            ignore=shutil.ignore_patterns("target", "Slopium.lock"))
+            # Ignore caller settings that could hide the old import side effect.
+            result = subprocess.run([sys.executable, "-E", str(unit),
+                                     "CodecChecks.test_exact_pins"],
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(root.rglob("*.pyc")), [])
 
     def test_bad_graphs(self):
         for mode in ("missing", "extra", "duplicate", "wrong-stdlib"):
