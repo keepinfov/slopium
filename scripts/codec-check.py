@@ -43,6 +43,13 @@ def validate_lock(manifest, pins, lock):
         raise ValueError("standard libraries must come from the tested toolchain")
 
 
+def copy_test_package(source, destination):
+    shutil.copytree(source, destination)
+    # Store files stay immutable; the test graph must follow the tested toolchain.
+    for path in (destination, *destination.rglob("*")):
+        path.chmod(path.stat().st_mode | 0o200)
+
+
 def check_elf(path, target):
     with path.open("rb") as stream:
         header = stream.read(20)
@@ -105,7 +112,7 @@ def main():
         packages = []
         for name, pin in pins.items():
             destination = scratch / name
-            shutil.copytree(home / "store" / pin["checksum"], destination)
+            copy_test_package(home / "store" / pin["checksum"], destination)
             packages.append((destination, name, pin["tests"]))
         packages.append((consumer, "codec-consumer", 12))
         for directory, name, expected_tests in packages:

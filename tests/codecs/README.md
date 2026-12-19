@@ -8,7 +8,9 @@ package releases. No path dependency or moving branch is an equivalent pin.
 `scripts/codec-check.py --target <GNU target> --profile dev|release` resolves in
 a fresh temporary store, compares the graph/archives with those pins, verifies
 the store, then runs the actual 88 JSON, 93 HTTP and 12 consumer tests. Sources
-copied from the store are tested in temporary directories, never in the store.
+copied from the store are tested in owner-writable temporary directories, never
+in the store. Only those disposable copies may update their library locks to the
+compiler/runtime/std version under test; store bytes and modes remain unchanged.
 Cross runs require the GNU driver and explicit QEMU execution of an AArch64 ELF.
 Missing tools and unexpected test counts fail rather than report a passing skip.
 
