@@ -1,0 +1,10 @@
+[package]
+name = "codec-consumer"
+version = "0.1.0"
+source = "src"
+entry = "src/main.slp"
+
+[dependencies]
+std = { toolchain = true }
+jsonlop = { git = "https://github.com/keepinfov/jsonlop.git", rev = "5320b66f1d51bd1148893e89014764b46c422f75" }
+httplop = { git = "https://github.com/keepinfov/httplop.git", rev = "1c2ef37485529ca0ce904f2ad1a8fd560c1b5405" }

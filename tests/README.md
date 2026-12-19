@@ -78,3 +78,12 @@ never rewrites it — `SLOPIUM_UPDATE_FIXTURES=1` regenerates `registry/` and
 `consumer/` and leaves `frozen/` alone. If the check fails here, the
 toolchain has stopped reading format 1, and the fixture is never the thing
 to fix.
+
+
+## Public codec consumer
+
+`codecs/` pins JSON/HTTP source commits and archive digests, without adding the
+libraries to std. `scripts/codec-check.py` runs their real suites and the public
+consumer in a fresh store; see `codecs/README.md` for network, lock and cross
+execution rules. `scripts/codec-check-test.py` supplies fast offline identity/
+ELF/test-count refusal controls, not evidence that the actual packages ran.

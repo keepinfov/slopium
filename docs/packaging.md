@@ -745,3 +745,15 @@ source gates; full requires those plus the `full` job and runs the full actual
 image gate before registry login. Its revision tag includes `full-trixie-amd64`
 and its preview aliases are `edge-trixie` and `edge`, never slim's aliases.
 PR/main build jobs remain read-only; publication is never triggered by a PR.
+
+
+## Pinned codec integration sources
+
+`tests/codecs/` is a source-consumer regression fixture (`D-173`), not another
+registry or a package-format extension. Full Git revisions in its manifest and
+normalized archive digests in `sources.json` must both match the fresh resolved
+graph. Its lock is generated in temporary space for the compiler/std under
+test; external source pins remain fixed while toolchain versions can change.
+The explicit `scripts/codec-check.py` gate fetches once and then runs frozen
+checks from a private store/copies. It never regenerates `tests/registry`,
+`tests/consumer` or `tests/frozen`, and does not change ordinary Git resolution.

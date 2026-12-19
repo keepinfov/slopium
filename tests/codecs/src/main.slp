@@ -1,0 +1,131 @@
+(take std:prelude Result)
+(take std:builder (new :as builder-new) write-str write-byte write-i64 write-u64 size
+  build)
+(take std:string concat substring from-i64 equals)
+(take jsonlop:lib parse-with-limits limits-new stringify-checked-with-limits)
+(take httplop:lib Method Parsed Head BodyPlan parse-response-head-for parse-response-for
+  limits-default response-body body-text head-plan parse-body Limits)
+
+(fn main () -> i32 0)
+
+(test "a JSON object traverses the public HTTP response API"
+  (let source "{\"ok\":true}")
+  (let limits (limits-new 100 1))
+  (match (parse-with-limits &source &limits)
+    ((Result:Err _) false)
+    ((Result:Ok value)
+      (match (stringify-checked-with-limits &value &limits)
+        ((Result:Err _) false)
+        ((Result:Ok json)
+          (let head
+            (concat &"HTTP/1.1 200 OK\r\nContent-Length: " &(from-i64 (len &json))))
+          (let raw (concat &(concat &head &"\r\n\r\n") &json))
+          (match (parse-response-for &(Method:Get) &raw &(limits-default))
+            ((Result:Err _) false)
+            ((Result:Ok response)
+              (equals &(body-text &(response-body &response)) &source|)
+
+(test "HEAD context leaves another message for the external caller"
+  (let head "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n")
+  (let next "HTTP/1.1 204 No Content\r\n\r\n")
+  (let raw (concat &head &next))
+  (let limits (limits-default))
+  (match (parse-response-head-for &(Method:Head) &raw &limits)
+    ((Result:Err _) false)
+    ((Result:Ok parsed)
+      (match parsed
+        ((Parsed :value value :consumed used)
+          (and (= used (len &head))
+            (equals &(substring &raw used (len &raw)) &next)
+            (match (head-plan &value)
+              ((BodyPlan:NoBody) true)
+              (_ false|)
+
+(test "JSON depth rejection crosses the package boundary"
+  (let limits (limits-new 100 1))
+  (match (parse-with-limits &"[[0]]" &limits)
+    ((Result:Ok _) false)
+    ((Result:Err _) true)))
+
+(test "packed Builder crosses word boundaries through the public API"
+  (let mut output (builder-new))
+  (write-str &mut output &"prefix: ")
+  (write-i64 &mut output -9223372036854775808)
+  (write-str &mut output &" / ")
+  (write-u64 &mut output (as u64 0xFFFF_FFFF_FFFF_FFFF))
+  (write-byte &mut output (as u8 33))
+  (let count (size &output))
+  (let text (build output))
+  (and (= count (len &text))
+       (equals &text &"prefix: -9223372036854775808 / 18446744073709551615!")))
+
+(enum State
+  Pending
+  Done)
+(struct Entry ((state State) (value i64)))
+
+(fn ignored-state ((entry &Entry)) -> i64
+  (match entry
+    ((Entry :state _ :value value) (clone value|)
+
+(fn borrowed-state ((entry &Entry)) -> bool
+  (match entry
+    ((Entry :state state :value _)
+      (match state
+        ((State:Done) true)
+        (_ false|)
+
+(test "borrowed fieldless enum slots survive ignored and read fields"
+  (let entry (Entry :state (State:Done) :value 42))
+  (let mut states (list (State:Pending) (State:Done)))
+  (let copied (clone (get-ref &states 1)))
+  (let local (State:Done))
+  (and (= (ignored-state &entry) 42)
+    (borrowed-state &entry)
+    (= copied (State:Done))
+    (match &local
+      ((State:Done) true)
+      (_ false|)
+
+(test "JSON byte limits accept the exact public input size"
+  (let exact (limits-new 4 1))
+  (let short (limits-new 3 1))
+  (and
+    (match (parse-with-limits &"1234" &exact)
+      ((Result:Ok _) true)
+      ((Result:Err _) false))
+    (match (parse-with-limits &"1234" &short)
+      ((Result:Err _) true)
+      ((Result:Ok _) false|)
+
+(fn http-limits ((head i64) (body i64)) -> Limits
+  (Limits :max-start-line 8192
+          :max-field-line 8192
+          :max-field-count 100
+          :max-head-bytes head
+          :max-body-bytes body
+          :max-chunk-size 1048576
+          :strict-crlf true
+          :reject-obs-fold false))
+
+(test "close-delimited HTTP bodies respect public caller limits"
+  (let limits (http-limits 65536 4))
+  (and
+    (match (parse-response-for &(Method:Get) &"HTTP/1.1 200 OK\r\n\r\nabcd" &limits)
+      ((Result:Ok _) true)
+      ((Result:Err _) false))
+    (match (parse-response-for &(Method:Get) &"HTTP/1.1 200 OK\r\n\r\nabcde" &limits)
+      ((Result:Err _) true)
+      ((Result:Ok _) false|)
+
+(test "HTTP head limits count the final empty line through the public API"
+  (let raw "HTTP/1.1 204 No Content\r\n\r\n")
+  (let exact (http-limits (len &raw) 4))
+  (let short (http-limits (- (len &raw) 1) 4))
+  (and
+    (match (parse-response-head-for &(Method:Get) &raw &exact)
+      ((Result:Ok _) true)
+      ((Result:Err _) false))
+    (match (parse-response-head-for &(Method:Get) &raw &short)
+      ((Result:Err _) true)
+      ((Result:Ok _) false|)
