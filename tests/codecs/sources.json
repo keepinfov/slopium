@@ -5,8 +5,8 @@
     "tests": 93
   },
   "jsonlop": {
-    "checksum": "6b1a47ab887884212c122e9947444c0226d563eac8041d2e2f597b32c074dab0",
-    "source": "git+https://github.com/keepinfov/jsonlop.git?rev=5320b66f1d51bd1148893e89014764b46c422f75#5320b66f1d51bd1148893e89014764b46c422f75",
-    "tests": 41
+    "checksum": "968af9c6e6c010b4954878dae2e65eb391ff9acdfc5e54b325a45295ff2acb7d",
+    "source": "git+https://github.com/keepinfov/jsonlop.git?rev=a4db2e2242f240f44c51f9eb3921c541aefa4fe1#a4db2e2242f240f44c51f9eb3921c541aefa4fe1",
+    "tests": 88
   }
 }

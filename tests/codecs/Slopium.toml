@@ -6,5 +6,5 @@ entry = "src/main.slp"
 
 [dependencies]
 std = { toolchain = true }
-jsonlop = { git = "https://github.com/keepinfov/jsonlop.git", rev = "5320b66f1d51bd1148893e89014764b46c422f75" }
+jsonlop = { git = "https://github.com/keepinfov/jsonlop.git", rev = "a4db2e2242f240f44c51f9eb3921c541aefa4fe1" }
 httplop = { git = "https://github.com/keepinfov/httplop.git", rev = "1c2ef37485529ca0ce904f2ad1a8fd560c1b5405" }
