@@ -723,8 +723,12 @@ support and release provenance remain separate gates.
 
 The manual publisher accepts trusted `main` only after all six source checks
 pass, tests the actual image before push and verifies its registry digest,
-architecture and source identity. Revision tags include the full source SHA;
-`main-slim` is a mutable preview alias, not a release number. Existing revision
-tags cannot be replaced with different bytes. No Git tag, package archive,
-lockfile, version or signing rule changes. Registry visibility is not changed;
+architecture and source identity. Revision tags include the full source SHA,
+the variant, Debian suite and architecture. `edge-slim-trixie` and `edge-slim`
+are mutable preview aliases, with `main-slim` retained as a deprecated
+compatibility alias (`D-171`). Existing revision tags cannot be replaced with
+different bytes. Aliases are promoted/read back sequentially, not atomically;
+a failed promotion has no success summary and may leave earlier aliases updated.
+Release-version and stable aliases are reserved for actual approved releases.
+No Git tag, package archive, lockfile, version or signing rule changes. Registry visibility is not changed;
 private packages require authorized pulls.

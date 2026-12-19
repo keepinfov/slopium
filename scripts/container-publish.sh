@@ -31,8 +31,8 @@ if len(checks)!=len(required) or {x["name"] for x in checks}!=required or any(x[
 }
 require_green_main
 image="ghcr.io/$GITHUB_REPOSITORY"
-revision="$image:sha-$GITHUB_SHA-slim-amd64"
-floating="$image:main-slim"
+revision="$image:sha-$GITHUB_SHA-slim-trixie-amd64"
+aliases=("$image:edge-slim-trixie" "$image:edge-slim" "$image:main-slim")
 local_image="slopium:publish-$GITHUB_SHA"
 docker buildx build --load --provenance=false --platform linux/amd64 \
   --file containers/Dockerfile.slim --tag "$local_image" \
@@ -64,13 +64,20 @@ docker pull --platform linux/amd64 "$image@$digest"
   fail 'remote source revision differs'
 docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges "$image@$digest" slopium --version
-require_green_main
-docker buildx imagetools create --prefer-index=false --tag "$floating" "$image@$digest"
-[[ "$(docker buildx imagetools inspect "$floating" --format '{{.Manifest.Digest}}')" == "$digest" ]] ||
-  fail 'floating alias digest differs'
-printf '%s\n' '## Verified amd64 preview' '' \
-  "- Source: \`$GITHUB_SHA\`" "- Revision: \`$revision\`" \
-  "- Alias: \`$floating\`" "- Digest: \`$image@$digest\`" '' \
-  'No release, ARM64, signature or anonymous-access claim. Package visibility is unchanged.' \
-  >> "$GITHUB_STEP_SUMMARY"
+# Registry tags are promoted sequentially, not atomically. Stop before the next
+# alias on a moved main or failed write/read; never report partial promotion as complete.
+for alias in "${aliases[@]}"; do
+  require_green_main
+  docker buildx imagetools create --prefer-index=false --tag "$alias" "$image@$digest"
+  [[ "$(docker buildx imagetools inspect "$alias" --format '{{.Manifest.Digest}}')" == "$digest" ]] ||
+    fail "preview alias digest differs: $alias"
+done
+{
+  printf '%s\n' '## Verified amd64 preview' '' \
+    "- Source: \`$GITHUB_SHA\`" "- Revision: \`$revision\`"
+  for alias in "${aliases[@]}"; do printf '%s\n' "- Alias: \`$alias\`"; done
+  printf '%s\n' "- Digest: \`$image@$digest\`" '' \
+    'The main-slim alias is deprecated; use edge-slim-trixie or edge-slim.' \
+    'No release, ARM64, signature or anonymous-access claim. Package visibility is unchanged.'
+} >> "$GITHUB_STEP_SUMMARY"
 echo "container-publish: $image@$digest ($revision)"
