@@ -25,4 +25,5 @@ jobs:
       - name: build and check the amd64 application builder
         run: |
           scripts/container-ci-check.sh
+          scripts/container-publish-check.sh
           scripts/container-ci.sh

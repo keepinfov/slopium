@@ -18,6 +18,10 @@ out of the build path. Frozen dev/release builds must preserve the lock and
 produce `100`. This checks the packaged toolchain without Rust or the compiler
 checkout, not a new registry fixture or an image publication.
 
+The fast `scripts/container-ci-check.sh` and `scripts/container-publish-check.sh`
+exercise config cleanup and publisher refusal/order with offline command doubles.
+They do not replace the real image smoke gate or validate registry availability.
+
 ## Why the registry is committed
 
 `nix flake check` builds `checks.lock-build`: the consumer, built by

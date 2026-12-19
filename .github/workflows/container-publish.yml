@@ -1,0 +1,29 @@
+name: container-publish
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghcr-slim-main
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: build, check and publish the exact verified main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/container-ci.sh scripts/container-publish.sh

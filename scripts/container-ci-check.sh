@@ -13,6 +13,8 @@ export CONFIG_EVIDENCE="$scratch/evidence"
 for expected in 0 23; do
   export EXPECTED_EXIT="$expected"
   actual=0
+  # The child expands its isolated environment, not this parent shell.
+  # shellcheck disable=SC2016
   "$root/scripts/container-ci.sh" bash -eu -c '
     [[ "$DOCKER_CONFIG" != "$ORIGINAL_CONFIG" ]]
     [[ -d "$DOCKER_CONFIG" && ! -e "$DOCKER_CONFIG/config.json" ]]

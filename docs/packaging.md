@@ -713,9 +713,18 @@ transport tools in the final image. Bundled libraries and the C runtime travel
 inside the programs; application builds need neither Rust nor a compiler
 checkout. No package format, checksum, lockfile or trust-key rule changes.
 
-The image is currently a local `linux/amd64` application builder, not a
-published release artifact or a minimal application runtime. Its base image
+The image is a `linux/amd64` application builder, not a versioned release
+artifact or a minimal application runtime. Its base image
 indexes are pinned by digest; installed APT packages are not snapshot-pinned,
 so rebuilds can change package versions and image bytes. Repeat validation when
 updating either. `containers/README.md` documents the inventory and local use;
-registry publication and native ARM64-host support are separate gates.
+manual GHCR preview publication follows `D-170`, while native ARM64-host
+support and release provenance remain separate gates.
+
+The manual publisher accepts trusted `main` only after all six source checks
+pass, tests the actual image before push and verifies its registry digest,
+architecture and source identity. Revision tags include the full source SHA;
+`main-slim` is a mutable preview alias, not a release number. Existing revision
+tags cannot be replaced with different bytes. No Git tag, package archive,
+lockfile, version or signing rule changes. Registry visibility is not changed;
+private packages require authorized pulls.

@@ -43,6 +43,11 @@ It isolates Docker client state through `scripts/container-ci.sh`; the fast
 `scripts/container-ci-check.sh` checks cleanup and exit-status propagation without
 Docker. The wrapper does not change a developer's saved login or context.
 
+GHCR preview publication is a separate manual trusted-main workflow. Only its
+publisher job receives package-write permission, and it refuses unverified or
+moved source; the image gate still precedes login and push. See the preview
+contract in `containers/README.md` before dispatching it.
+
 ## Find something to do
 
 - Bugs and proposals live in the

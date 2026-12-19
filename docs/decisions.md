@@ -180,6 +180,7 @@ of what was believed at the time is the part worth keeping.
 - [D-165 — packed byte storage needs its own measurement first](#d-165--packed-byte-storage-needs-its-own-measurement-first)
 - [D-167 — the builder packs bytes inside ordinary words](#d-167--the-builder-packs-bytes-inside-ordinary-words)
 - [D-169 — the slim container builds its own toolchain on its runtime baseline](#d-169--the-slim-container-builds-its-own-toolchain-on-its-runtime-baseline)
+- [D-170 — GHCR previews publish checked main with isolated workflow credentials](#d-170--ghcr-previews-publish-checked-main-with-isolated-workflow-credentials)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4150,3 +4151,23 @@ not such validation. The local image has no release tag or registry publication
 contract. Publishing, provenance and application runtime images are separate
 work; the compiler/manager protocol, runtime ABI and release version do not
 change with this distribution.
+
+## D-170 — GHCR previews publish checked main with isolated workflow credentials
+
+Status: approved · 2026-12-19
+
+Manual GHCR previews build the exact trusted main commit only after the six
+source CI checks succeed, run the existing image smoke gate before login and
+verify a registry pull against the checked image identity and revision label.
+Only the manual publisher job receives workflow-scoped `packages: write`; PR
+checks remain read-only. Public base pulls use a private disposable Docker
+config instead of inheriting runner logins or modifying saved credentials.
+
+A preview carries a full-SHA revision tag and a mutable `main-slim` alias, not
+a release number. A moved main stops publication, and a revision tag with
+different bytes is refused. This avoids publishing an old local image under
+new source metadata or requiring long-lived personal registry credentials.
+Package visibility is not changed implicitly. Digest/source checks are not a
+signature or provenance attestation; native ARM64, release manifests and their
+provenance remain separate work. No compiler version, Git tag, dependency,
+package archive or trust-key rule changes.
