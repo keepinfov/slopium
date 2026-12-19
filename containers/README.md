@@ -117,16 +117,22 @@ runs the same non-root/offline smoke gate, then logs into GHCR with its
 short-lived workflow token. Only that publisher job has `packages: write`; PR
 checks remain read-only. Registry auth lives in the disposable Docker config.
 
-It publishes `ghcr.io/keepinfov/slopium:sha-<full-commit>-slim-amd64` and updates
-`ghcr.io/keepinfov/slopium:main-slim` to the verified digest. Existing revision
-tags with different image bytes are refused, not overwritten. If main moves,
-the job stops before updating its alias; dispatch again after the new CI passes.
-The job summary records source, tags and digest after a registry pull confirms
-the checked image identity and source label.
+It publishes `ghcr.io/keepinfov/slopium:sha-<full-commit>-slim-trixie-amd64`
+and promotes `edge-slim-trixie` and its short alias `edge-slim` to the verified
+digest (`D-171`). `main-slim` is a deprecated compatibility alias promoted last;
+existing revision tags and digests remain valid and are never deleted here.
+Revision tags with different image bytes are refused, not overwritten.
+
+Each alias is promoted and read back separately, with fresh source CI/main checks
+before each write. Registry updates are not atomic: if main moves or a write/read
+fails, some aliases may already point at the new verified digest while later
+ones still point at an older image. The job fails without a success summary;
+inspect actual tags before recovery rather than assuming rollback. The successful
+summary records all aliases only after their digests match the checked image.
 
 ```sh
-docker pull ghcr.io/keepinfov/slopium:main-slim
-docker run --rm ghcr.io/keepinfov/slopium:main-slim slopium --version
+docker pull ghcr.io/keepinfov/slopium:edge-slim-trixie
+docker run --rm ghcr.io/keepinfov/slopium:edge-slim-trixie slopium --version
 ```
 
 A preview is not a versioned release, signature or provenance attestation. Its
@@ -134,3 +140,20 @@ compiler version still names the last release; the image revision label identifi
 the actual source. Package visibility is not changed by the workflow: pulls need
 registry access unless the owner has made the package public. Native ARM64 and
 release-manifest/provenance automation are not provided here.
+
+### Image family
+
+The naming contract reserves the following families; a reserved name does not
+mean that its image or release has been built or published:
+
+| Variant | Main preview | Actual release |
+| --- | --- | --- |
+| Debian slim builder | `edge-slim-trixie`, `edge-slim` | `<version>-slim-trixie`, `<version>-slim` |
+| Future full SDK | `edge-trixie`, `edge` | `<version>-trixie`, `<version>` |
+| Future musl/Alpine | `edge-alpine<base-version>`, `edge-alpine` | `<version>-alpine<base-version>`, `<version>-alpine` |
+
+Only actual approved releases may update `latest`, `trixie`, `slim-trixie` or
+`slim`. The compiler's embedded last-release version cannot identify unreleased
+main. `edge` promises no daily schedule; no `nightly` tag is implied. Architecture
+suffixes belong to immutable build tags, not an unvalidated multi-platform claim.
+Full SDK and musl/Alpine support require their own implementation and validation.

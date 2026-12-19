@@ -182,6 +182,7 @@ of what was believed at the time is the part worth keeping.
 - [D-168 — the default target and C driver follow the host architecture](#d-168--the-default-target-and-c-driver-follow-the-host-architecture)
 - [D-169 — the slim container builds its own toolchain on its runtime baseline](#d-169--the-slim-container-builds-its-own-toolchain-on-its-runtime-baseline)
 - [D-170 — GHCR previews publish checked main with isolated workflow credentials](#d-170--ghcr-previews-publish-checked-main-with-isolated-workflow-credentials)
+- [D-171 — image tags distinguish preview channels, variants and distributions](#d-171--image-tags-distinguish-preview-channels-variants-and-distributions)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4203,3 +4204,30 @@ Package visibility is not changed implicitly. Digest/source checks are not a
 signature or provenance attestation; native ARM64, release manifests and their
 provenance remain separate work. No compiler version, Git tag, dependency,
 package archive or trust-key rule changes.
+
+## D-171 — image tags distinguish preview channels, variants and distributions
+
+Status: approved · 2026-12-19
+
+Toolchain main previews use `edge-slim-trixie` and `edge-slim` for the Debian
+slim builder, with immutable `sha-<full-commit>-slim-trixie-amd64` build tags.
+`edge` is an unreleased channel, not a nightly schedule or the compiler's last
+release number. Full SDK names are reserved as `edge-trixie`/`edge`; future
+musl/Alpine names include their Alpine base version and may have an `edge-alpine`
+short alias only after supported musl targets and image validation exist.
+This supersedes only `D-170`'s primary alias spelling. Its manual publication,
+source CI, image smoke, credentials, revision-byte and digest rules still apply.
+
+Actual approved releases may use `<version>-slim-trixie`/`<version>-slim` and
+`<version>-trixie`/`<version>`; `slim-trixie`, `slim`, `trixie` and `latest` are
+reserved stable release aliases, never unreleased main. A version embedded in
+an unreleased compiler is not evidence that its image is that released version.
+The naming family does not itself implement a full SDK, Alpine, native ARM64,
+release manifests, signatures or provenance.
+
+`main-slim` remains a deprecated compatibility alias and existing SHA references
+and digests remain valid. Every alias is promoted and read back against the
+verified digest separately, with a fresh main/source gate before each write.
+Registry writes are sequential, not atomic; failure can leave earlier aliases
+updated. A partial promotion stops without a success summary, never overwrites
+a conflicting revision tag and does not silently delete or roll back tags.

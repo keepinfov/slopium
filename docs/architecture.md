@@ -22,7 +22,9 @@ Both executables are built inside the same Debian release used by the final
 stage, with their runtime and standard library embedded. The final image keeps
 native C assembly/link tools and dependency transport tools, not Rust or the
 compiler source. It is an amd64 application builder. Manual GHCR previews
-(`D-170`) build and smoke-test verified main before publication; native ARM64,
+(`D-170`) build and smoke-test verified main before publication. Distro-aware
+`edge` aliases (`D-171`) distinguish previews from actual release tags; each
+promotion is verified, not a multi-tag atomic transaction. Native ARM64,
 release provenance and application runtime images remain separate work.
 
 ## Compiler stages
