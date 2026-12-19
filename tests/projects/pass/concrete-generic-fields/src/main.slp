@@ -1,0 +1,31 @@
+(take std:prelude Option Result)
+(take std:io println println-i64)
+
+(struct Record ((maybe (Option String)) (items (List (Option i64|)
+(enum Envelope
+  (Ready ((value (Result String i64|)
+
+(fn main () -> i32
+  (let value
+    (Record :maybe (Option:Some "kept") :items (list (Option:Some 7) (Option:None))))
+  (match &value
+    ((Record :maybe maybe :items items)
+      (match maybe
+        ((Option:Some text) (println text))
+        ((Option:None) (println &"missing")))
+      (match (get-ref items 0)
+        ((Option:Some number) (println-i64 (clone number)))
+        ((Option:None) (println-i64 0)))))
+  (let packet (Envelope:Ready (Result:Ok "inner")))
+  (match packet
+    ((Envelope:Ready result)
+      (match result
+        ((Result:Ok text) (println &text))
+        ((Result:Err _) (println &"error")))))
+  (let copied (clone &value))
+  (match copied
+    ((Record :maybe maybe :items _)
+      (match maybe
+        ((Option:Some text) (println &text))
+        ((Option:None) (println &"lost")))))
+  0)
