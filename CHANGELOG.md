@@ -92,6 +92,8 @@ rather than everything it touched.
 - Normalize concrete generic aggregate fields before type checking, so ordinary
   structs and enum variants can store Option/Result values without spurious type
   mismatches.
+- Keep disposable codec test copies writable when resolving a new toolchain
+  version, without changing immutable store files or frozen-test lock checks.
 
 
 ## [0.17.0] - 2026-08-31
