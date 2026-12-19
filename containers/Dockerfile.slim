@@ -33,3 +33,22 @@ LABEL org.opencontainers.image.title="Slopium slim application builder" \
 ENV LANG=C.UTF-8
 WORKDIR /work
 CMD ["slopium", "--help"]
+
+# LSP is built only when the full target is requested. The slim dependency
+# graph and its final inventory remain independent of developer tools.
+FROM builder AS full-builder
+RUN cargo build --release --locked -p slopium-lsp \
+    && install -Dm755 target/release/slopium-lsp /out/full/slopium-lsp
+
+FROM slim AS full
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        gdb valgrind qemu-user gcc-aarch64-linux-gnu \
+        binutils-aarch64-linux-gnu libc6-dev-arm64-cross \
+    && ln -s /usr/bin/aarch64-linux-gnu-gcc /usr/local/bin/aarch64-unknown-linux-gnu-cc \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=full-builder /out/full/slopium-lsp /usr/local/bin/slopium-lsp
+LABEL org.opencontainers.image.title="Slopium full development SDK"
+
+# Preserve the original no-target build as slim, even with full stages present.
+FROM slim AS default

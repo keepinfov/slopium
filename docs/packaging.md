@@ -730,5 +730,12 @@ compatibility alias (`D-171`). Existing revision tags cannot be replaced with
 different bytes. Aliases are promoted/read back sequentially, not atomically;
 a failed promotion has no success summary and may leave earlier aliases updated.
 Release-version and stable aliases are reserved for actual approved releases.
-No Git tag, package archive, lockfile, version or signing rule changes. Registry visibility is not changed;
-private packages require authorized pulls.
+No Git tag, package archive, lockfile, version or signing rule changes. Registry
+visibility is not changed; private packages require authorized pulls.
+
+The `full` target (`D-172`) reuses the same packaged compiler/manager and adds
+LSP, native GDB/Valgrind and QEMU/AArch64 GNU development tools. It has a separate
+final inventory and must not enlarge the slim dependency graph. Cross GCC is
+exposed under Slopium's expected `aarch64-unknown-linux-gnu-cc` name, with the
+Debian guest sysroot kept distinct from native libraries. No package archive,
+lockfile, runtime ABI or dependency resolution rule changes with this SDK.

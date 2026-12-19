@@ -94,6 +94,18 @@ docker run --rm -v "$PWD:/work" -w /work slopium:local-slim slopium build
 через `--image slopium:local-slim`. Этот gate дополняет `scripts/verify.sh`,
 а не заменяет его.
 
+Полный SDK собирается отдельно и не увеличивает slim:
+
+```sh
+docker build --platform linux/amd64 --target full \
+  -f containers/Dockerfile.slim -t slopium:local-full .
+```
+
+Он добавляет `slopium-lsp`, GDB, Valgrind, QEMU user-mode и GNU cross-toolchain
+с sysroot для AArch64. Rust/Cargo и исходники компилятора в итоговый SDK не
+попадают. Это среда разработки приложений, не нативный ARM64-образ; будущие
+теги `edge-trixie` и `edge` требуют отдельной проверенной публикации.
+
 ## Установка в конфигурацию NixOS
 
 Flake отдаёт overlay и два модуля, поэтому toolchain ставится системно, а не

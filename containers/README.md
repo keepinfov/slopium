@@ -1,8 +1,9 @@
-# Slim toolchain image
+# Toolchain images
 
 The image is an **application builder**, currently for `linux/amd64`, not a
 release or a minimal application runtime. Manual GHCR previews are described
-below. Native ARM64-host validation and a full development image remain separate.
+below. The full SDK is a separate build target; native ARM64-host validation
+remains separate.
 
 ## Build and use
 
@@ -149,11 +150,47 @@ mean that its image or release has been built or published:
 | Variant | Main preview | Actual release |
 | --- | --- | --- |
 | Debian slim builder | `edge-slim-trixie`, `edge-slim` | `<version>-slim-trixie`, `<version>-slim` |
-| Future full SDK | `edge-trixie`, `edge` | `<version>-trixie`, `<version>` |
+| Full SDK | `edge-trixie`, `edge` | `<version>-trixie`, `<version>` |
 | Future musl/Alpine | `edge-alpine<base-version>`, `edge-alpine` | `<version>-alpine<base-version>`, `<version>-alpine` |
 
 Only actual approved releases may update `latest`, `trixie`, `slim-trixie` or
 `slim`. The compiler's embedded last-release version cannot identify unreleased
 main. `edge` promises no daily schedule; no `nightly` tag is implied. Architecture
 suffixes belong to immutable build tags, not an unvalidated multi-platform claim.
-Full SDK and musl/Alpine support require their own implementation and validation.
+The full SDK has its own inventory and checks below. Musl/Alpine support still
+requires its own implementation and validation.
+
+## Full development SDK
+
+The `full` target extends the same Debian/glibc slim stage (`D-172`) with:
+
+- the `slopium-lsp` language server, built with locked Cargo dependencies in a
+  separate builder stage;
+- GDB and Valgrind for native application debugging and memory checks;
+- QEMU user-mode emulators, including `qemu-aarch64`;
+- Debian's `gcc-aarch64-linux-gnu`, `binutils-aarch64-linux-gnu` and
+  `libc6-dev-arm64-cross`, including `/usr/aarch64-linux-gnu` as the guest sysroot;
+- `aarch64-unknown-linux-gnu-cc`, an alias for Debian's cross GCC matching
+  Slopium's default cross-driver name, not a second compiler.
+
+```sh
+docker build --platform linux/amd64 --target full \
+  -f containers/Dockerfile.slim -t slopium:local-full .
+docker run --rm slopium:local-full slopium --version
+```
+
+The full SDK still has no Rust/Cargo, compiler source checkout, Nix store or
+application dependencies baked into it. It is an application development SDK,
+not the environment for rebuilding Slopium's Rust workspace. Extra tools bring
+their ordinary Debian dependencies, including debug/Python libraries; the slim
+target does not depend on the full stages or those packages. A build without
+`--target` remains slim for compatibility. Both variants keep the same default
+manager-help command and support arbitrary non-root UID/GID with a writable home
+and package store as shown above.
+
+The reserved full preview tags are `edge-trixie` and `edge`; defining this target
+does not publish them. QEMU guest execution is not native ARM64 compiler-host
+validation. No container requires a Docker socket, host home or blanket
+`--privileged` mode. Measure each built variant's disk usage and compressed
+registry layers separately; a full SDK is intentionally larger than slim, and
+no size or reproducible-APT-byte guarantee is made.
