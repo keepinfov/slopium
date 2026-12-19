@@ -4285,3 +4285,33 @@ QEMU and an architecture check for cross-built test executables. Missing tools,
 changed source bytes or reduced test counts cannot become passing skips. A
 hosted aggregate must reject any failed/skipped matrix leg before publication;
 ordinary offline controls remain checks of the harness, not codec execution.
+
+
+## D-174 — release image provenance is bound to the annotated tag context
+
+Status: approved · 2026-12-19
+
+Stable images use a separate manually dispatched tag-context workflow. An
+annotated stable tag must resolve to the checked source integrated into main,
+all twelve exact-source gates must pass, the manifest/changelog must agree,
+and the archive workflow must already have produced its draft release. Running
+from main and merely checking out a tag would leave Actions provenance naming
+the wrong workflow source, so that context is rejected rather than relabelled.
+The archive version job has a distinct check name to avoid colliding with the
+source strict gate at the same commit.
+
+Both validated amd64 variants undergo real smoke before registry login and a
+pull-by-digest check before the existing GitHub provenance action attests them.
+Established verification must bind the OCI digest to this repository, workflow,
+signer/source commit and tag before any release alias is promoted. Revision
+candidates and exact-version aliases refuse different bytes; moving stable
+aliases refuse downgrades. Edge previews remain a separate channel with no new
+attestation claim. No new cryptographic implementation, source package format,
+dependency or author key is introduced.
+
+Alias writes are sequential and can partially complete; failed jobs never claim
+rollback. An unattested candidate may remain but cannot become a stable alias
+through this workflow. Mutable APT prevents byte-reproducible image claims.
+Provenance identifies the producer and source context, not source equivalence,
+safety, native ARM support or musl compatibility. GitHub releases remain drafts
+for manual publication; image publication is an independently authorized action.
