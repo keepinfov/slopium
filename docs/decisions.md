@@ -184,6 +184,7 @@ of what was believed at the time is the part worth keeping.
 - [D-170 — GHCR previews publish checked main with isolated workflow credentials](#d-170--ghcr-previews-publish-checked-main-with-isolated-workflow-credentials)
 - [D-171 — image tags distinguish preview channels, variants and distributions](#d-171--image-tags-distinguish-preview-channels-variants-and-distributions)
 - [D-172 — the full SDK extends slim without changing its build or inventory](#d-172--the-full-sdk-extends-slim-without-changing-its-build-or-inventory)
+- [D-173 — codec consumers pin source bytes without freezing the tested toolchain](#d-173--codec-consumers-pin-source-bytes-without-freezing-the-tested-toolchain)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4257,3 +4258,30 @@ or native ARM64-host claim. Publishing full must require its own source CI gate
 and actual smoke, while PR jobs stay read-only. Musl/Alpine, application runtime
 images and versioned release/provenance automation remain separate work. Package
 source identity, language syntax, C ABI and workspace dependencies do not change.
+
+
+## D-173 — codec consumers pin source bytes without freezing the tested toolchain
+
+Status: approved · 2026-12-19
+
+JSON and HTTP remain separate packages. The integration consumer records their
+full public Git revisions and normalized archive digests, and checks both
+against a fresh manager-resolved graph before running public-API regressions.
+The checked-in source pins are review candidates, not invented release tags.
+Each package's own suite also runs from a temporary copy of its verified store
+entry; tests never mutate the package store or tracked fixture.
+
+The consumer lock is created in scratch space for the actual compiler and its
+bundled libraries, then held frozen through execution. Committing a toolchain-
+specific lock here would make each new compiler release require changing an
+otherwise unchanged external source fixture. Explicit external archive digests
+retain source identity without that coupling. No package, index, signing or
+lock format changes, binary cache, bundled service library or new dependency
+are introduced. Git pins do not assert source-author authentication.
+
+The network-dependent gate is explicit and separate from offline verification.
+Hosted coverage must execute both GNU targets and both profiles, using explicit
+QEMU and an architecture check for cross-built test executables. Missing tools,
+changed source bytes or reduced test counts cannot become passing skips. A
+hosted aggregate must reject any failed/skipped matrix leg before publication;
+ordinary offline controls remain checks of the harness, not codec execution.
