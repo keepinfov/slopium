@@ -13,6 +13,87 @@ rather than everything it touched.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-20
+
+### Added
+- Added `bench/`: seven kernels in Slopium, C, Rust, Python and Java with a
+  harness that builds, verifies and measures them (`nix develop .#bench -c
+  python3 bench/run.py`), plus `devShells.bench` for the toolchains.
+- Added `(return expression)`: the function's answer from any depth. Every
+  scope it stands in runs what it deferred before it releases what it owns,
+  inner scopes first, and the nearest function is the one it leaves — inside a
+  `lambda`, the `lambda`. A binding may move out through a guard's `return`
+  and still be used on the path that answers. It is written where statements
+  go — a body, a branch, an arm, a loop body — and refused in a value being
+  built or under a call's arguments, and a function may not be named `return`,
+  because every call would read as the form first.
+- Add reproducible builder diagnostics that separate append, finalization and
+  checksum timings, with checked C/Rust controls and raw time/RSS samples.
+- The core runtime provides `sl_rt_builder_pack_words` for checked byte packing
+  into borrowed word storage, without resizing or taking ownership. The public
+  builder keeps its existing representation until compact storage integration.
+- Build Slopium applications in a local amd64 slim container with the compiler,
+  manager, native C tools and dependency transports already installed, without
+  installing Rust or copying host-specific toolchain binaries.
+- Publish checked amd64 toolchain previews to GHCR through a manual trusted-main
+  workflow, with source-SHA tags, digest verification and isolated registry
+  auth.
+- Build a separate full development SDK with LSP, GDB, Valgrind and AArch64
+  cross-execution tools, keep the slim builder independent, and require the
+  full image gate before manual SDK publication.
+- Add a public JSON/HTTP consumer check with pinned source archives, packed
+  Builder and borrowed-enum regressions across GNU targets and build profiles.
+- Publish amd64 release toolchain images from annotated tags, verifying source
+  gates, smoke and OCI provenance before promoting immutable version aliases
+  and downgrade-protected stable tags; preview aliases remain separate.
+- Exercise typed JSON fields and ordered nested validation errors through the
+  pinned public consumer, including optional values stored in aggregate fields.
+
+### Changed
+- A closure built and called in the same function costs no allocation in a
+  release build: the block nothing reads becomes a null word and its drop goes
+  with it, so `((<< double increment) n)` compiles to the arithmetic of the
+  nesting and nothing else. A closure that captures, or one that escapes the
+  function, keeps its block exactly as before.
+- `std:builder` copies long string pieces through one runtime call, avoiding
+  a separate call to read each byte. Pieces of at most eight bytes keep a
+  direct byte loop. Buffer growth still pushes one word per byte; the buffer
+  representation and memory cost are unchanged.
+- Integer writes through `core:builder` and `std:builder` no longer allocate a
+  temporary digit list, including the full signed and unsigned 64-bit ranges.
+- **Breaking:** `core:builder:Builder` and its `std:builder` export store eight
+  bytes per word and build an independently owned String with one final copy.
+  Public functions and float integration remain; direct `bytes` constructors,
+  field access and patterns migrate to `new`/writers, `size` and `build`.
+- Name GHCR builder previews `edge-slim-trixie` and `edge-slim`, retain
+  `main-slim` as a deprecated alias, and verify each promoted tag independently.
+
+### Fixed
+- `get`, `remove` and `replace` return a `f64` element as the double that was
+  stored, on both targets and in both profiles. A builtin hands an element back
+  as a machine word, and the word's bits stayed in the integer result register
+  where no reader looked, so a float read out of a list arrived as the bits
+  reinterpreted: `(get &(list 1.5) 0)` answered `4.7e-324`.
+- `std:map` rehashes in time linear in the entries it moves: the old buckets
+  and the entries themselves were drained from the front of a list, which made
+  one rehash quadratic in what it carried and every doubling pay it again.
+- Keep returned function values alive across branch merges in release builds,
+  so calling the selected function no longer dereferences a null closure.
+- Cross-backend checks reject matching crashes, timeouts and launch failures
+  before comparing output, and verify arithmetic failures on both targets.
+- Borrowing a fieldless enum inside a struct pattern, from a local, or through
+  `get-ref` no longer fails MIR verification with `SL0700` or miscompiles
+  `AddressOf` and borrowed `match` across x86-64 and AArch64.
+- `DEFAULT_TARGET` and the default C driver in `slopic` and `slopium` now follow
+  the host architecture (`aarch64-unknown-linux-gnu` with `cc` on AArch64 hosts,
+  `<triple>-cc` when cross-compiling) instead of staying hardcoded to x86-64.
+- Let the language server exit after `shutdown`/`exit` by closing its message
+  channels before waiting for the stdio threads.
+- Normalize concrete generic aggregate fields before type checking, so ordinary
+  structs and enum variants can store Option/Result values without spurious type
+  mismatches.
+
+
 ## [0.17.0] - 2026-08-31
 
 ### Added
@@ -686,7 +767,8 @@ The baseline this changelog was reconstructed from: the language core, the
 package manager, the language server and the Neovim plugin as they stood when
 tagging began.
 
-[Unreleased]: https://github.com/keepinfov/slopium/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/keepinfov/slopium/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/keepinfov/slopium/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/keepinfov/slopium/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/keepinfov/slopium/compare/v0.15.2...v0.16.0
 [0.15.2]: https://github.com/keepinfov/slopium/compare/v0.15.1...v0.15.2
