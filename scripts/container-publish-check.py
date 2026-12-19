@@ -24,8 +24,9 @@ elif name=='gh':
   print('f'*40 if limit and n>=limit else sha)
  else:
   names=['version','cargo','projects','verify','commits','slim']
+  if mode!='codec-gate-missing':names.append('codecs')
   if variant=='full' and mode!='full-gate-missing':names.append('full')
-  print(json.dumps({'check_runs':[{'name':n,'status':'completed','conclusion':'failure' if (mode=='red-ci' and n=='verify') or (mode=='full-gate-red' and n=='full') else 'success'} for n in names]}))
+  print(json.dumps({'check_runs':[{'name':n,'status':'completed','conclusion':'failure' if (mode=='red-ci' and n=='verify') or (mode=='full-gate-red' and n=='full') or (mode=='codec-gate-red' and n=='codecs') else 'success'} for n in names]}))
 elif name=='docker':
  if args[0]=='login':
   assert sys.stdin.read()=='not-a-real-token'
@@ -51,6 +52,7 @@ else:sys.exit(99)
 MODES = (
     "success", "red-ci", "smoke-fails", "moved-main", "existing-different",
     "existing-same", "registry-denied", "moved-before-alias",
+    "codec-gate-missing", "codec-gate-red",
     "moved-between-aliases", "alias-mismatch", "alias-fails",
 )
 with tempfile.TemporaryDirectory(prefix="slopium-publisher-test-") as temporary:

@@ -113,7 +113,8 @@ cleanup without Docker or registry access.
 ## Verified GHCR previews
 
 `container-publish` is a manual-only Actions workflow, dispatched from `main`
-after the six base source checks pass. Select `variant: slim` (default) or
+after the seven base source checks pass, including the `codecs` aggregate.
+Select `variant: slim` (default) or
 `variant: full`; full additionally requires the separate `full` source CI gate.
 It builds that exact commit and explicit Docker target inside Debian,
 runs the same non-root/offline smoke gate, then logs into GHCR with its

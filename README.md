@@ -1672,3 +1672,23 @@ nvim examples/fibonacci.slp
 
 Это намеренно небольшой, но сквозной AOT compiler. Новые возможности
 добавляются после стабилизации соответствующих compiler/runtime interfaces.
+
+
+## Проверка внешних JSON/HTTP-пакетов
+
+`jsonlop` и `httplop` остаются отдельными библиотеками, не частью `std`.
+Фикстура `tests/codecs/` закрепляет полные Git-коммиты и digest архивов.
+После сборки `slopic` и `slopium` явная интеграционная проверка запускается так:
+
+```sh
+python3 scripts/codec-check.py --target x86_64-unknown-linux-gnu --profile dev
+```
+
+Первая загрузка требует сети; дальнейшие тесты используют временный store и
+frozen-lock. Для AArch64 нужны GNU cross-toolchain и QEMU. Обычная офлайн-проверка
+`python3 scripts/codec-check-test.py` проверяет только защитные условия harness,
+а не заменяет выполнение пакетов. Подробности — `tests/codecs/README.md`.
+
+CI запускает этот гейт для обеих GNU-архитектур в dev/release; итоговая проверка
+`codecs` блокирует публикацию контейнеров при сбое или пропуске части матрицы.
+Обычный `scripts/verify.sh` запускает только офлайн-проверки самого harness.
