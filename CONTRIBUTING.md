@@ -39,6 +39,9 @@ a skip. This explicit gate is separate from `scripts/verify.sh`; see
 [`containers/README.md`](containers/README.md) for its inventory and limits.
 The container CI workflow runs the same build-only gate on pull requests and
 `main`, without registry credentials, a push step or publication permissions.
+It isolates Docker client state through `scripts/container-ci.sh`; the fast
+`scripts/container-ci-check.sh` checks cleanup and exit-status propagation without
+Docker. The wrapper does not change a developer's saved login or context.
 
 ## Find something to do
 

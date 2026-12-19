@@ -99,3 +99,12 @@ than the vendor tree. Fixtures in the checkout are never regenerated here.
 This is additional to `scripts/verify.sh`, which does not assume a Docker
 daemon. Neither manifest availability nor this amd64 gate validates a native
 ARM64 toolchain or an application server's network behavior.
+
+The hosted CI gate invokes `scripts/container-ci.sh`, which uses a disposable,
+mode-0700 Docker client configuration and cleans it up on success or failure.
+Public base pulls do not inherit runner logins or credential helpers; the
+runner's original configuration is never edited. This wrapper assumes CI's
+default local daemon and system-installed Buildx, not a developer's custom
+Docker contexts or per-user plugins. Local `container-check.sh` keeps its normal
+configuration. `scripts/container-ci-check.sh` tests isolation, exit status and
+cleanup without Docker or registry access.
