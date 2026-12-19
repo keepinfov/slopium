@@ -757,3 +757,12 @@ test; external source pins remain fixed while toolchain versions can change.
 The explicit `scripts/codec-check.py` gate fetches once and then runs frozen
 checks from a private store/copies. It never regenerates `tests/registry`,
 `tests/consumer` or `tests/frozen`, and does not change ordinary Git resolution.
+
+
+Release toolchain images follow `D-174` and `containers/README.md`: annotated tag
+context, all source gates, a verified archive draft, real variant smoke and
+pull-by-digest precede OCI provenance verification and version alias promotion.
+These container attestations are build-producer statements, not replacements
+for Ed25519 source-package signatures or lockfile checksums. No package format
+or resolution policy changes. Exact-version tags refuse different bytes; digest
+references remain the deployment identity because moving aliases are mutable.

@@ -13,6 +13,8 @@
 #
 # `--check` runs on every pull request and inside `scripts/verify.sh`;
 # `--check-release` runs when a tag is pushed, before anything is built.
+# The release-image workflow reuses these manifest/changelog invariants, then
+# adds source/tag/digest/provenance gates separately under D-174.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

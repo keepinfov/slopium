@@ -24,6 +24,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 "$workspace_dir/scripts/package-check.sh"
 "$workspace_dir/scripts/git-check.sh"
 python3 "$workspace_dir/scripts/codec-check-test.py"
+python3 "$workspace_dir/scripts/container-release-test.py"
 "$workspace_dir/scripts/registry-check.sh"
 "$workspace_dir/scripts/publish-check.sh"
 "$workspace_dir/scripts/runtime-check.sh"

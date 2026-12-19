@@ -30,6 +30,7 @@ jobs:
   # manifest, or a version with nothing written under it in the changelog, is a
   # release that should not start rather than one to cancel half-built.
   verify:
+    name: release-version
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
