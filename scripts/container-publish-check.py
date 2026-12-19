@@ -13,6 +13,7 @@ import json,os,sys
 from pathlib import Path
 name=Path(sys.argv[0]).name;args=sys.argv[1:];mode=os.environ['MODE'];state=Path(os.environ['STATE'])
 with (state/'events').open('a') as f:f.write(json.dumps([name,*args])+'\n')
+variant=os.environ['CONTAINER_VARIANT'];short=':edge' if variant=='full' else ':edge-slim'
 sha=os.environ['GITHUB_SHA'];identity='sha256:'+'1'*64;digest='sha256:'+'2'*64
 if name=='git':
  if args[0]=='rev-parse':print(sha)
@@ -22,7 +23,9 @@ elif name=='gh':
   limit={'moved-main':2,'moved-before-alias':3,'moved-between-aliases':4}.get(mode)
   print('f'*40 if limit and n>=limit else sha)
  else:
-  print(json.dumps({'check_runs':[{'name':n,'status':'completed','conclusion':'failure' if mode=='red-ci' and n=='verify' else 'success'} for n in ('version','cargo','projects','verify','commits','slim')]}))
+  names=['version','cargo','projects','verify','commits','slim']
+  if variant=='full' and mode!='full-gate-missing':names.append('full')
+  print(json.dumps({'check_runs':[{'name':n,'status':'completed','conclusion':'failure' if (mode=='red-ci' and n=='verify') or (mode=='full-gate-red' and n=='full') else 'success'} for n in names]}))
 elif name=='docker':
  if args[0]=='login':
   assert sys.stdin.read()=='not-a-real-token'
@@ -33,12 +36,15 @@ elif name=='docker':
   else:print(sha)
  elif args[:3]==['buildx','imagetools','inspect']:
   if '--format' in args:
-   print('sha256:'+'4'*64 if mode=='alias-mismatch' and args[3].endswith(':edge-slim') else digest)
+   print('sha256:'+'4'*64 if mode=='alias-mismatch' and args[3].endswith(short) else digest)
   elif mode=='registry-denied':print('unauthorized',file=sys.stderr);sys.exit(1)
   elif mode not in ('existing-different','existing-same'):print('manifest unknown',file=sys.stderr);sys.exit(1)
  elif args[:3]==['buildx','imagetools','create']:
-  if mode=='alias-fails' and args[args.index('--tag')+1].endswith(':edge-slim'):sys.exit(23)
+  if mode=='alias-fails' and args[args.index('--tag')+1].endswith(short):sys.exit(23)
  elif args[0]=='run':print('slopium fixture')
+elif name=='container-check.sh':
+ assert args==['--variant',variant,'--image','slopium:publish-'+sha+'-'+variant]
+ if mode=='smoke-fails':sys.exit(1)
 else:sys.exit(99)
 '''
 
@@ -53,20 +59,22 @@ with tempfile.TemporaryDirectory(prefix="slopium-publisher-test-") as temporary:
     (root / "bin").mkdir()
     shutil.copyfile(SOURCE / "container-publish.sh", root / "scripts/container-publish.sh")
     smoke = root / "scripts/container-check.sh"
-    smoke.write_text('#!/bin/sh\necho \'["smoke"]\' >> "$STATE/events"\n[ "$MODE" != smoke-fails ]\n')
+    smoke.write_text(MOCK)
     smoke.chmod(0o755)
     for name in ("git", "gh", "docker"):
         command = root / "bin" / name
         command.write_text(MOCK)
         command.chmod(0o755)
-    for mode in MODES:
-        state = root / mode
+    cases = [(variant, mode) for variant in ("slim", "full") for mode in MODES]
+    cases += [("full", "full-gate-missing"), ("full", "full-gate-red")]
+    for variant, mode in cases:
+        state = root / (variant + "-" + mode)
         state.mkdir()
         config = state / "config"
         config.mkdir(mode=0o700)
         env = {
             "PATH": str(root / "bin") + os.pathsep + os.environ["PATH"],
-            "STATE": str(state), "MODE": mode,
+            "STATE": str(state), "MODE": mode, "CONTAINER_VARIANT": variant,
             "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch",
             "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": "keepinfov/slopium",
             "GITHUB_SHA": "a" * 40, "GITHUB_ACTOR": "fixture",
@@ -81,15 +89,18 @@ with tempfile.TemporaryDirectory(prefix="slopium-publisher-test-") as temporary:
         push = [i for i, x in enumerate(events) if x[:2] == ["docker", "push"]]
         alias = [i for i, x in enumerate(events) if x[:4] == ["docker", "buildx", "imagetools", "create"]]
         image = "ghcr.io/keepinfov/slopium"
-        expected = [image + ":" + tag for tag in ("edge-slim-trixie", "edge-slim", "main-slim")]
+        tags = ("edge-slim-trixie", "edge-slim", "main-slim") if variant == "slim" else ("edge-trixie", "edge")
+        expected = [image + ":" + tag for tag in tags]
         promoted = [events[i][events[i].index("--tag") + 1] for i in alias]
         assert all("not-a-real-token" not in arg for event in events for arg in event)
         if mode in ("success", "existing-same"):
             assert promoted == expected, (mode, promoted)
-            assert events.index(["smoke"]) < login[0] < alias[0]
+            build = next(x for x in events if x[:3] == ["docker", "buildx", "build"])
+            assert build[build.index("--target") + 1] == variant
+            assert next(i for i, x in enumerate(events) if x[0] == "container-check.sh") < login[0] < alias[0]
             if mode == "success":
                 assert login[0] < push[0] < alias[0]
-                assert events[push[0]][2] == image + ":sha-" + "a" * 40 + "-slim-trixie-amd64"
+                assert events[push[0]][2] == image + ":sha-" + "a" * 40 + "-" + variant + "-trixie-amd64"
             else:
                 assert not push
             for alias_index, i in enumerate(alias):
@@ -111,4 +122,4 @@ with tempfile.TemporaryDirectory(prefix="slopium-publisher-test-") as temporary:
                 assert login and push and promoted == expected[:2]
             else:
                 assert not login and not push and not alias
-        print(f"container-publish-check: offline {mode} orchestration ... ok")
+        print(f"container-publish-check: offline {variant}/{mode} orchestration ... ok")

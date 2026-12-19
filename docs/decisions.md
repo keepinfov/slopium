@@ -183,6 +183,7 @@ of what was believed at the time is the part worth keeping.
 - [D-169 — the slim container builds its own toolchain on its runtime baseline](#d-169--the-slim-container-builds-its-own-toolchain-on-its-runtime-baseline)
 - [D-170 — GHCR previews publish checked main with isolated workflow credentials](#d-170--ghcr-previews-publish-checked-main-with-isolated-workflow-credentials)
 - [D-171 — image tags distinguish preview channels, variants and distributions](#d-171--image-tags-distinguish-preview-channels-variants-and-distributions)
+- [D-172 — the full SDK extends slim without changing its build or inventory](#d-172--the-full-sdk-extends-slim-without-changing-its-build-or-inventory)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4231,3 +4232,28 @@ verified digest separately, with a fresh main/source gate before each write.
 Registry writes are sequential, not atomic; failure can leave earlier aliases
 updated. A partial promotion stops without a success summary, never overwrites
 a conflicting revision tag and does not silently delete or roll back tags.
+
+## D-172 — the full SDK extends slim without changing its build or inventory
+
+Status: approved · 2026-12-19
+
+The full application-development SDK is a separate `full` Docker target built
+from the same Debian/glibc slim stage. It adds `slopium-lsp`, GDB, Valgrind,
+QEMU user-mode and AArch64 GNU GCC/binutils/development sysroot. Debian's cross
+GCC is exposed as `aarch64-unknown-linux-gnu-cc` to match the existing driver
+selection contract. The SDK is for developing Slopium applications, not for
+rebuilding the Rust compiler workspace: Rust/Cargo and source stay in builders.
+
+A separate stage builds LSP with locked dependencies only when requested. Slim
+remains independently buildable, without LSP/debug/cross tools; the default
+Dockerfile export remains slim so existing commands do not acquire a larger
+image silently. Full and slim share their compiler, runtime and standard library
+payload, and the same resource-bounded non-root/offline application-consumer
+contract. Full additionally needs functional LSP, native debugger/memory and
+AArch64 guest tests before publication, not just tool presence or version output.
+
+The full SDK uses the reserved `edge-trixie`/`edge` preview family, not a release
+or native ARM64-host claim. Publishing full must require its own source CI gate
+and actual smoke, while PR jobs stay read-only. Musl/Alpine, application runtime
+images and versioned release/provenance automation remain separate work. Package
+source identity, language syntax, C ABI and workspace dependencies do not change.

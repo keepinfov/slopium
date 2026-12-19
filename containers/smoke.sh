@@ -15,9 +15,14 @@ grep -Fx "  \"version\": \"$EXPECTED_VERSION\"," /tmp/compiler-info.json >/dev/n
 for tool in cc as ld ar nm readelf strip git curl; do
     command -v "$tool" >/dev/null || fail "$tool is missing"
 done
-for tool in cargo rustc rustup slopium-lsp gdb qemu-aarch64; do
+case "${IMAGE_VARIANT:-slim}" in
+    slim) forbidden='cargo rustc rustup slopium-lsp gdb valgrind qemu-aarch64 aarch64-unknown-linux-gnu-cc' ;;
+    full) forbidden='cargo rustc rustup' ;;
+    *) fail 'unknown image variant' ;;
+esac
+for tool in $forbidden; do
     if command -v "$tool" >/dev/null; then
-        fail "$tool does not belong in slim"
+        fail "$tool does not belong in ${IMAGE_VARIANT:-slim}"
     fi
 done
 for path in /src /nix/store /usr/local/cargo /usr/local/rustup /work/.git /work/.notes; do
@@ -115,4 +120,7 @@ grep -F SL1011 /tmp/empty-store-verify >/dev/null
 grep -F 'geometry v1.0.0' /tmp/empty-store-verify >/dev/null
 cmp Slopium.lock /tmp/consumer.lock
 
+if [ "${IMAGE_VARIANT:-slim}" = full ]; then
+    sh /checks/full-smoke.sh
+fi
 echo 'container-smoke: all checks passed without root, networking or Rust'

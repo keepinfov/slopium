@@ -1,8 +1,9 @@
-# Slim toolchain image
+# Toolchain images
 
 The image is an **application builder**, currently for `linux/amd64`, not a
 release or a minimal application runtime. Manual GHCR previews are described
-below. Native ARM64-host validation and a full development image remain separate.
+below. The full SDK is a separate build target; native ARM64-host validation
+remains separate.
 
 ## Build and use
 
@@ -112,16 +113,22 @@ cleanup without Docker or registry access.
 ## Verified GHCR previews
 
 `container-publish` is a manual-only Actions workflow, dispatched from `main`
-after all six source checks pass. It builds that exact commit inside Debian,
+after the six base source checks pass. Select `variant: slim` (default) or
+`variant: full`; full additionally requires the separate `full` source CI gate.
+It builds that exact commit and explicit Docker target inside Debian,
 runs the same non-root/offline smoke gate, then logs into GHCR with its
 short-lived workflow token. Only that publisher job has `packages: write`; PR
 checks remain read-only. Registry auth lives in the disposable Docker config.
 
-It publishes `ghcr.io/keepinfov/slopium:sha-<full-commit>-slim-trixie-amd64`
+Slim publishes `ghcr.io/keepinfov/slopium:sha-<full-commit>-slim-trixie-amd64`
 and promotes `edge-slim-trixie` and its short alias `edge-slim` to the verified
 digest (`D-171`). `main-slim` is a deprecated compatibility alias promoted last;
 existing revision tags and digests remain valid and are never deleted here.
 Revision tags with different image bytes are refused, not overwritten.
+Full instead publishes `sha-<full-commit>-full-trixie-amd64` and promotes
+`edge-trixie` and `edge`; it never updates slim's aliases. Merely adding the
+workflow option does not publish these names. Both variants run their actual
+image gate before login and remain manual, trusted-main-only previews.
 
 Each alias is promoted and read back separately, with fresh source CI/main checks
 before each write. Registry updates are not atomic: if main moves or a write/read
@@ -149,11 +156,79 @@ mean that its image or release has been built or published:
 | Variant | Main preview | Actual release |
 | --- | --- | --- |
 | Debian slim builder | `edge-slim-trixie`, `edge-slim` | `<version>-slim-trixie`, `<version>-slim` |
-| Future full SDK | `edge-trixie`, `edge` | `<version>-trixie`, `<version>` |
+| Full SDK | `edge-trixie`, `edge` | `<version>-trixie`, `<version>` |
 | Future musl/Alpine | `edge-alpine<base-version>`, `edge-alpine` | `<version>-alpine<base-version>`, `<version>-alpine` |
 
 Only actual approved releases may update `latest`, `trixie`, `slim-trixie` or
 `slim`. The compiler's embedded last-release version cannot identify unreleased
 main. `edge` promises no daily schedule; no `nightly` tag is implied. Architecture
 suffixes belong to immutable build tags, not an unvalidated multi-platform claim.
-Full SDK and musl/Alpine support require their own implementation and validation.
+The full SDK has its own inventory and checks below. Musl/Alpine support still
+requires its own implementation and validation.
+
+## Full development SDK
+
+The `full` target extends the same Debian/glibc slim stage (`D-172`) with:
+
+- the `slopium-lsp` language server, built with locked Cargo dependencies in a
+  separate builder stage;
+- GDB and Valgrind for native application debugging and memory checks;
+- QEMU user-mode emulators, including `qemu-aarch64`;
+- Debian's `gcc-aarch64-linux-gnu`, `binutils-aarch64-linux-gnu` and
+  `libc6-dev-arm64-cross`, including `/usr/aarch64-linux-gnu` as the guest sysroot;
+- `aarch64-unknown-linux-gnu-cc`, an alias for Debian's cross GCC matching
+  Slopium's default cross-driver name, not a second compiler.
+
+```sh
+docker build --platform linux/amd64 --target full \
+  -f containers/Dockerfile.slim -t slopium:local-full .
+docker run --rm slopium:local-full slopium --version
+```
+
+The full SDK still has no Rust/Cargo, compiler source checkout, Nix store or
+application dependencies baked into it. It is an application development SDK,
+not the environment for rebuilding Slopium's Rust workspace. Extra tools bring
+their ordinary Debian dependencies, including debug/Python libraries; the slim
+target does not depend on the full stages or those packages. A build without
+`--target` remains slim for compatibility. Both variants keep the same default
+manager-help command and support arbitrary non-root UID/GID with a writable home
+and package store as shown above.
+
+The reserved full preview tags are `edge-trixie` and `edge`; defining this target
+does not publish them. QEMU guest execution is not native ARM64 compiler-host
+validation. No container requires a Docker socket, host home or blanket
+`--privileged` mode. Measure each built variant's disk usage and compressed
+registry layers separately; a full SDK is intentionally larger than slim, and
+no size or reproducible-APT-byte guarantee is made.
+
+
+### Full SDK checks
+
+```sh
+scripts/container-check.sh --variant full
+scripts/container-check.sh --variant full --image slopium:local-full
+```
+
+Both variants run the same actual native new/build/run/test and signed frozen
+consumer checks, non-root with no network, a read-only root and bounded writable
+`/tmp`. Slim still refuses LSP/debug/cross tools; full requires its own inventory
+and additionally resolves a Slopium source breakpoint, backtrace and source step
+under GDB, executes an application under Valgrind with errors/leaks fatal, and
+builds/runs AArch64 dev/release programs with the explicit guest loader/sysroot.
+No host ptrace capability or blanket privileged mode is requested; the debugger
+starts its own child without changing ASLR settings.
+
+Python 3 on the checker host drives a separate bounded non-root LSP container:
+actual initialize, open document, document-symbol response, shutdown and process
+exit must succeed. It is not a Python runtime requirement in the SDK. The checker
+retains the created container ID and removes only that container on failure.
+`scripts/container-lsp-check-test.py` tests the client with offline doubles for
+incorrect symbols/framing, response timeout and failure to exit. These controls
+are not substitutes for the actual packaged server/tool checks. Missing tools
+or a blocked GDB session fail rather than print a successful skip.
+
+Hosted PR/main CI has separate read-only `slim` and `full` jobs. The full job
+also runs protocol-client controls and proves the full image is rejected by the
+slim inventory gate, with the expected LSP exclusion rather than an arbitrary
+failure. Neither job logs in or publishes. These jobs are distinct from the
+manual publisher; full publishing cannot use only slim's source CI or smoke.

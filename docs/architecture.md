@@ -27,6 +27,11 @@ compiler source. It is an amd64 application builder. Manual GHCR previews
 promotion is verified, not a multi-tag atomic transaction. Native ARM64,
 release provenance and application runtime images remain separate work.
 
+The full SDK (`D-172`) extends slim with the language server and explicit
+native-debug/memory/cross-execution tools. Its separate LSP builder is outside
+the slim dependency graph; neither final image contains Rust or a compiler
+checkout. Native ARM64-host and musl support are not implied by cross tools.
+
 ## Compiler stages
 
 1. The lossless syntax layer retains exact tokens, comments, and whitespace
