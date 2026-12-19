@@ -82,8 +82,10 @@ docker run --rm -v "$PWD:/work" -w /work slopium:local-slim slopium build
 контейнера, по умолчанию root. Для сборки от своего UID/GID нужны доступный для
 записи `HOME` и каталог `SLOPIUM_HOME`; пример приведён в
 [`containers/README.md`](containers/README.md). Этот образ — сборщик приложений,
-а не минимальный runtime для готового сервиса. Официальный образ здесь не
-публикуется; ARM64-вариант требует отдельной проверки на нативном ARM64-хосте.
+а не минимальный runtime для готового сервиса. Проверенный `main` можно вручную
+опубликовать через Actions как `ghcr.io/keepinfov/slopium:main-slim` и отдельный
+тег с полным SHA. Это preview, не релиз; если package не публичный, для pull
+нужен доступ к GHCR. ARM64 требует отдельной проверки на нативном ARM64-хосте.
 Сборку образа и проверки приложений без сети, от непривилегированного UID,
 запускает `scripts/container-check.sh`; готовый локальный образ можно передать
 через `--image slopium:local-slim`. Этот gate дополняет `scripts/verify.sh`,

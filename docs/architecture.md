@@ -21,8 +21,9 @@ The slim image (`D-169`) packages this compiler/manager boundary unchanged.
 Both executables are built inside the same Debian release used by the final
 stage, with their runtime and standard library embedded. The final image keeps
 native C assembly/link tools and dependency transport tools, not Rust or the
-compiler source. It is an amd64 application builder; native ARM64 validation,
-registry publishing and application runtime images are separate work.
+compiler source. It is an amd64 application builder. Manual GHCR previews
+(`D-170`) build and smoke-test verified main before publication; native ARM64,
+release provenance and application runtime images remain separate work.
 
 ## Compiler stages
 

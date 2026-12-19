@@ -23,4 +23,7 @@ jobs:
       # Docker/Buildx come from the runner. --load and the smoke script keep
       # every artifact local: no registry login, packages-write or push step.
       - name: build and check the amd64 application builder
-        run: scripts/container-check.sh
+        run: |
+          scripts/container-ci-check.sh
+          scripts/container-publish-check.sh
+          scripts/container-ci.sh

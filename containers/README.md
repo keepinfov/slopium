@@ -1,8 +1,8 @@
-# Local slim toolchain image
+# Slim toolchain image
 
-The image is an **application builder**, currently for `linux/amd64`. It is not
-a published release or a minimal runtime for an application. Native ARM64-host
-validation, a full development image and registry publication are separate work.
+The image is an **application builder**, currently for `linux/amd64`, not a
+release or a minimal application runtime. Manual GHCR previews are described
+below. Native ARM64-host validation and a full development image remain separate.
 
 ## Build and use
 
@@ -99,3 +99,38 @@ than the vendor tree. Fixtures in the checkout are never regenerated here.
 This is additional to `scripts/verify.sh`, which does not assume a Docker
 daemon. Neither manifest availability nor this amd64 gate validates a native
 ARM64 toolchain or an application server's network behavior.
+
+The hosted CI gate invokes `scripts/container-ci.sh`, which uses a disposable,
+mode-0700 Docker client configuration and cleans it up on success or failure.
+Public base pulls do not inherit runner logins or credential helpers; the
+runner's original configuration is never edited. This wrapper assumes CI's
+default local daemon and system-installed Buildx, not a developer's custom
+Docker contexts or per-user plugins. Local `container-check.sh` keeps its normal
+configuration. `scripts/container-ci-check.sh` tests isolation, exit status and
+cleanup without Docker or registry access.
+
+## Verified GHCR previews
+
+`container-publish` is a manual-only Actions workflow, dispatched from `main`
+after all six source checks pass. It builds that exact commit inside Debian,
+runs the same non-root/offline smoke gate, then logs into GHCR with its
+short-lived workflow token. Only that publisher job has `packages: write`; PR
+checks remain read-only. Registry auth lives in the disposable Docker config.
+
+It publishes `ghcr.io/keepinfov/slopium:sha-<full-commit>-slim-amd64` and updates
+`ghcr.io/keepinfov/slopium:main-slim` to the verified digest. Existing revision
+tags with different image bytes are refused, not overwritten. If main moves,
+the job stops before updating its alias; dispatch again after the new CI passes.
+The job summary records source, tags and digest after a registry pull confirms
+the checked image identity and source label.
+
+```sh
+docker pull ghcr.io/keepinfov/slopium:main-slim
+docker run --rm ghcr.io/keepinfov/slopium:main-slim slopium --version
+```
+
+A preview is not a versioned release, signature or provenance attestation. Its
+compiler version still names the last release; the image revision label identifies
+the actual source. Package visibility is not changed by the workflow: pulls need
+registry access unless the owner has made the package public. Native ARM64 and
+release-manifest/provenance automation are not provided here.
