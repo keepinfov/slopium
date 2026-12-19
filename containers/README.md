@@ -194,3 +194,29 @@ validation. No container requires a Docker socket, host home or blanket
 `--privileged` mode. Measure each built variant's disk usage and compressed
 registry layers separately; a full SDK is intentionally larger than slim, and
 no size or reproducible-APT-byte guarantee is made.
+
+
+### Full SDK checks
+
+```sh
+scripts/container-check.sh --variant full
+scripts/container-check.sh --variant full --image slopium:local-full
+```
+
+Both variants run the same actual native new/build/run/test and signed frozen
+consumer checks, non-root with no network, a read-only root and bounded writable
+`/tmp`. Slim still refuses LSP/debug/cross tools; full requires its own inventory
+and additionally resolves a Slopium source breakpoint, backtrace and source step
+under GDB, executes an application under Valgrind with errors/leaks fatal, and
+builds/runs AArch64 dev/release programs with the explicit guest loader/sysroot.
+No host ptrace capability or blanket privileged mode is requested; the debugger
+starts its own child without changing ASLR settings.
+
+Python 3 on the checker host drives a separate bounded non-root LSP container:
+actual initialize, open document, document-symbol response, shutdown and process
+exit must succeed. It is not a Python runtime requirement in the SDK. The checker
+retains the created container ID and removes only that container on failure.
+`scripts/container-lsp-check-test.py` tests the client with offline doubles for
+incorrect symbols/framing, response timeout and failure to exit. These controls
+are not substitutes for the actual packaged server/tool checks. Missing tools
+or a blocked GDB session fail rather than print a successful skip.
