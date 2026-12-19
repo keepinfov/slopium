@@ -49,6 +49,39 @@ class CodecChecks(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(list(root.rglob("*.pyc")), [])
 
+    def test_only_disposable_copy_is_writable(self):
+        with tempfile.TemporaryDirectory(prefix="slopium-codec-modes-") as temporary:
+            root = Path(temporary)
+            source = root / "store"
+            source.mkdir()
+            lock = source / "Slopium.lock"
+            lock.write_text("old toolchain lock\n")
+            lock.chmod(0o444)
+            nested = source / "src"
+            nested.mkdir()
+            module = nested / "lib.slp"
+            module.write_text("(export)\n")
+            module.chmod(0o444)
+            nested.chmod(0o555)
+            source.chmod(0o555)
+            try:
+                before = {p.relative_to(source): (p.stat().st_mode, p.read_bytes() if p.is_file() else None)
+                          for p in (source, nested, module, lock)}
+                destination = root / "tests"
+                CHECK.copy_test_package(source, destination)
+                for path in (destination, *destination.rglob("*")):
+                    self.assertTrue(path.stat().st_mode & 0o200, str(path))
+                copied_lock = destination / "Slopium.lock"
+                self.assertEqual(copied_lock.read_bytes(), lock.read_bytes())
+                copied_lock.write_text("current toolchain lock\n")
+                (destination / "target").mkdir()
+                after = {p.relative_to(source): (p.stat().st_mode, p.read_bytes() if p.is_file() else None)
+                         for p in (source, nested, module, lock)}
+                self.assertEqual(before, after)
+            finally:
+                source.chmod(0o755)
+                nested.chmod(0o755)
+
     def test_bad_graphs(self):
         for mode in ("missing", "extra", "duplicate", "wrong-stdlib"):
             with self.subTest(mode=mode):
