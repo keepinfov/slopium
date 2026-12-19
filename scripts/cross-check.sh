@@ -184,6 +184,9 @@ fi
 cargo build --quiet --workspace --manifest-path "$workspace_dir/Cargo.toml"
 compiler="$workspace_dir/target/debug/slopic"
 
+[[ -f "$projects_dir/pass/concrete-generic-fields/src/main.slp" ]] ||
+  fail 'concrete generic field regression fixture is missing'
+
 for profile in dev release; do
   for source in "$workspace_dir"/examples/*.slp; do
     name="$(basename "$source" .slp)"
@@ -220,6 +223,8 @@ for profile in dev release; do
     [[ -f "$project/target-dependent" ]] && continue
     if ! "$compiler" "$entry" --source-root "$project/src" --toolchain-dependency std \
       --emit check >/dev/null 2>&1; then
+      [[ "$name" != concrete-generic-fields ]] ||
+        fail "concrete generic fields must compile in $profile"
       continue
     fi
     expected=0

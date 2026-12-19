@@ -1,4 +1,4 @@
-(take std:prelude Result)
+(take std:prelude Result Option)
 (take std:builder (new :as builder-new) write-str write-byte write-i64 write-u64 size
   build)
 (take std:string concat substring from-i64 equals)
@@ -129,3 +129,58 @@
     (match (parse-response-head-for &(Method:Get) &raw &short)
       ((Result:Err _) true)
       ((Result:Ok _) false|)
+
+(take jsonlop:lib required-string required-int optional-bool DecodeError error-path
+  collect validated at-field at-index)
+
+(test "typed JSON fields cross the public package boundary"
+  (match (parse-with-limits &"{\"name\":\"Ada\",\"age\":37}" &(limits-new 100 1))
+    ((Result:Err _) false)
+    ((Result:Ok value)
+      (match (required-string &value &"name")
+        ((Result:Err _) false)
+        ((Result:Ok name)
+          (and (equals &name &"Ada")
+            (match (required-int &value &"age")
+              ((Result:Err _) false)
+              ((Result:Ok age) (= age 37|)
+
+(test "optional null is not silently accepted as absence"
+  (match (parse-with-limits &"{\"active\":null}" &(limits-new 100 1))
+    ((Result:Err _) false)
+    ((Result:Ok value)
+      (match (optional-bool &value &"active")
+        ((Result:Ok _) false)
+        ((Result:Err error) (equals &(error-path &error) &"/active"|)
+
+(test "nested independent field errors survive the consumer boundary"
+  (match (parse-with-limits &"{}" &(limits-new 100 1))
+    ((Result:Err _) false)
+    ((Result:Ok value)
+      (let mut errors (list) : (List DecodeError))
+      (let name
+        (collect &mut errors
+          (at-field (at-index (required-string &value &"name") (as u64 2)) &"items")))
+      (let age (collect &mut errors (required-int &value &"age")))
+      (match (validated errors (Option:Some 42))
+        ((Result:Ok _) false)
+        ((Result:Err errors)
+          (and (= (len &errors) 2)
+            (and (equals &(error-path (get-ref &errors 0)) &"/items/2/name")
+                 (equals &(error-path (get-ref &errors 1)) &"/age"|)
+
+(struct DecodedFlags ((active (Option bool|)
+
+(test "optional decoded values fit concrete generic struct fields"
+  (match (parse-with-limits &"{\"active\":true}" &(limits-new 100 1))
+    ((Result:Err _) false)
+    ((Result:Ok value)
+      (match (optional-bool &value &"active")
+        ((Result:Err _) false)
+        ((Result:Ok flag)
+          (let flags (DecodedFlags :active flag))
+          (match &flags
+            ((DecodedFlags :active active)
+              (match active
+                ((Option:None) false)
+                ((Option:Some flag) (clone flag|)

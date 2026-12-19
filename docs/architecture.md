@@ -698,3 +698,8 @@ External builder/string/float fixtures cover the qualified public API; the old
 constructor fixture and matching diagnostic snapshots make the breaking field
 change explicit. Complete strict verification and actual production measurements
 remain gates for each implementation change.
+
+Concrete generic fields of ordinary structs and enum variants are normalized
+before checking function bodies, just like function signatures. Constructors,
+field reads and nested patterns therefore agree on materialized type identities;
+post-monomorphization normalization is not a substitute for this earlier check.
