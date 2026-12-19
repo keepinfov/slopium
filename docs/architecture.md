@@ -184,7 +184,9 @@ and discarded by the object layout, and the internal ELF writer emits no
 `cc` — the toolchain dependency `D-028` otherwise removes. Two consequences
 follow: `--debug` can fail on a machine where the same build without it
 succeeds, and `--debug` with `--target` hands foreign assembly to whatever `cc`
-resolved to, since `slopic`'s `--cc` defaults to `"cc"` whatever the target is.
+resolved to, which is the host's bare `cc` when the target matches the host
+architecture and `<triple>-cc` otherwise (`D-168`), so a debug cross build
+needs that driver too.
 The library's `compile_to_object` and `compile_package_to_object` refuse a
 request carrying `debug` rather than answering with a stripped object.
 
@@ -235,6 +237,14 @@ There are two: Intel-syntax x86-64 for System V AMD64, and AArch64 for AAPCS64.
 Both are chosen by triple from a target table, and everything before them —
 parsing, typing, ownership, MIR, the optimizer, liveness, and the register
 allocator — is the same code producing the same result for either.
+
+The default target is the hosted target of the architecture the compiler was
+built for — `aarch64-unknown-linux-gnu` on AArch64 and
+`x86_64-unknown-linux-gnu` otherwise — and the default C driver is bare `cc`
+when a target shares the host architecture and `<triple>-cc` when it does not,
+freestanding targets included (`D-168`). `slopic` and `slopium` resolve both
+through the same table, so a native build on either architecture needs no
+`--target` and no cross toolchain.
 
 What a backend supplies is a register file, an instruction selection, a calling
 convention, and an assembly syntax. What it does not supply is anything the two
