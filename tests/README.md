@@ -32,6 +32,11 @@ not the actual image. No fixture regeneration, privileged mode or successful
 missing-tool skip is introduced. The Rust `slopium-lsp` stdio regression separately
 bounds process shutdown so an open writer channel cannot hang workspace tests.
 
+CI runs slim and full in separate read-only jobs. The full image is also passed
+to the default slim gate as a negative control; only the expected LSP exclusion
+counts as that control succeeding. Offline publication controls cover both
+variants and reject a missing or red full source job before any registry write.
+
 ## Why the registry is committed
 
 `nix flake check` builds `checks.lock-build`: the consumer, built by

@@ -48,6 +48,14 @@ publisher job receives package-write permission, and it refuses unverified or
 moved source; the image gate still precedes login and push. See the preview
 contract in `containers/README.md` before dispatching it.
 
+The full development SDK is a separate `--target full` build. Its functional
+`--variant full` container gate and protocol-client controls run in the read-only
+`full` CI job alongside `slim`; the full image must also fail slim's inventory
+check for the expected reason. Full publication remains manual and requires the
+additional green source `full` job plus actual full smoke before registry login.
+The SDK carries no Rust workspace build environment; use the development shell
+for compiler contributions. See `containers/README.md` for the exact tool list.
+
 ## Find something to do
 
 - Bugs and proposals live in the

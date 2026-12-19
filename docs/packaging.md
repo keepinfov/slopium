@@ -739,3 +739,9 @@ final inventory and must not enlarge the slim dependency graph. Cross GCC is
 exposed under Slopium's expected `aarch64-unknown-linux-gnu-cc` name, with the
 Debian guest sysroot kept distinct from native libraries. No package archive,
 lockfile, runtime ABI or dependency resolution rule changes with this SDK.
+
+The manual workflow selects `slim` or `full` explicitly. Slim keeps the six base
+source gates; full requires those plus the `full` job and runs the full actual
+image gate before registry login. Its revision tag includes `full-trixie-amd64`
+and its preview aliases are `edge-trixie` and `edge`, never slim's aliases.
+PR/main build jobs remain read-only; publication is never triggered by a PR.

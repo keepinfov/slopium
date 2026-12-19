@@ -7,6 +7,8 @@ fail() { echo "container-publish: $*" >&2; exit 1; }
 [[ "${GITHUB_REF:-}" == refs/heads/main ]] || fail 'only main may publish'
 [[ "${GITHUB_REPOSITORY:-}" == keepinfov/slopium ]] || fail 'unexpected repository'
 [[ -n "${GH_TOKEN:-}" ]] || fail 'workflow registry token is missing'
+variant="${CONTAINER_VARIANT:-slim}"
+case "$variant" in slim|full) ;; *) fail 'unknown image variant' ;; esac
 [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || fail 'a full source revision is required'
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -24,20 +26,24 @@ require_green_main() {
     python3 -c '
 import json,sys
 required={"version","cargo","projects","verify","commits","slim"}
+if sys.argv[1]=="full":required.add("full")
 checks=[x for x in json.load(sys.stdin)["check_runs"] if x["name"] in required]
 if len(checks)!=len(required) or {x["name"] for x in checks}!=required or any(x["status"]!="completed" or x["conclusion"]!="success" for x in checks):
-    sys.exit("container-publish: all six source CI checks must pass before publication")
-'
+    sys.exit("container-publish: all required source CI checks must pass before publication")
+' "$variant"
 }
 require_green_main
 image="ghcr.io/$GITHUB_REPOSITORY"
-revision="$image:sha-$GITHUB_SHA-slim-trixie-amd64"
-aliases=("$image:edge-slim-trixie" "$image:edge-slim" "$image:main-slim")
-local_image="slopium:publish-$GITHUB_SHA"
+revision="$image:sha-$GITHUB_SHA-$variant-trixie-amd64"
+case "$variant" in
+  slim) aliases=("$image:edge-slim-trixie" "$image:edge-slim" "$image:main-slim") ;;
+  full) aliases=("$image:edge-trixie" "$image:edge") ;;
+esac
+local_image="slopium:publish-$GITHUB_SHA-$variant"
 docker buildx build --load --provenance=false --platform linux/amd64 \
-  --file containers/Dockerfile.slim --tag "$local_image" \
+  --target "$variant" --file containers/Dockerfile.slim --tag "$local_image" \
   --label "org.opencontainers.image.revision=$GITHUB_SHA" .
-scripts/container-check.sh --image "$local_image"
+scripts/container-check.sh --variant "$variant" --image "$local_image"
 local_id="$(docker image inspect "$local_image" --format '{{.Id}}')"
 [[ "$(docker image inspect "$local_image" --format '{{.Os}}/{{.Architecture}}')" == linux/amd64 ]] ||
   fail 'only linux/amd64 is validated'
@@ -73,11 +79,13 @@ for alias in "${aliases[@]}"; do
     fail "preview alias digest differs: $alias"
 done
 {
-  printf '%s\n' '## Verified amd64 preview' '' \
+  printf '%s\n' "## Verified amd64 $variant preview" '' \
     "- Source: \`$GITHUB_SHA\`" "- Revision: \`$revision\`"
   for alias in "${aliases[@]}"; do printf '%s\n' "- Alias: \`$alias\`"; done
-  printf '%s\n' "- Digest: \`$image@$digest\`" '' \
-    'The main-slim alias is deprecated; use edge-slim-trixie or edge-slim.' \
-    'No release, ARM64, signature or anonymous-access claim. Package visibility is unchanged.'
+  printf '%s\n' "- Digest: \`$image@$digest\`" ''
+  if [[ "$variant" == slim ]]; then
+    printf '%s\n' 'The main-slim alias is deprecated; use edge-slim-trixie or edge-slim.'
+  fi
+  printf '%s\n' 'No release, ARM64, signature or anonymous-access claim. Package visibility is unchanged.'
 } >> "$GITHUB_STEP_SUMMARY"
 echo "container-publish: $image@$digest ($revision)"

@@ -27,3 +27,30 @@ jobs:
           scripts/container-ci-check.sh
           scripts/container-publish-check.sh
           scripts/container-ci.sh
+
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: check the protocol client and publisher refusal paths
+        run: |
+          python3 scripts/container-lsp-check-test.py
+          scripts/container-publish-check.sh
+      - name: build and exercise the full amd64 SDK without publishing
+        run: |
+          scripts/container-ci.sh docker buildx build --load --platform linux/amd64 \
+            --target full --file containers/Dockerfile.slim --tag slopium:ci-full .
+          scripts/container-ci.sh scripts/container-check.sh --variant full --image slopium:ci-full
+      - name: prove the full SDK cannot pass the slim inventory gate
+        run: |
+          log="$RUNNER_TEMP/full-as-slim.log"
+          if scripts/container-ci.sh scripts/container-check.sh --image slopium:ci-full > "$log" 2>&1; then
+            cat "$log"
+            echo 'full SDK incorrectly passed the slim gate' >&2
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'slopium-lsp does not belong in slim' "$log"

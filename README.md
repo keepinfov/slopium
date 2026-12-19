@@ -111,6 +111,8 @@ Gate `scripts/container-check.sh --variant full` дополнительно пр
 настоящий LSP-протокол, GDB, Valgrind и AArch64 dev/release через QEMU.
 Он требует Python 3 на машине проверки; без `--variant` по-прежнему проверяется
 slim. Отсутствие инструмента или запрет отладки — ошибка, не успешный skip.
+В CI для SDK есть отдельный read-only job `full`; ручной publisher с параметром
+`variant: full` требует его зелёного результата и полного image gate до login.
 
 ## Установка в конфигурацию NixOS
 

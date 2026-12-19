@@ -2,12 +2,19 @@ name: container-publish
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: Toolchain image variant
+        type: choice
+        options: [slim, full]
+        default: slim
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ghcr-slim-main
+  group: ghcr-toolchain-main
   cancel-in-progress: false
 
 jobs:
@@ -26,4 +33,5 @@ jobs:
       - name: build, check and publish the exact verified main revision
         env:
           GH_TOKEN: ${{ github.token }}
+          CONTAINER_VARIANT: ${{ inputs.variant }}
         run: scripts/container-ci.sh scripts/container-publish.sh

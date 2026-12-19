@@ -113,16 +113,22 @@ cleanup without Docker or registry access.
 ## Verified GHCR previews
 
 `container-publish` is a manual-only Actions workflow, dispatched from `main`
-after all six source checks pass. It builds that exact commit inside Debian,
+after the six base source checks pass. Select `variant: slim` (default) or
+`variant: full`; full additionally requires the separate `full` source CI gate.
+It builds that exact commit and explicit Docker target inside Debian,
 runs the same non-root/offline smoke gate, then logs into GHCR with its
 short-lived workflow token. Only that publisher job has `packages: write`; PR
 checks remain read-only. Registry auth lives in the disposable Docker config.
 
-It publishes `ghcr.io/keepinfov/slopium:sha-<full-commit>-slim-trixie-amd64`
+Slim publishes `ghcr.io/keepinfov/slopium:sha-<full-commit>-slim-trixie-amd64`
 and promotes `edge-slim-trixie` and its short alias `edge-slim` to the verified
 digest (`D-171`). `main-slim` is a deprecated compatibility alias promoted last;
 existing revision tags and digests remain valid and are never deleted here.
 Revision tags with different image bytes are refused, not overwritten.
+Full instead publishes `sha-<full-commit>-full-trixie-amd64` and promotes
+`edge-trixie` and `edge`; it never updates slim's aliases. Merely adding the
+workflow option does not publish these names. Both variants run their actual
+image gate before login and remain manual, trusted-main-only previews.
 
 Each alias is promoted and read back separately, with fresh source CI/main checks
 before each write. Registry updates are not atomic: if main moves or a write/read
@@ -220,3 +226,9 @@ retains the created container ID and removes only that container on failure.
 incorrect symbols/framing, response timeout and failure to exit. These controls
 are not substitutes for the actual packaged server/tool checks. Missing tools
 or a blocked GDB session fail rather than print a successful skip.
+
+Hosted PR/main CI has separate read-only `slim` and `full` jobs. The full job
+also runs protocol-client controls and proves the full image is rejected by the
+slim inventory gate, with the expected LSP exclusion rather than an arbitrary
+failure. Neither job logs in or publishes. These jobs are distinct from the
+manual publisher; full publishing cannot use only slim's source CI or smoke.
