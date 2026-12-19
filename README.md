@@ -64,6 +64,56 @@ Rust/Cargo, rustfmt, Clippy, GCC, binutils, GDB, aarch64 cross-toolchain и
 `qemu-aarch64`. Два последних нужны, чтобы собирать и запускать код второго
 backend на x86-64-хосте.
 
+## Локальный slim-контейнер
+
+Для сборки приложений без установленного Rust есть Dockerfile для
+`linux/amd64`. Он собирает `slopic` и `slopium` внутри Debian trixie и оставляет
+в итоговом образе GCC, binutils, glibc development files, Git, curl и CA
+certificates. Rust/Cargo, LSP и отладочные инструменты в slim не входят.
+
+```sh
+docker build --platform linux/amd64 -f containers/Dockerfile.slim \
+  -t slopium:local-slim .
+docker run --rm slopium:local-slim slopium --version
+docker run --rm -v "$PWD:/work" -w /work slopium:local-slim slopium build
+```
+
+Последняя команда пишет в смонтированный проект с правами пользователя
+контейнера, по умолчанию root. Для сборки от своего UID/GID нужны доступный для
+записи `HOME` и каталог `SLOPIUM_HOME`; пример приведён в
+[`containers/README.md`](containers/README.md). Этот образ — сборщик приложений,
+а не минимальный runtime для готового сервиса. Проверенный `main` можно вручную
+опубликовать через Actions как `ghcr.io/keepinfov/slopium:edge-slim-trixie`
+(короткий alias — `edge-slim`) и отдельный тег с полным SHA, вариантом,
+дистрибутивом и архитектурой. `main-slim` остаётся устаревающим совместимым alias.
+Это preview, не релиз: теги с версией, `latest` и стабильный `slim` для него не
+создаются. Если package не публичный, для pull нужен доступ к GHCR. ARM64 требует
+отдельной проверки на нативном ARM64-хосте.
+Сборку образа и проверки приложений без сети, от непривилегированного UID,
+запускает `scripts/container-check.sh`; готовый локальный образ можно передать
+через `--image slopium:local-slim`. Этот gate дополняет `scripts/verify.sh`,
+а не заменяет его.
+
+Полный SDK собирается отдельно и не увеличивает slim:
+
+```sh
+docker build --platform linux/amd64 --target full \
+  -f containers/Dockerfile.slim -t slopium:local-full .
+```
+
+Он добавляет `slopium-lsp`, GDB, Valgrind, QEMU user-mode и GNU cross-toolchain
+с sysroot для AArch64. Rust/Cargo и исходники компилятора в итоговый SDK не
+попадают. Это среда разработки приложений, не нативный ARM64-образ; будущие
+теги `edge-trixie` и `edge` требуют отдельной проверенной публикации.
+LSP завершает процесс после штатной последовательности `shutdown`/`exit`,
+не оставляя I/O-потоки ждать открытого канала.
+Gate `scripts/container-check.sh --variant full` дополнительно проверяет
+настоящий LSP-протокол, GDB, Valgrind и AArch64 dev/release через QEMU.
+Он требует Python 3 на машине проверки; без `--variant` по-прежнему проверяется
+slim. Отсутствие инструмента или запрет отладки — ошибка, не успешный skip.
+В CI для SDK есть отдельный read-only job `full`; ручной publisher с параметром
+`variant: full` требует его зелёного результата и полного image gate до login.
+
 ## Установка в конфигурацию NixOS
 
 Flake отдаёт overlay и два модуля, поэтому toolchain ставится системно, а не
@@ -113,7 +163,7 @@ slopic --completions fish > ~/.config/fish/completions/slopic.fish
 
 - актуальный Rust toolchain с Cargo;
 - GNU-compatible `cc` с libc development files;
-- Linux x86-64 с glibc.
+- Linux x86-64 или aarch64 с glibc.
 
 ```sh
 cargo build --workspace
@@ -256,7 +306,7 @@ slopic examples/match.slp --emit exe --test -o /tmp/match-tests
 --debug                     DWARF line tables для отладки
 --target <triple>           x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu,
                             x86_64-unknown-none
---cc <command>              assembler/linker driver
+--cc <command>              assembler/linker driver (cc на своей архитектуре, иначе <triple>-cc)
 --diagnostic-format json    JSON diagnostics для IDE/CI
 --source-root <directory>   собрать все .slp модули дерева
 --dependency NAME=ROOT      добавить namespaced path dependency
@@ -956,11 +1006,16 @@ Target выбирается в порядке:
 2. `SLOPIUM_CC_<TARGET>`, например `SLOPIUM_CC_AARCH64_UNKNOWN_LINUX_GNU`;
 3. target config;
 4. общий toolchain config;
-5. `cc` по умолчанию для target.
+5. `cc` по умолчанию для target: `cc`, если архитектура target совпадает с
+   архитектурой хоста (включая `x86_64-unknown-none` на x86-64), и
+   `<triple>-cc` для target другой архитектуры.
 
-Для не-host target значение по умолчанию — cross-driver с именем target
-(`aarch64-unknown-linux-gnu-cc`), а не голый `cc`: host-компилятор молча собрал
-бы объекты не той архитектуры.
+Для target другой архитектуры значение по умолчанию — cross-driver с именем
+target (`aarch64-unknown-linux-gnu-cc` на x86-64 хосте,
+`x86_64-unknown-linux-gnu-cc` на aarch64 хосте, а для freestanding —
+`x86_64-unknown-none-cc` на aarch64), а не голый `cc`: host-компилятор молча
+собрал бы объекты не той архитектуры. На совпадающей архитектуре это `cc`:
+сам компилятор по умолчанию выбирает hosted target своей архитектуры.
 
 `.slopium/config.toml`:
 
@@ -1155,6 +1210,11 @@ cc = "x86_64-unknown-linux-gnu-gcc"
 (let status (Status:Done))
 (if (= status (Status:Done)) (report status) (retry status))
 ```
+
+Заимствование такого перечисления указывает на слот с тегом, а не на блок в
+куче. `match` и `clone` через `&Status`, `&mut Status`, поле заимствованной
+структуры или результат `get-ref` читают тег из этого слота; связывание поля
+через `&mut` позволяет заменить его через `set`, как и любое скалярное поле.
 
 Правило — на перечисление целиком, а не на вариант. У `Option` вариант `None`
 ничего не несёт, а `Some` несёт, поэтому `Option` сохраняет то представление,

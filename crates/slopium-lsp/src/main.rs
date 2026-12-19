@@ -237,6 +237,8 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
             Message::Response(_) => {}
         }
     }
+    // The writer waits for the last sender to close before its thread exits.
+    drop(connection);
     threads.join()?;
     Ok(())
 }

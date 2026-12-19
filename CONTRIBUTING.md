@@ -29,6 +29,33 @@ SLOPIUM_STRICT=1 scripts/verify.sh           # everything, and no silent skips
 A plain `cargo build` works without Nix, and so does most of the suite; say
 which parts you could not run rather than leaving the question open.
 
+## Check the container distribution
+
+Changes to the slim distribution also run `scripts/container-check.sh` with
+Docker/Buildx and a local native amd64 daemon. It builds and loads an image,
+checks non-root dev/release applications and a signed frozen consumer with
+networking disabled, and reports image size. Missing Docker is a failure, not
+a skip. This explicit gate is separate from `scripts/verify.sh`; see
+[`containers/README.md`](containers/README.md) for its inventory and limits.
+The container CI workflow runs the same build-only gate on pull requests and
+`main`, without registry credentials, a push step or publication permissions.
+It isolates Docker client state through `scripts/container-ci.sh`; the fast
+`scripts/container-ci-check.sh` checks cleanup and exit-status propagation without
+Docker. The wrapper does not change a developer's saved login or context.
+
+GHCR preview publication is a separate manual trusted-main workflow. Only its
+publisher job receives package-write permission, and it refuses unverified or
+moved source; the image gate still precedes login and push. See the preview
+contract in `containers/README.md` before dispatching it.
+
+The full development SDK is a separate `--target full` build. Its functional
+`--variant full` container gate and protocol-client controls run in the read-only
+`full` CI job alongside `slim`; the full image must also fail slim's inventory
+check for the expected reason. Full publication remains manual and requires the
+additional green source `full` job plus actual full smoke before registry login.
+The SDK carries no Rust workspace build environment; use the development shell
+for compiler contributions. See `containers/README.md` for the exact tool list.
+
 ## Find something to do
 
 - Bugs and proposals live in the

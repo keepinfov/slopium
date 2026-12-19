@@ -8,6 +8,35 @@
   **never regenerated**; `scripts/publish-check.sh` proves it still unpacks,
   verifies and builds.
 
+## Container consumer gate
+
+`scripts/container-check.sh` stages only tracked `registry/` and `consumer/`
+files into a temporary directory, including the consumer's committed public
+trust configuration. The final slim image builds the consumer with networking
+disabled, as a non-root user, after vendoring and moving its bootstrap store
+out of the build path. Frozen dev/release builds must preserve the lock and
+produce `100`. This checks the packaged toolchain without Rust or the compiler
+checkout, not a new registry fixture or an image publication.
+
+The fast `scripts/container-ci-check.sh` and `scripts/container-publish-check.sh`
+exercise config cleanup and publisher refusal/order with offline command doubles.
+They do not replace the real image smoke gate or validate registry availability.
+
+The `--variant full` gate preserves the same application/consumer assertions,
+but requires the full tools instead of applying slim's tool exclusions. It runs
+a real source GDB session, leak/error-fatal Valgrind application and both AArch64
+profiles through QEMU with its guest sysroot. A separate bounded stdio exchange
+checks the packaged LSP's initialization, document symbols and clean process exit.
+`container-lsp-check-test.py` exercises protocol-client refusal/timeout paths,
+not the actual image. No fixture regeneration, privileged mode or successful
+missing-tool skip is introduced. The Rust `slopium-lsp` stdio regression separately
+bounds process shutdown so an open writer channel cannot hang workspace tests.
+
+CI runs slim and full in separate read-only jobs. The full image is also passed
+to the default slim gate as a negative control; only the expected LSP exclusion
+counts as that control succeeding. Offline publication controls cover both
+variants and reject a missing or red full source job before any registry write.
+
 ## Why the registry is committed
 
 `nix flake check` builds `checks.lock-build`: the consumer, built by

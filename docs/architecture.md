@@ -15,6 +15,23 @@ roots; it does not discover manifests or access the network. Their
 command-line protocol is internal and versioned, and stays internal at 1.0:
 `slopium` is the interface a user of the toolchain holds (`D-159`).
 
+## Container distribution
+
+The slim image (`D-169`) packages this compiler/manager boundary unchanged.
+Both executables are built inside the same Debian release used by the final
+stage, with their runtime and standard library embedded. The final image keeps
+native C assembly/link tools and dependency transport tools, not Rust or the
+compiler source. It is an amd64 application builder. Manual GHCR previews
+(`D-170`) build and smoke-test verified main before publication. Distro-aware
+`edge` aliases (`D-171`) distinguish previews from actual release tags; each
+promotion is verified, not a multi-tag atomic transaction. Native ARM64,
+release provenance and application runtime images remain separate work.
+
+The full SDK (`D-172`) extends slim with the language server and explicit
+native-debug/memory/cross-execution tools. Its separate LSP builder is outside
+the slim dependency graph; neither final image contains Rust or a compiler
+checkout. Native ARM64-host and musl support are not implied by cross tools.
+
 ## Compiler stages
 
 1. The lossless syntax layer retains exact tokens, comments, and whitespace
@@ -45,6 +62,10 @@ command-line protocol is internal and versioned, and stays internal at 1.0:
    module-level `const` disappears: the declaration's literal is typed once and
    a use is a copy of it, so nothing after this pass knows the name existed
    (`D-121`).
+   A fieldless enum is its tag word, so borrowing one takes its slot's address
+   and matching or cloning it through that borrow loads the tag; the
+   representation question is answered with the module's enum layouts in hand,
+   never from `Named` alone (`D-140`).
 6. Reachability-driven monomorphization materializes concrete generic
    functions and aggregate layouts.
 7. Lowering produces whole-package target-independent MIR with locals, basic
@@ -114,9 +135,11 @@ command-line protocol is internal and versioned, and stays internal at 1.0:
    that assembles and links (`D-092`, `D-101`). So is every read and address
    taken through a
    borrow: a borrow of a pointer-shaped value is that pointer and a borrow of
-   anything else is the address of a slot, so the two field instructions are
-   each garbage in the other's place, and getting it wrong reads an integer as
-   a pointer rather than failing (`D-099`, `D-100`). So is every field write,
+   anything else is the address of a slot — a fieldless enum is a scalar word,
+   so its borrow is its slot's address and its tag is one load away (`D-140`) —
+   so the two field instructions are each garbage in the other's place, and
+   getting it wrong reads an integer as a pointer rather than failing
+   (`D-099`, `D-100`). So is every field write,
    against the layout it writes into: a word stored where a pointer belongs is a
    heap block the drop glue will follow, and the enum case can only be checked
    as far as the instruction names a layout, since the variant decides a payload
@@ -168,7 +191,9 @@ and discarded by the object layout, and the internal ELF writer emits no
 `cc` — the toolchain dependency `D-028` otherwise removes. Two consequences
 follow: `--debug` can fail on a machine where the same build without it
 succeeds, and `--debug` with `--target` hands foreign assembly to whatever `cc`
-resolved to, since `slopic`'s `--cc` defaults to `"cc"` whatever the target is.
+resolved to, which is the host's bare `cc` when the target matches the host
+architecture and `<triple>-cc` otherwise (`D-168`), so a debug cross build
+needs that driver too.
 The library's `compile_to_object` and `compile_package_to_object` refuse a
 request carrying `debug` rather than answering with a stripped object.
 
@@ -219,6 +244,14 @@ There are two: Intel-syntax x86-64 for System V AMD64, and AArch64 for AAPCS64.
 Both are chosen by triple from a target table, and everything before them —
 parsing, typing, ownership, MIR, the optimizer, liveness, and the register
 allocator — is the same code producing the same result for either.
+
+The default target is the hosted target of the architecture the compiler was
+built for — `aarch64-unknown-linux-gnu` on AArch64 and
+`x86_64-unknown-linux-gnu` otherwise — and the default C driver is bare `cc`
+when a target shares the host architecture and `<triple>-cc` when it does not,
+freestanding targets included (`D-168`). `slopic` and `slopium` resolve both
+through the same table, so a native build on either architecture needs no
+`--target` and no cross toolchain.
 
 What a backend supplies is a register file, an instruction selection, a calling
 convention, and an assembly syntax. What it does not supply is anything the two

@@ -5,7 +5,7 @@ use crate::diagnostic::{codes, CompileResult, Diagnostic, SourceMap, Span};
 use crate::lowering::{
     access_size, address_taken, call_symbol, call_words, clone_function, drop_function,
     enum_clone_size, enum_clone_symbol, enum_drop_symbol, enum_size, extern_declaration,
-    function_symbol, is_pointer_like, struct_clone_symbol, struct_drop_symbol, struct_size,
+    function_symbol, is_pointer_like_in, struct_clone_symbol, struct_drop_symbol, struct_size,
     trap_usage, AccessSize, Argument, ExternClass, ExternWord, Step, Tail, TrapUsage,
 };
 use crate::mir::{BasicBlock, BinaryOp, Instruction, LocalId, MirFunction, MirModule, Terminator};
@@ -105,7 +105,6 @@ pub struct TargetSpec {
     pub architecture: &'static str,
     pub abi: &'static str,
     pub object_format: &'static str,
-    pub default_cc: &'static str,
     /// The environment this target implies when the command line does not
     /// override it. `x86_64-unknown-none` is the row that made `D-081`'s
     /// arrangement pay: adding a freestanding target was a table entry rather
@@ -118,7 +117,6 @@ pub const X86_64_LINUX_GNU: TargetSpec = TargetSpec {
     architecture: "x86_64",
     abi: "System V AMD64",
     object_format: "ELF",
-    default_cc: "cc",
     environment: Environment::Hosted,
 };
 
@@ -127,10 +125,6 @@ pub const AARCH64_LINUX_GNU: TargetSpec = TargetSpec {
     architecture: "aarch64",
     abi: "AAPCS64",
     object_format: "ELF",
-    // A cross toolchain names its driver after the target it builds for, and
-    // the host `cc` would silently produce host objects, so there is no
-    // sensible bare fallback here the way there is for the host target.
-    default_cc: "aarch64-unknown-linux-gnu-cc",
     environment: Environment::Hosted,
 };
 
@@ -138,24 +132,38 @@ pub const AARCH64_LINUX_GNU: TargetSpec = TargetSpec {
 /// library under it: the program starts itself, supplies the four runtime hooks
 /// (`D-080`), and has `core` and nothing above it (`D-069`).
 ///
-/// `default_cc` is the bare driver rather than a triple-prefixed one. A cross
-/// toolchain is named after the architecture it builds for and this row shares
-/// the host's, so the reasoning in [`AARCH64_LINUX_GNU`] does not apply — what
-/// differs here is the environment, and `-nostdlib` is how the link says so.
+/// Its architecture matches [`X86_64_LINUX_GNU`], so the two choose the same C
+/// driver on a given host; what differs here is the environment, and
+/// `-nostdlib` is how the link says so.
 pub const X86_64_NONE: TargetSpec = TargetSpec {
     triple: "x86_64-unknown-none",
     architecture: "x86_64",
     abi: "System V AMD64",
     object_format: "ELF",
-    default_cc: "cc",
     environment: Environment::Freestanding,
 };
 
 /// Every target this compiler emits for.
 pub const TARGETS: &[TargetSpec] = &[X86_64_LINUX_GNU, AARCH64_LINUX_GNU, X86_64_NONE];
 
-/// The target chosen when nothing asks for one. It is the host, so building
-/// without a `--target` needs no cross toolchain.
+/// The architecture this compiler was built for.
+///
+/// Slopium can be built natively for x86-64 or AArch64. Every other
+/// architecture takes the historical x86-64 default, which keeps the
+/// `DEFAULT_TARGET` and default C-driver selection compile-time constants.
+#[cfg(target_arch = "aarch64")]
+pub const HOST_ARCHITECTURE: &str = "aarch64";
+#[cfg(not(target_arch = "aarch64"))]
+pub const HOST_ARCHITECTURE: &str = "x86_64";
+
+/// The target chosen when nothing asks for one.
+///
+/// It is the hosted target of the architecture this compiler was built for, so
+/// a native build needs no `--target` and no cross toolchain. A compiler built
+/// for another architecture keeps [`X86_64_LINUX_GNU`] as its default.
+#[cfg(target_arch = "aarch64")]
+pub const DEFAULT_TARGET: &str = AARCH64_LINUX_GNU.triple;
+#[cfg(not(target_arch = "aarch64"))]
 pub const DEFAULT_TARGET: &str = X86_64_LINUX_GNU.triple;
 
 /// The triples of [`TARGETS`], in the same order.
@@ -297,6 +305,22 @@ pub fn backend_for(triple: &str) -> Option<Box<dyn Backend>> {
 /// The row [`TARGETS`] holds for a triple, or `None` when nothing claims it.
 pub fn target_spec(triple: &str) -> Option<&'static TargetSpec> {
     TARGETS.iter().find(|spec| spec.triple == triple)
+}
+
+/// The C driver `triple` uses on a host whose architecture is `host_arch`.
+///
+/// A target that matches the host architecture uses bare `cc`: the host driver
+/// already assembles and links for that architecture, and a freestanding
+/// target on the same architecture differs only in its link flags. A target
+/// for another architecture names its driver after its triple so foreign
+/// assembly is never silently handed to the host driver. A triple no row
+/// claims keeps the bare `cc` fallback.
+pub fn default_cc_for_host(triple: &str, host_arch: &str) -> String {
+    match target_spec(triple) {
+        Some(spec) if spec.architecture == host_arch => "cc".to_owned(),
+        Some(spec) => format!("{}-cc", spec.triple),
+        None => "cc".to_owned(),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -995,7 +1019,7 @@ impl<'a> Generator<'a> {
                 if function
                     .locals
                     .get(*src)
-                    .is_some_and(|local| is_pointer_like(&local.ty))
+                    .is_some_and(|local| is_pointer_like_in(self.module, &local.ty))
                 {
                     self.copy(*dst, *src);
                 } else {
@@ -2418,8 +2442,9 @@ pub(crate) fn align_to(value: usize, alignment: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{
-        address_taken, backend_for, is_location, reg, AluOp, Inst, Operand, Reg, Size,
-        CALLEE_SAVED, DEFAULT_TARGET, LEAF, TARGETS, TARGET_TRIPLES,
+        address_taken, backend_for, default_cc_for_host, is_location, reg, target_spec, AluOp,
+        Inst, Operand, Reg, Size, CALLEE_SAVED, DEFAULT_TARGET, HOST_ARCHITECTURE, LEAF, TARGETS,
+        TARGET_TRIPLES, X86_64_LINUX_GNU,
     };
     use crate::ast::Type;
     use crate::cfg::Cfg;
@@ -2427,8 +2452,18 @@ mod tests {
     use crate::regalloc::{allocate, Location};
     use crate::{compile_to_assembly, CompileOptions};
 
+    /// These tests exercise the x86-64 backend, so they name its target
+    /// explicitly rather than inheriting whichever host target the compiler
+    /// was built for.
+    fn options() -> CompileOptions {
+        CompileOptions {
+            target: X86_64_LINUX_GNU.triple.into(),
+            ..CompileOptions::default()
+        }
+    }
+
     fn assemble(source: &str) -> String {
-        compile_to_assembly("test.slp", source, &CompileOptions::default()).unwrap()
+        compile_to_assembly("test.slp", source, &options()).unwrap()
     }
 
     /// The serialized triple list and the target table are two spellings of
@@ -2446,6 +2481,78 @@ mod tests {
             );
         }
         assert!(backend_for(DEFAULT_TARGET).is_some());
+    }
+
+    #[test]
+    fn default_target_is_the_hosts_hosted_target() {
+        assert_eq!(
+            HOST_ARCHITECTURE,
+            if cfg!(target_arch = "aarch64") {
+                "aarch64"
+            } else {
+                "x86_64"
+            }
+        );
+        let expected = match HOST_ARCHITECTURE {
+            "aarch64" => "aarch64-unknown-linux-gnu",
+            "x86_64" => "x86_64-unknown-linux-gnu",
+            other => panic!("unexpected host architecture `{other}`"),
+        };
+        assert_eq!(DEFAULT_TARGET, expected);
+        assert_eq!(
+            target_spec(DEFAULT_TARGET).unwrap().architecture,
+            HOST_ARCHITECTURE
+        );
+    }
+
+    #[test]
+    fn default_cc_follows_target_and_host_architecture() {
+        assert_eq!(
+            default_cc_for_host("x86_64-unknown-linux-gnu", "x86_64"),
+            "cc"
+        );
+        assert_eq!(
+            default_cc_for_host("x86_64-unknown-linux-gnu", "aarch64"),
+            "x86_64-unknown-linux-gnu-cc"
+        );
+        assert_eq!(
+            default_cc_for_host("aarch64-unknown-linux-gnu", "aarch64"),
+            "cc"
+        );
+        assert_eq!(
+            default_cc_for_host("aarch64-unknown-linux-gnu", "x86_64"),
+            "aarch64-unknown-linux-gnu-cc"
+        );
+        assert_eq!(default_cc_for_host("x86_64-unknown-none", "x86_64"), "cc");
+        assert_eq!(
+            default_cc_for_host("x86_64-unknown-none", "aarch64"),
+            "x86_64-unknown-none-cc"
+        );
+        assert_eq!(default_cc_for_host("riscv64-unknown-none", "x86_64"), "cc");
+    }
+
+    #[test]
+    fn every_target_derives_its_default_cc_from_its_architecture() {
+        for spec in TARGETS {
+            for host in ["x86_64", "aarch64"] {
+                let expected = if spec.architecture == host {
+                    "cc".to_owned()
+                } else {
+                    format!("{}-cc", spec.triple)
+                };
+                assert_eq!(
+                    default_cc_for_host(spec.triple, host),
+                    expected,
+                    "{} on {host}",
+                    spec.triple
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_compiled_host_uses_the_bare_driver_for_its_default_target() {
+        assert_eq!(default_cc_for_host(DEFAULT_TARGET, HOST_ARCHITECTURE), "cc");
     }
 
     #[test]
@@ -2621,13 +2728,13 @@ mod tests {
                 };
                 let name = entry.display().to_string();
                 for optimize in [false, true] {
-                    let options = CompileOptions {
+                    let case = CompileOptions {
                         optimize,
-                        ..CompileOptions::default()
+                        ..options()
                     };
                     // Fixtures needing dependencies, or meant to fail, do not
                     // reach code generation here; skip them.
-                    let Ok(assembly) = compile_to_assembly(&name, &source, &options) else {
+                    let Ok(assembly) = compile_to_assembly(&name, &source, &case) else {
                         continue;
                     };
                     checked += 1;
@@ -2685,7 +2792,7 @@ mod tests {
     #[test]
     fn a_copy_that_undoes_the_previous_one_is_deleted() {
         let source = "(fn identity ((n i32)) -> i32 n)\n(fn main () -> i32 (identity 1))";
-        let assembly = compile_to_assembly("copy.slp", source, &CompileOptions::default()).unwrap();
+        let assembly = compile_to_assembly("copy.slp", source, &options()).unwrap();
         for pair in assembly.lines().collect::<Vec<_>>().windows(2) {
             let (first, second) = (pair[0].trim(), pair[1].trim());
             let operands = |line: &str| {
@@ -2723,7 +2830,7 @@ mod tests {
             source,
             &CompileOptions {
                 debug: true,
-                ..CompileOptions::default()
+                ..options()
             },
         )
         .unwrap()
@@ -2834,7 +2941,7 @@ mod tests {
             &input,
             &CompileOptions {
                 debug: true,
-                ..CompileOptions::default()
+                ..options()
             },
         )
         .unwrap();
@@ -2867,7 +2974,7 @@ mod tests {
 
 (fn main () -> i32 0)";
 
-        let plain = compile_to_assembly("t.slp", source, &CompileOptions::default()).unwrap();
+        let plain = compile_to_assembly("t.slp", source, &options()).unwrap();
         assert!(
             !plain.contains("sl_test_"),
             "an ordinary build emitted a test body:\n{plain}"
@@ -2882,7 +2989,7 @@ mod tests {
             source,
             &CompileOptions {
                 test_harness: true,
-                ..CompileOptions::default()
+                ..options()
             },
         )
         .unwrap();
@@ -2895,9 +3002,7 @@ mod tests {
     /// A program carries a trap message only when a check can reach it.
     #[test]
     fn a_program_carries_only_the_trap_messages_it_can_reach() {
-        let assembly = |source: &str| {
-            compile_to_assembly("t.slp", source, &CompileOptions::default()).unwrap()
-        };
+        let assembly = |source: &str| compile_to_assembly("t.slp", source, &options()).unwrap();
 
         // No arithmetic at all: neither trap. The parameters keep the operands
         // out of the constant folder, which would otherwise answer at compile
@@ -2928,7 +3033,7 @@ mod tests {
             source,
             &CompileOptions {
                 panic_abort: true,
-                ..CompileOptions::default()
+                ..options()
             },
         )
         .unwrap();

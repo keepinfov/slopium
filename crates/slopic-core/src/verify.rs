@@ -53,7 +53,7 @@ fn verify_module_after(file: &str, module: &MirModule, phase: Option<&str>) -> V
         verify_direct_calls(file, module, function, phase, &mut errors);
         verify_indirect_calls(file, function, phase, &mut errors);
         verify_returns(file, function, phase, &mut errors);
-        verify_borrow_reads(file, function, phase, &mut errors);
+        verify_borrow_reads(file, module, function, phase, &mut errors);
         verify_field_stores(file, module, function, phase, &mut errors);
         verify_aggregate_access(file, module, function, phase, &mut errors);
         verify_volatile_accesses(file, function, phase, &mut errors);
@@ -426,7 +426,7 @@ fn verify_field_stores(
                 continue;
             };
             let aggregate = base_ty.strip_ref();
-            if !crate::lowering::is_pointer_like(aggregate) {
+            if !crate::lowering::is_pointer_like_in(module, aggregate) {
                 report(format!(
                     "{where_} writes a field of _{base}, which holds `{aggregate:?}` rather than \
                      an aggregate"
@@ -666,6 +666,7 @@ fn verify_aggregate_access(
 /// question only the concrete one can answer.
 fn verify_borrow_reads(
     file: &str,
+    module: &MirModule,
     function: &MirFunction,
     phase: Option<&str>,
     errors: &mut Vec<Diagnostic>,
@@ -702,7 +703,7 @@ fn verify_borrow_reads(
                         ));
                         continue;
                     };
-                    if crate::lowering::is_pointer_like(inner) {
+                    if crate::lowering::is_pointer_like_in(module, inner) {
                         report(format!(
                             "{where_} reads through a borrow of `{inner:?}`, which is a pointer \
                              already and has nothing behind it to load"
@@ -719,7 +720,8 @@ fn verify_borrow_reads(
                         continue;
                     };
                     match dst_ty {
-                        Type::Ref { inner, .. } if !crate::lowering::is_pointer_like(inner) => {}
+                        Type::Ref { inner, .. }
+                            if !crate::lowering::is_pointer_like_in(module, inner) => {}
                         Type::Ref { inner, .. } => report(format!(
                             "{where_} takes the address of a `{inner:?}` field, whose borrow is \
                              the word in the slot and not the slot"
@@ -1851,5 +1853,170 @@ mod tests {
                 .any(|error| error.message.contains("rather than a raw pointer")),
             "a volatile access through an `i64` was accepted"
         );
+    }
+
+    /// The borrow checks classify a fieldless enum as the scalar word it is,
+    /// while an enum carrying a payload, a struct and a string stay strictly
+    /// pointer-like (`D-140`). Neither side may be relaxed to make the other
+    /// pass.
+    #[test]
+    fn borrow_checks_treat_fieldless_enums_as_scalars_and_the_rest_as_pointers() {
+        use crate::mir::{MirEnum, MirStruct, MirVariant};
+
+        let form = Type::Named("Form".into());
+        let shape = Type::Named("Shape".into());
+        let target = Type::Named("Target".into());
+        let borrow = |inner: Type| Type::Ref {
+            mutable: false,
+            inner: Box::new(inner),
+        };
+        let module_for = |locals: Vec<Type>, instruction: Instruction| {
+            let locals = locals
+                .into_iter()
+                .map(|ty| MirLocal {
+                    ty,
+                    name: None,
+                    is_param: false,
+                })
+                .collect::<Vec<_>>();
+            let mut instructions = locals
+                .iter()
+                .enumerate()
+                .map(|(dst, _)| Instruction::ConstInt { dst, value: 0 })
+                .collect::<Vec<_>>();
+            instructions.push(instruction);
+            MirModule {
+                functions: vec![MirFunction {
+                    name: "probe".into(),
+                    emit: true,
+                    inline_hint: false,
+                    params: Vec::new(),
+                    return_type: Type::Unit,
+                    locals,
+                    blocks: vec![BasicBlock::synthetic(
+                        instructions,
+                        Terminator::Return(None),
+                    )],
+                    entry: 0,
+                    span: Default::default(),
+                }],
+                externs: Vec::new(),
+                tests: Vec::new(),
+                structs: vec![MirStruct {
+                    name: "Target".into(),
+                    fields: vec![("form".into(), form.clone())],
+                    emit: true,
+                }],
+                enums: vec![
+                    MirEnum {
+                        name: "Form".into(),
+                        variants: vec![
+                            MirVariant {
+                                name: "A".into(),
+                                tag: 0,
+                                fields: Vec::new(),
+                            },
+                            MirVariant {
+                                name: "B".into(),
+                                tag: 1,
+                                fields: Vec::new(),
+                            },
+                        ],
+                        emit: true,
+                        fieldless: true,
+                    },
+                    MirEnum {
+                        name: "Shape".into(),
+                        variants: vec![
+                            MirVariant {
+                                name: "Empty".into(),
+                                tag: 0,
+                                fields: Vec::new(),
+                            },
+                            MirVariant {
+                                name: "Sized".into(),
+                                tag: 1,
+                                fields: vec![("size".into(), Type::I64)],
+                            },
+                        ],
+                        emit: true,
+                        fieldless: false,
+                    },
+                ],
+            }
+        };
+
+        let good = module_for(
+            vec![borrow(form.clone()), form.clone()],
+            Instruction::Load { dst: 1, src: 0 },
+        );
+        assert_eq!(verify_module("test.slp", &good), Vec::new());
+
+        let bad = module_for(
+            vec![borrow(shape.clone()), shape.clone()],
+            Instruction::Load { dst: 1, src: 0 },
+        );
+        assert!(
+            verify_module("test.slp", &bad)
+                .iter()
+                .any(|error| error.message.contains("reads through a borrow")),
+            "a load through a payload enum borrow was accepted"
+        );
+
+        for instruction in [
+            Instruction::FieldAddr {
+                dst: 1,
+                base: 0,
+                index: 0,
+            },
+            Instruction::EnumFieldAddr {
+                dst: 1,
+                base: 0,
+                index: 0,
+            },
+        ] {
+            let good = module_for(vec![Type::I64, borrow(form.clone())], instruction.clone());
+            assert_eq!(verify_module("test.slp", &good), Vec::new());
+            let bad = module_for(vec![Type::I64, borrow(shape.clone())], instruction);
+            assert!(
+                verify_module("test.slp", &bad)
+                    .iter()
+                    .any(|error| error.message.contains("takes the address")),
+                "an address through a payload enum borrow was accepted"
+            );
+        }
+
+        let bad = module_for(
+            vec![borrow(form.clone()), form.clone()],
+            Instruction::FieldStore {
+                base: 0,
+                index: 0,
+                src: 1,
+            },
+        );
+        assert!(
+            verify_module("test.slp", &bad)
+                .iter()
+                .any(|error| error.message.contains("rather than an aggregate")),
+            "a field write into a fieldless enum was accepted"
+        );
+        let good = module_for(
+            vec![borrow(target), form.clone()],
+            Instruction::FieldStore {
+                base: 0,
+                index: 0,
+                src: 1,
+            },
+        );
+        assert_eq!(verify_module("test.slp", &good), Vec::new());
+        let good = module_for(
+            vec![borrow(shape), form.clone()],
+            Instruction::EnumFieldStore {
+                base: 0,
+                index: 0,
+                src: 1,
+            },
+        );
+        assert_eq!(verify_module("test.slp", &good), Vec::new());
     }
 }

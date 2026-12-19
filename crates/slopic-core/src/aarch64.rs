@@ -22,7 +22,7 @@ use crate::diagnostic::{codes, CompileResult, Diagnostic, Span};
 use crate::lowering::{
     access_size, address_taken, call_symbol, call_words, clone_function, drop_function,
     enum_clone_size, enum_clone_symbol, enum_drop_symbol, enum_size, extern_declaration,
-    function_symbol, is_pointer_like, struct_clone_symbol, struct_drop_symbol, struct_size,
+    function_symbol, is_pointer_like_in, struct_clone_symbol, struct_drop_symbol, struct_size,
     trap_usage, AccessSize, Argument, ExternClass, ExternWord, Step, Tail, TrapUsage,
 };
 use crate::mir::{BasicBlock, BinaryOp, Instruction, LocalId, MirFunction, MirModule, Terminator};
@@ -812,7 +812,7 @@ impl<'a> Generator<'a> {
                 if function
                     .locals
                     .get(*src)
-                    .is_some_and(|local| is_pointer_like(&local.ty))
+                    .is_some_and(|local| is_pointer_like_in(self.module, &local.ty))
                 {
                     let source = self.read(*src, 1);
                     self.write(*dst, source);
@@ -2109,7 +2109,7 @@ fn float_condition(op: BinaryOp) -> Cond {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen::{is_location, AARCH64_LINUX_GNU, DEFAULT_TARGET};
+    use crate::codegen::{is_location, AARCH64_LINUX_GNU, X86_64_LINUX_GNU};
     use crate::{compile_to_assembly, CompileOptions};
 
     /// Building a function of a megabyte to prove this would cost minutes and
@@ -2165,7 +2165,7 @@ mod tests {
             "test.slp",
             source,
             &CompileOptions {
-                target: DEFAULT_TARGET.into(),
+                target: X86_64_LINUX_GNU.triple.into(),
                 ..Default::default()
             },
         )

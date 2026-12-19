@@ -179,6 +179,11 @@ of what was believed at the time is the part worth keeping.
 - [D-164 — a closure block nothing reads loses its allocation and its drop](#d-164--a-closure-block-nothing-reads-loses-its-allocation-and-its-drop)
 - [D-165 — packed byte storage needs its own measurement first](#d-165--packed-byte-storage-needs-its-own-measurement-first)
 - [D-167 — the builder packs bytes inside ordinary words](#d-167--the-builder-packs-bytes-inside-ordinary-words)
+- [D-168 — the default target and C driver follow the host architecture](#d-168--the-default-target-and-c-driver-follow-the-host-architecture)
+- [D-169 — the slim container builds its own toolchain on its runtime baseline](#d-169--the-slim-container-builds-its-own-toolchain-on-its-runtime-baseline)
+- [D-170 — GHCR previews publish checked main with isolated workflow credentials](#d-170--ghcr-previews-publish-checked-main-with-isolated-workflow-credentials)
+- [D-171 — image tags distinguish preview channels, variants and distributions](#d-171--image-tags-distinguish-preview-channels-variants-and-distributions)
+- [D-172 — the full SDK extends slim without changing its build or inventory](#d-172--the-full-sdk-extends-slim-without-changing-its-build-or-inventory)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4119,3 +4124,136 @@ byte decoding, while every earlier runtime ABI entry remains available.
 cost of reading a clone through a String. Module interface keys already include
 field names/types, so the migration needs verification and bundled digest
 regeneration rather than a new cache design or version increment.
+
+## D-168 — the default target and C driver follow the host architecture
+
+Status: approved · 2026-12-15
+
+`DEFAULT_TARGET` was always `x86_64-unknown-linux-gnu`, and each `TargetSpec`
+carried a fixed `default_cc`, so a compiler built natively for AArch64 still
+defaulted to x86-64 and either generated the wrong architecture or asked for
+the cross driver on its own host; `slopic` separately defaulted `--cc` to bare
+`cc` whatever `--target` said.
+
+The host architecture is now a compile-time constant: `HOST_ARCHITECTURE` and
+`DEFAULT_TARGET` select `aarch64-unknown-linux-gnu` when compiled with
+`#[cfg(target_arch = "aarch64")]` and `x86_64-unknown-linux-gnu` otherwise.
+`TargetSpec` no longer stores a driver; the pure
+`default_cc_for_host(triple, host_arch)` answers bare `cc` when the target's
+architecture matches the host and `<triple>-cc` when it differs, so
+`x86_64-unknown-none` on an AArch64 host is `x86_64-unknown-none-cc` and every
+hosted or freestanding target on its own architecture remains `cc`. Both
+`slopic` and `slopium` call that one helper, and `slopic`'s `--cc` is resolved
+after `--target` is known so an explicit override is still distinguishable from
+the default. The target table and the order and contents of `TARGET_TRIPLES`
+are unchanged.
+
+This makes a native AArch64 build work without `--target` or a cross toolchain
+while leaving every x86-64 command line, including the cross and freestanding
+paths `core-check.sh` and `object-check.sh` exercise, behaving as before. It
+supersedes only the sentence in `D-142` that described `slopic`'s `--cc`
+default as `cc` whatever the target is; the debug path still hands assembly to
+the resolved driver, which is now the target's default instead of always the
+host's.
+
+## D-169 — the slim container builds its own toolchain on its runtime baseline
+
+Status: approved · 2026-12-16
+
+The slim application-builder image builds `slopic` and `slopium` with locked
+Cargo dependencies in a digest-pinned official Rust Debian trixie stage and
+copies only their executables into a digest-pinned Debian trixie final stage.
+The final stage supplies GCC, binutils, glibc development files, Git, curl and
+CA certificates. The runtime C sources and bundled Slopium libraries are already
+embedded in the executables; application compilation needs the host C tools,
+not Rust, Cargo or the compiler's source checkout. LSP and debug/cross tools do
+not belong in this image.
+
+A host-built binary is not a portable build input. In particular a Nix binary
+names a loader inside the Nix store, while a binary from a newer distribution
+may require a newer glibc than the final image provides. Building both programs
+inside the matching distribution establishes the baseline rather than relying
+on the machine that happened to create an archive. Both base indexes are
+pinned, but APT repositories remain mutable: this is not a promise of
+byte-identical image rebuilds. Updating a base digest or installed packages
+requires repeating the container checks.
+
+The first supported image target is `linux/amd64`; the Dockerfile refuses an
+ARM64 builder until native ARM64-host validation supports that distribution.
+An ARM64 entry in an upstream manifest and QEMU execution of emitted code are
+not such validation. The local image has no release tag or registry publication
+contract. Publishing, provenance and application runtime images are separate
+work; the compiler/manager protocol, runtime ABI and release version do not
+change with this distribution.
+
+## D-170 — GHCR previews publish checked main with isolated workflow credentials
+
+Status: approved · 2026-12-19
+
+Manual GHCR previews build the exact trusted main commit only after the six
+source CI checks succeed, run the existing image smoke gate before login and
+verify a registry pull against the checked image identity and revision label.
+Only the manual publisher job receives workflow-scoped `packages: write`; PR
+checks remain read-only. Public base pulls use a private disposable Docker
+config instead of inheriting runner logins or modifying saved credentials.
+
+A preview carries a full-SHA revision tag and a mutable `main-slim` alias, not
+a release number. A moved main stops publication, and a revision tag with
+different bytes is refused. This avoids publishing an old local image under
+new source metadata or requiring long-lived personal registry credentials.
+Package visibility is not changed implicitly. Digest/source checks are not a
+signature or provenance attestation; native ARM64, release manifests and their
+provenance remain separate work. No compiler version, Git tag, dependency,
+package archive or trust-key rule changes.
+
+## D-171 — image tags distinguish preview channels, variants and distributions
+
+Status: approved · 2026-12-19
+
+Toolchain main previews use `edge-slim-trixie` and `edge-slim` for the Debian
+slim builder, with immutable `sha-<full-commit>-slim-trixie-amd64` build tags.
+`edge` is an unreleased channel, not a nightly schedule or the compiler's last
+release number. Full SDK names are reserved as `edge-trixie`/`edge`; future
+musl/Alpine names include their Alpine base version and may have an `edge-alpine`
+short alias only after supported musl targets and image validation exist.
+This supersedes only `D-170`'s primary alias spelling. Its manual publication,
+source CI, image smoke, credentials, revision-byte and digest rules still apply.
+
+Actual approved releases may use `<version>-slim-trixie`/`<version>-slim` and
+`<version>-trixie`/`<version>`; `slim-trixie`, `slim`, `trixie` and `latest` are
+reserved stable release aliases, never unreleased main. A version embedded in
+an unreleased compiler is not evidence that its image is that released version.
+The naming family does not itself implement a full SDK, Alpine, native ARM64,
+release manifests, signatures or provenance.
+
+`main-slim` remains a deprecated compatibility alias and existing SHA references
+and digests remain valid. Every alias is promoted and read back against the
+verified digest separately, with a fresh main/source gate before each write.
+Registry writes are sequential, not atomic; failure can leave earlier aliases
+updated. A partial promotion stops without a success summary, never overwrites
+a conflicting revision tag and does not silently delete or roll back tags.
+
+## D-172 — the full SDK extends slim without changing its build or inventory
+
+Status: approved · 2026-12-19
+
+The full application-development SDK is a separate `full` Docker target built
+from the same Debian/glibc slim stage. It adds `slopium-lsp`, GDB, Valgrind,
+QEMU user-mode and AArch64 GNU GCC/binutils/development sysroot. Debian's cross
+GCC is exposed as `aarch64-unknown-linux-gnu-cc` to match the existing driver
+selection contract. The SDK is for developing Slopium applications, not for
+rebuilding the Rust compiler workspace: Rust/Cargo and source stay in builders.
+
+A separate stage builds LSP with locked dependencies only when requested. Slim
+remains independently buildable, without LSP/debug/cross tools; the default
+Dockerfile export remains slim so existing commands do not acquire a larger
+image silently. Full and slim share their compiler, runtime and standard library
+payload, and the same resource-bounded non-root/offline application-consumer
+contract. Full additionally needs functional LSP, native debugger/memory and
+AArch64 guest tests before publication, not just tool presence or version output.
+
+The full SDK uses the reserved `edge-trixie`/`edge` preview family, not a release
+or native ARM64-host claim. Publishing full must require its own source CI gate
+and actual smoke, while PR jobs stay read-only. Musl/Alpine, application runtime
+images and versioned release/provenance automation remain separate work. Package
+source identity, language syntax, C ABI and workspace dependencies do not change.

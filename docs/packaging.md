@@ -703,3 +703,45 @@ What is still impossible offline is a package no run has ever fetched the index
 of (`SL1011`, naming the path it looked in), and any git dependency the lock
 does not already pin: which commit a branch names today is a question only the
 repository can answer.
+
+## Toolchain container distribution
+
+`containers/Dockerfile.slim` packages the compiler/manager pair rather than a
+Slopium package archive (`D-169`). It builds both programs against Debian
+trixie's glibc baseline and keeps the native C build tools and dependency
+transport tools in the final image. Bundled libraries and the C runtime travel
+inside the programs; application builds need neither Rust nor a compiler
+checkout. No package format, checksum, lockfile or trust-key rule changes.
+
+The image is a `linux/amd64` application builder, not a versioned release
+artifact or a minimal application runtime. Its base image
+indexes are pinned by digest; installed APT packages are not snapshot-pinned,
+so rebuilds can change package versions and image bytes. Repeat validation when
+updating either. `containers/README.md` documents the inventory and local use;
+manual GHCR preview publication follows `D-170`, while native ARM64-host
+support and release provenance remain separate gates.
+
+The manual publisher accepts trusted `main` only after all six source checks
+pass, tests the actual image before push and verifies its registry digest,
+architecture and source identity. Revision tags include the full source SHA,
+the variant, Debian suite and architecture. `edge-slim-trixie` and `edge-slim`
+are mutable preview aliases, with `main-slim` retained as a deprecated
+compatibility alias (`D-171`). Existing revision tags cannot be replaced with
+different bytes. Aliases are promoted/read back sequentially, not atomically;
+a failed promotion has no success summary and may leave earlier aliases updated.
+Release-version and stable aliases are reserved for actual approved releases.
+No Git tag, package archive, lockfile, version or signing rule changes. Registry
+visibility is not changed; private packages require authorized pulls.
+
+The `full` target (`D-172`) reuses the same packaged compiler/manager and adds
+LSP, native GDB/Valgrind and QEMU/AArch64 GNU development tools. It has a separate
+final inventory and must not enlarge the slim dependency graph. Cross GCC is
+exposed under Slopium's expected `aarch64-unknown-linux-gnu-cc` name, with the
+Debian guest sysroot kept distinct from native libraries. No package archive,
+lockfile, runtime ABI or dependency resolution rule changes with this SDK.
+
+The manual workflow selects `slim` or `full` explicitly. Slim keeps the six base
+source gates; full requires those plus the `full` job and runs the full actual
+image gate before registry login. Its revision tag includes `full-trixie-amd64`
+and its preview aliases are `edge-trixie` and `edge`, never slim's aliases.
+PR/main build jobs remain read-only; publication is never triggered by a PR.
