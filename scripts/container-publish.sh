@@ -25,7 +25,7 @@ require_green_main() {
   gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100&filter=latest" |
     python3 -c '
 import json,sys
-required={"version","cargo","projects","verify","commits","slim"}
+required={"version","cargo","projects","verify","commits","slim","codecs"}
 if sys.argv[1]=="full":required.add("full")
 checks=[x for x in json.load(sys.stdin)["check_runs"] if x["name"] in required]
 if len(checks)!=len(required) or {x["name"] for x in checks}!=required or any(x["status"]!="completed" or x["conclusion"]!="success" for x in checks):

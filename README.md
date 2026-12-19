@@ -1688,3 +1688,7 @@ python3 scripts/codec-check.py --target x86_64-unknown-linux-gnu --profile dev
 frozen-lock. Для AArch64 нужны GNU cross-toolchain и QEMU. Обычная офлайн-проверка
 `python3 scripts/codec-check-test.py` проверяет только защитные условия harness,
 а не заменяет выполнение пакетов. Подробности — `tests/codecs/README.md`.
+
+CI запускает этот гейт для обеих GNU-архитектур в dev/release; итоговая проверка
+`codecs` блокирует публикацию контейнеров при сбое или пропуске части матрицы.
+Обычный `scripts/verify.sh` запускает только офлайн-проверки самого harness.

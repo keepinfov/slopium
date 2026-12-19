@@ -26,3 +26,8 @@ ordinary offline controls in `scripts/codec-check-test.py` check identity,
 architecture and refusal paths without network; they are not execution evidence
 for the codecs. Source pins/digests do not authenticate a source author or sign
 a binary artifact. No compiler networking or package/lock format is introduced.
+
+CI builds the checked-out compiler in each matrix leg and executes all four
+GNU target/profile combinations. The aggregate `codecs` check must succeed
+before either container variant can publish. Offline controls are also part
+of `verify.sh`; network integration is deliberately a separate required job.

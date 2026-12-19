@@ -721,8 +721,8 @@ updating either. `containers/README.md` documents the inventory and local use;
 manual GHCR preview publication follows `D-170`, while native ARM64-host
 support and release provenance remain separate gates.
 
-The manual publisher accepts trusted `main` only after all six source checks
-pass, tests the actual image before push and verifies its registry digest,
+The manual publisher accepts trusted `main` only after all seven base source
+checks pass, tests the actual image before push and verifies its registry digest,
 architecture and source identity. Revision tags include the full source SHA,
 the variant, Debian suite and architecture. `edge-slim-trixie` and `edge-slim`
 are mutable preview aliases, with `main-slim` retained as a deprecated
@@ -740,9 +740,9 @@ exposed under Slopium's expected `aarch64-unknown-linux-gnu-cc` name, with the
 Debian guest sysroot kept distinct from native libraries. No package archive,
 lockfile, runtime ABI or dependency resolution rule changes with this SDK.
 
-The manual workflow selects `slim` or `full` explicitly. Slim keeps the six base
-source gates; full requires those plus the `full` job and runs the full actual
-image gate before registry login. Its revision tag includes `full-trixie-amd64`
+The manual workflow selects `slim` or `full` explicitly. Slim requires the seven
+base source gates; full requires those plus the `full` job and runs the full
+actual image gate before registry login. Its revision tag includes `full-trixie-amd64`
 and its preview aliases are `edge-trixie` and `edge`, never slim's aliases.
 PR/main build jobs remain read-only; publication is never triggered by a PR.
 

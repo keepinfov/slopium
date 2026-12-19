@@ -87,3 +87,9 @@ libraries to std. `scripts/codec-check.py` runs their real suites and the public
 consumer in a fresh store; see `codecs/README.md` for network, lock and cross
 execution rules. `scripts/codec-check-test.py` supplies fast offline identity/
 ELF/test-count refusal controls, not evidence that the actual packages ran.
+
+Hosted `codec-matrix` runs the real external suites and consumer in all four
+GNU target/profile combinations. Its always-run `codecs` aggregate fails for
+failed, cancelled or skipped matrix work and is required by both image variants
+before publication. `verify.sh` runs only the offline harness controls, keeping
+its ordinary/Nix checks independent of public repository network availability.
