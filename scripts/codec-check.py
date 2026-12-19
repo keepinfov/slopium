@@ -107,7 +107,7 @@ def main():
             destination = scratch / name
             shutil.copytree(home / "store" / pin["checksum"], destination)
             packages.append((destination, name, pin["tests"]))
-        packages.append((consumer, "codec-consumer", 8))
+        packages.append((consumer, "codec-consumer", 12))
         for directory, name, expected_tests in packages:
             # Library locks belong to their own graphs; resolve only in a copy.
             run([str(manager), "check", "--offline"], directory)
@@ -130,7 +130,7 @@ def main():
             if package_lock.read_bytes() != before:
                 raise ValueError(f"{name}: frozen test changed the lock")
         validate_lock(manifest, pins, tomllib.loads(lock.read_text()))
-        print(f"codec-check: {args.target}/{args.profile}: 41 JSON + 93 HTTP + 8 consumer tests passed")
+        print(f"codec-check: {args.target}/{args.profile}: 88 JSON + 93 HTTP + 12 consumer tests passed")
 
 
 if __name__ == "__main__":

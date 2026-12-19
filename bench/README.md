@@ -39,6 +39,11 @@ measure append, owned finalization and checksum separately, with a document-size
 and piece-size matrix and matching C/Rust controls. They preserve this suite's
 original kernels and store their own raw samples and compiler identity.
 
+The landed builder work is summarized in the
+[2026-12-14 final comparison](2026-12-14-builder-final.md), which reconciles
+the original builder, the intermediate steps and the final packed
+representation with the full snapshot below.
+
 ## What is measured
 
 For every (kernel, language) pair, one warm-up run and then ten measured
@@ -110,50 +115,51 @@ bit-identical.
 One run, ten measured iterations per cell, on:
 
 ```text
-2026-09-03, host "carbon" — Intel Core Ultra 7 265H (16 cores),
-Linux 7.1.4, runs pinned to one core
-slopic/slopium 0.17.0, gcc 15.3.0, rustc 1.97.0, CPython 3.14.6, OpenJDK 21.0.12
+2026-12-14, host "carbon" — Intel Core Ultra 7 265H (16 cores),
+Linux 7.3.4, runs pinned to one core
+slopic/slopium 0.17.0 (baabc36), gcc 16.2.0, rustc 1.102.0-nightly,
+CPython 3.14.10, OpenJDK 21.0.13
 ```
 
 Runtime (median, ms):
 
 | kernel | slopium | c | rust | python | java |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| hello | 2.4 | 2.5 | 2.8 | 12.9 | 28.9 |
-| fib | 12.1 | 3.8 | 5.7 | 145.3 | 43.7 |
-| mandelbrot | 12.6 | 3.6 | 4.8 | 222.2 | 44.4 |
-| matmul | 15.3 | 3.3 | 6.5 | 517.6 | 51.9 |
-| binary-trees | 4.2 | 4.7 | 4.6 | 29.0 | 34.3 |
-| hash-map | 87.2 | 10.5 | 2.8 | 20.4 | 49.9 |
-| string-builder | 15.3 | 3.8 | 4.1 | 27.0 | 56.5 |
+| hello | 2.4 | 2.0 | 2.4 | 12.7 | 43.8 |
+| fib | 12.3 | 3.5 | 5.5 | 142.9 | 48.8 |
+| mandelbrot | 12.6 | 3.2 | 3.3 | 227.7 | 60.1 |
+| matmul | 16.6 | 2.8 | 6.1 | 538.9 | 60.0 |
+| binary-trees | 3.9 | 3.8 | 4.2 | 26.6 | 41.6 |
+| hash-map | 7.3 | 8.8 | 2.5 | 17.9 | 64.0 |
+| string-builder | 8.3 | 3.3 | 3.3 | 26.5 | 74.7 |
 
 Peak RSS (median, MB):
 
 | kernel | slopium | c | rust | python | java |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| hello | 2.1 | 2.1 | 2.2 | 12.1 | 39.3 |
-| fib | 2.1 | 2.1 | 2.2 | 12.3 | 40.4 |
-| mandelbrot | 2.1 | 2.1 | 2.2 | 12.3 | 41.6 |
-| matmul | 2.3 | 2.2 | 2.6 | 15.4 | 42.8 |
-| binary-trees | 3.4 | 3.7 | 4.2 | 14.8 | 43.7 |
-| hash-map | 3.3 | 17.5 | 2.6 | 13.0 | 42.1 |
-| string-builder | 9.5 | 2.3 | 2.7 | 16.4 | 43.5 |
+| hello | 1.9 | 1.9 | 2.2 | 12.5 | 54.7 |
+| fib | 1.9 | 1.9 | 2.2 | 12.5 | 55.6 |
+| mandelbrot | 1.9 | 1.9 | 2.1 | 12.5 | 56.6 |
+| matmul | 2.2 | 2.3 | 2.5 | 15.5 | 58.0 |
+| binary-trees | 3.5 | 3.3 | 4.1 | 15.0 | 58.9 |
+| hash-map | 3.3 | 17.6 | 2.6 | 13.1 | 57.5 |
+| string-builder | 2.4 | 2.2 | 2.7 | 16.6 | 58.5 |
 
 Artifact size (KB) and cold compile time (s):
 
 | kernel | slopium | c | rust | python | java |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| hello | 18.0 / 0.47 | 15.5 / 0.18 | 518.3 / — | 0.1 / — | 0.4 / — |
-| fib | 18.0 / 0.45 | 15.5 / 0.20 | 518.5 / — | 0.2 / — | 1.0 / — |
-| mandelbrot | 18.0 / 0.47 | 15.6 / 0.17 | 518.7 / — | 0.9 / — | 1.0 / — |
-| matmul | 26.0 / 0.47 | 15.6 / 0.19 | 550.3 / — | 1.1 / — | 1.4 / — |
-| binary-trees | 18.0 / 0.47 | 15.7 / 0.20 | 519.0 / — | 0.9 / — | 1.0 / — |
-| hash-map | 22.0 / 0.47 | 15.6 / 0.20 | 533.5 / — | 0.9 / — | 1.1 / — |
-| string-builder | 22.0 / 0.45 | 15.8 / 0.20 | 519.0 / — | 0.4 / — | 1.1 / — |
+| hello | 18.1 / 0.26 | 15.6 / 0.11 | 436.3 / — | 0.1 / — | 0.4 / — |
+| fib | 18.1 / 0.25 | 15.6 / 0.15 | 437.0 / — | 0.2 / — | 1.0 / — |
+| mandelbrot | 22.1 / 0.24 | 15.7 / 0.11 | 437.8 / — | 0.9 / — | 1.0 / — |
+| matmul | 26.1 / 0.21 | 15.7 / 0.11 | 463.8 / — | 1.1 / — | 1.4 / — |
+| binary-trees | 18.1 / 0.21 | 15.8 / 0.16 | 438.6 / — | 0.9 / — | 1.0 / — |
+| hash-map | 22.1 / 0.25 | 15.7 / 0.14 | 454.0 / — | 0.9 / — | 1.1 / — |
+| string-builder | 22.1 / 0.21 | 15.8 / 0.13 | 439.0 / — | 0.4 / — | 1.1 / — |
 
-Rust builds all seven kernels in one `cargo build --release` (1.56 s here),
-Java in one `javac` (0.50 s). The project path through the manager,
-`slopium build --release` over `bench/slopium-project/fib`, is 1.09 s cold
+Rust builds all seven kernels in one `cargo build --release` (0.79 s here),
+Java in one `javac` (0.67 s). The project path through the manager,
+`slopium build --release` over `bench/slopium-project/fib`, is 0.84 s cold
 and 0.01 s warm.
 
 ## What the numbers say
@@ -162,37 +168,38 @@ Read them as one machine's word, not a verdict — but several findings are
 structural rather than incidental:
 
 - **Startup and footprint are the strong story.** A Slopium program is
-  speaking in ~2 ms and ~2 MB, with an 18 KB binary next to Rust's 518 KB of
-  static standard library and Java's 40 MB of heap. A JVM pays for its
+  speaking in ~2.4 ms and ~1.9 MB, with an 18 KB binary next to Rust's 436 KB
+  of static standard library and Java's ~55 MB RSS. A JVM pays for its
   runtime on every one of these kernels before its first line of user code
   runs.
-- **The numeric kernels run 2–4× behind `cc -O2` and roughly at Rust `-O3`'s
-  doorstep.** `fib` and `mandelbrot` measure call overhead and scalar
-  `f64` throughput; the gap is the price of the checked arithmetic the
-  language promises, bounds checks that never fold away, and a pipeline
-  with no vectorizer. The element read of a list goes through a call, which
-  is most of `matmul`'s distance from C — and that kernel reads through
-  `get-ref` and `clone` rather than `get`, because `get` on a `(List f64)`
-  currently misreads the stored word as an integer bit pattern.
+- **The numeric kernels run 3–6× behind `cc -O2` and 2–4× behind Rust in this
+  run.** `fib` and `mandelbrot` measure call overhead and scalar `f64`
+  throughput; the gap is the price of the checked arithmetic the language
+  promises, bounds checks that never fold away, and a pipeline with no
+  vectorizer. The element read of a list still goes through a call, which is
+  most of `matmul`'s distance from C; the unchanged kernel reads through
+  `get-ref` and `clone`.
 - **Allocation is competitive today.** `binary-trees` — build, walk and drop
-  114,000 nodes — lands level with `malloc` and Box's drop glue, which is
-  the allocator doing its job rather than the optimizer's.
-- **`hash-map` is measuring the library, not the language.** `std:map`'s
-  rehash drains its bucket array through front `remove`s, each one a linear
-  shift, so growing the table is quadratic in its own size. The kernel is
-  sized at 10,000 keys so the comparison stays readable; at 100,000 the same
-  kernel runs for tens of seconds. Rust's `HashMap` and CPython's `dict` are
-  the speed of a tuned hash table, because that is what they are.
-- **`string-builder` shows what a word-per-byte buffer costs.** `std:builder`
-  grows a `(List u8)`, and every integer is one machine word wide whatever
-  its type says — so the 540 KB document holds 4.3 MB of buffer, visible in
-  the RSS column, and the byte-at-a-time writes are calls.
+  114,000 nodes — lands level with `malloc` and Box's drop glue: 3.9 ms
+  against C's 3.8 and Rust's 4.2, which is the allocator doing its job rather
+  than the optimizer's.
+- **`hash-map` measures the library, and its rehash is linear now.** After
+  the linear-rehash fix, 10,000 keys take 7.3 ms in this run, ahead of C
+  (8.8), Python (17.9) and Java (64.0), but still about 3× behind Rust's
+  tuned `HashMap` (2.5), and larger sizes remain a separate benchmark.
+- **`string-builder` shows what compact storage fixed and what remains.**
+  50,000 records now take 8.3 ms and 2.4 MB RSS, against C's 3.3 ms / 2.2 MB
+  and Rust's 3.3 ms / 2.7 MB; the 2026-09-03 word-per-byte snapshot took
+  15.3 ms and 9.5 MB, with 4.3 MB of live buffer elements. The remaining wall
+  gap is mostly checked String byte reads (a runtime call per byte) and
+  repeated `"item "` literal allocations, not buffer growth.
 
 ## Layout
 
 ```text
 bench/
 ├── run.py              the harness: build, verify, measure, report
+├── 2026-12-14-builder-final.md  final builder comparison and goal disposition
 ├── rssrun.c            the measuring wrapper (wall time, peak RSS)
 ├── slopium/            one .slp file per kernel, run through slopic
 ├── c/                  one .c per kernel, cc -O2

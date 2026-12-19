@@ -1027,3 +1027,19 @@ fn borrowed_fieldless_enums_work_in_dev_and_release() {
         fs::remove_dir_all(directory).unwrap();
     }
 }
+
+#[test]
+fn concrete_generic_fields_in_ordinary_aggregates() {
+    let source = include_str!("../../../tests/projects/pass/concrete-generic-fields/src/main.slp");
+    let source = source.replace("(take std:io println println-i64)", "");
+    for optimize in [false, true] {
+        let (directory, executable) = native_program_with_optimize(&source, optimize);
+        let output = Command::new(executable).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "kept\n7\ninner\nkept\n"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+}

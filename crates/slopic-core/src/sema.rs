@@ -1009,6 +1009,43 @@ impl<'a> Analyzer<'a> {
         self.collect_signatures(program);
         self.collect_consts(program);
         self.validate_declarations(program);
+        // Ordinary aggregates need the same concrete field identities as
+        // function signatures before constructors and patterns compare them.
+        for declaration in &program.structs {
+            if declaration.type_params.is_empty() {
+                let fields = declaration
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        (
+                            field.name.clone(),
+                            self.normalize_type(&field.ty, field.span),
+                        )
+                    })
+                    .collect();
+                self.structs.insert(declaration.name.clone(), fields);
+            }
+        }
+        for declaration in &program.enums {
+            if declaration.type_params.is_empty() {
+                for variant in &declaration.variants {
+                    let fields = variant
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            (
+                                field.name.clone(),
+                                self.normalize_type(&field.ty, field.span),
+                            )
+                        })
+                        .collect();
+                    self.variants
+                        .get_mut(&format!("{}:{}", declaration.name, variant.name))
+                        .expect("declared variant")
+                        .fields = fields;
+                }
+            }
+        }
         let mut functions = Vec::new();
         for function in &program.functions {
             if let Some(typed) = self.function(function) {

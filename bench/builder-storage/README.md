@@ -5,6 +5,9 @@ public-field migration and initial per-word growth scope. Nothing here changes
 `core:builder`, the compiler, installed runtime symbols, list layouts or release
 versions.
 
+The final landed-source comparison and goal disposition are in
+[the 2026-12-14 builder report](../2026-12-14-builder-final.md).
+
 The original #157 study uses its recorded pre-integration source revision
 `94cc2822721532e94242cafd773166ecc599fbbe`; its "current" variant denotes that
 word-per-byte baseline. The [public integration report](2026-10-28-integration.md)

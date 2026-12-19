@@ -7,7 +7,7 @@ package releases. No path dependency or moving branch is an equivalent pin.
 
 `scripts/codec-check.py --target <GNU target> --profile dev|release` resolves in
 a fresh temporary store, compares the graph/archives with those pins, verifies
-the store, then runs the actual 41 JSON, 93 HTTP and 8 consumer tests. Sources
+the store, then runs the actual 88 JSON, 93 HTTP and 12 consumer tests. Sources
 copied from the store are tested in temporary directories, never in the store.
 Cross runs require the GNU driver and explicit QEMU execution of an AArch64 ELF.
 Missing tools and unexpected test counts fail rather than report a passing skip.
@@ -31,3 +31,8 @@ CI builds the checked-out compiler in each matrix leg and executes all four
 GNU target/profile combinations. The aggregate `codecs` check must succeed
 before either container variant can publish. Offline controls are also part
 of `verify.sh`; network integration is deliberately a separate required job.
+
+The typed JSON candidate additionally covers strict required/optional fields,
+null rejection, ordered nested validation errors and storing an optional decoded
+value in a concrete generic struct field. Its full Git pin and archive digest
+identify the tested source; no new package release tag is implied.
