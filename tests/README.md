@@ -93,3 +93,12 @@ GNU target/profile combinations. Its always-run `codecs` aggregate fails for
 failed, cancelled or skipped matrix work and is required by both image variants
 before publication. `verify.sh` runs only the offline harness controls, keeping
 its ordinary/Nix checks independent of public repository network availability.
+
+
+`python3 scripts/container-release-test.py` uses only offline command doubles
+and policy fixtures. It rejects missing/ambiguous/red/skipped/wrong-source or
+wrong-app source gates, invalid annotations and release context, changed bytes,
+failed smoke/provenance/readback and stable downgrades. It checks actual shell
+ordering, not merely a parallel description of it. Ordinary strict verification
+and container CI run these controls; only the separately authorized tagged
+workflow can provide real OCI attestation/publication evidence.

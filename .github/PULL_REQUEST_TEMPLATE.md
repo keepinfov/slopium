@@ -30,3 +30,6 @@ Not run here, and why:
       which only a release writes.
 - [ ] The version in `Cargo.toml` is untouched — only a release moves it.
 - [ ] No secret, no build output, no private path anywhere in the diff.
+
+- [ ] For release-image changes: tag-context provenance, immutable-version and
+      downgrade refusal controls pass; preview labels are not treated as proof.

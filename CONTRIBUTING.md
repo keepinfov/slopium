@@ -56,6 +56,15 @@ additional green source `full` job plus actual full smoke before registry login.
 The SDK carries no Rust workspace build environment; use the development shell
 for compiler contributions. See `containers/README.md` for the exact tool list.
 
+## Release images are separate from previews
+
+After the release PR, annotated tag and successful archive workflow have created
+a draft, an authorized maintainer may dispatch `container-release` at that tag
+for each amd64 variant. Source gates, smoke, digest checks and OCI provenance
+must pass before stable aliases move; do not dispatch from main, rewrite an
+exact version or publish the GitHub draft as a recovery step. See
+`containers/README.md`. Ordinary contributions still never bump the version.
+
 ## Find something to do
 
 - Bugs and proposals live in the

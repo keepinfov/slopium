@@ -1,7 +1,7 @@
 # Toolchain images
 
 The image is an **application builder**, currently for `linux/amd64`, not a
-release or a minimal application runtime. Manual GHCR previews are described
+minimal application runtime. Separate preview and release channels are described
 below. The full SDK is a separate build target; native ARM64-host validation
 remains separate.
 
@@ -147,7 +147,7 @@ A preview is not a versioned release, signature or provenance attestation. Its
 compiler version still names the last release; the image revision label identifies
 the actual source. Package visibility is not changed by the workflow: pulls need
 registry access unless the owner has made the package public. Native ARM64 and
-release-manifest/provenance automation are not provided here.
+preview provenance attestations are not provided by that workflow.
 
 ### Image family
 
@@ -233,3 +233,52 @@ also runs protocol-client controls and proves the full image is rejected by the
 slim inventory gate, with the expected LSP exclusion rather than an arbitrary
 failure. Neither job logs in or publishes. These jobs are distinct from the
 manual publisher; full publishing cannot use only slim's source CI or smoke.
+
+
+## Verified release images
+
+`container-release` is a separate manual workflow. Dispatch it **at the annotated
+`vX.Y.Z` tag**, not main: Actions provenance must describe the released commit
+and tag, not a different dispatch source. The release PR and final main must
+already have passed all twelve exact-source checks, and the archive release
+workflow must have created its stable **draft** release. The image job never
+publishes that GitHub draft or changes package visibility.
+
+Select `slim` or `full`. Each job builds inside the pinned Debian/Rust bases,
+runs the real variant smoke gate before login, pushes a disambiguated immutable
+`sha-<commit>-release-<variant>-trixie-amd64` candidate, pulls it by digest and
+checks its platform, source/version labels and binary version. The existing
+`actions/attest-build-provenance@v2` then records OCI build provenance using the
+short-lived Actions identity, not a personal key. Promotion first runs:
+
+```sh
+gh attestation verify oci://ghcr.io/keepinfov/slopium@sha256:<digest> \
+  --repo keepinfov/slopium --bundle-from-oci \
+  --signer-workflow keepinfov/slopium/.github/workflows/container-release.yml \
+  --signer-digest <commit> --source-digest <commit> \
+  --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
+```
+
+Only then are these aliases promoted and read back:
+
+| Variant | Immutable version aliases | Moving stable aliases |
+| --- | --- | --- |
+| slim | `X.Y.Z-slim-trixie-amd64`, `X.Y.Z-slim-trixie`, `X.Y.Z-slim` | `slim-trixie`, `slim` |
+| full | `X.Y.Z-trixie-amd64`, `X.Y.Z-trixie`, `X.Y.Z` | `trixie`, `latest` |
+
+Different bytes at a revision or exact-version alias are refused. Moving aliases
+cannot replace a newer recorded version. Fresh source/tag/draft-release checks
+precede each alias write; writes are sequential, not atomic. A failed attestation
+can leave an unpromoted revision candidate. A later alias failure can leave a
+partial promotion; inspect registry state before recovery, never assume rollback
+or overwrite a fixed version to make a retry pass. APT remains mutable: a repeat
+build is not promised to produce identical bytes. Pin a digest for deployment.
+
+The job alone has package/attestation/id-token write permissions. Its private
+Docker config spans only the smoke/login/attestation/promotion job, and an always
+step removes only that job's recorded temporary config, never runner credentials.
+PR jobs remain read-only and exercise refusal controls without publishing. The
+separate preview workflow retains edge aliases and does not gain a provenance
+claim. Stable tags above are exclusively amd64 GNU/glibc: no multiarch index,
+native ARM64, musl, Alpine, dependency-author signature or source equivalence
+proof is implied by provenance (`D-174`).
