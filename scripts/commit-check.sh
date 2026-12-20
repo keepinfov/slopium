@@ -18,7 +18,7 @@
 #   scripts/commit-check.sh <rev-range>      # every commit in the range
 #   scripts/commit-check.sh --message FILE   # a message before it is a commit
 # Container release aliases do not change this Git commit/version contract;
-# their independent publication policy is recorded in D-174 and D-175.
+# their independent publication policy is recorded in D-174 through D-176.
 set -euo pipefail
 
 types="feat fix refactor perf test docs build ci chore revert"

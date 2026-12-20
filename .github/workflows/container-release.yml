@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Publish images or check an existing draft without writing
+        description: Publish images or rehearse draft and registry access
         type: choice
-        options: [publish, check-draft]
+        options: [publish, check-draft, check-registry-auth]
         default: publish
         required: true
       check_tag:
-        description: Stable draft tag for check-draft only
+        description: Stable draft tag for access rehearsals
         type: string
         required: false
       release_id:
@@ -58,6 +58,43 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh api --hostname github.com repos/keepinfov/slopium --jq '.permissions'
 
+  registry-auth:
+    if: inputs.operation == 'check-registry-auth'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: create the same private registry home as publication
+        run: scripts/container-release-auth.sh setup
+      - name: rehearse draft visibility and registry credential readers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          RELEASE_TAG: ${{ inputs.check_tag }}
+        run: |
+          python3 scripts/container-release-draft.py "$RELEASE_ID" "$RELEASE_TAG" > "$RUNNER_TEMP/auth-checked-draft.json"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          scripts/container-release-auth.sh check
+          node <<'JS'
+          const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+          const file = path.join(os.homedir(), '.docker', 'config.json');
+          if (file !== path.join(process.env.DOCKER_CONFIG, 'config.json')) throw Error('Credential paths differ');
+          const auth = JSON.parse(fs.readFileSync(file, 'utf8')).auths?.['ghcr.io']?.auth;
+          if (typeof auth !== 'string' || !auth) throw Error('GHCR credentials missing from Node home');
+          console.log('Node home credential lookup passed without printing credentials');
+          JS
+          docker buildx imagetools inspect ghcr.io/keepinfov/slopium:edge-slim > /dev/null
+          printf 'Draft and registry credential access passed; no images or attestations written.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: discard this job's registry credentials
+        if: always()
+        run: scripts/container-release-auth.sh cleanup
+
   publish:
     if: inputs.operation == 'publish'
     runs-on: ubuntu-latest
@@ -74,12 +111,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: create an isolated registry configuration
-        run: |
-          config="$(mktemp -d "$RUNNER_TEMP/slopium-release-auth.XXXXXX")"
-          chmod 700 "$config"
-          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
-          echo "SLOPIUM_RELEASE_DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+      - name: create a private registry home
+        run: scripts/container-release-auth.sh setup
       - id: prepare
         name: verify the tagged source and smoke-test before pushing a revision
         env:
@@ -87,6 +120,8 @@ jobs:
           CONTAINER_VARIANT: ${{ inputs.variant }}
           RELEASE_ID: ${{ inputs.release_id }}
         run: scripts/container-release.sh prepare
+      - name: check credentials are visible to the attestation client
+        run: scripts/container-release-auth.sh check
       - uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ steps.prepare.outputs.image }}
@@ -101,11 +136,4 @@ jobs:
         run: scripts/container-release.sh promote
       - name: discard this job's registry credentials
         if: always()
-        run: |
-          if [ -n "${SLOPIUM_RELEASE_DOCKER_CONFIG:-}" ]; then
-            case "$SLOPIUM_RELEASE_DOCKER_CONFIG" in
-              "$RUNNER_TEMP"/slopium-release-auth.*)
-                rm -rf -- "$SLOPIUM_RELEASE_DOCKER_CONFIG" ;;
-              *) echo 'refusing to clean an unexpected config path' >&2; exit 1 ;;
-            esac
-          fi
+        run: scripts/container-release-auth.sh cleanup

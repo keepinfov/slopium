@@ -109,3 +109,16 @@ validate numeric draft ID/tag/state through the same helper as production.
 The manual GET-only `check-draft` operation checks real Actions token visibility
 against an existing draft before freezing the next tag; offline doubles alone
 are not that proof. See `containers/README.md` and `D-175`.
+
+
+`python3 scripts/container-release-auth-test.py` executes the real private-home
+helper without a registry or real credentials. It covers shared paths, absent
+credentials, malformed data, permissive modes, symlinks, invalid cleanup paths
+and preservation of the original home. Strict verification and container CI run
+these controls; the action's actual credential access still needs rehearsal.
+
+
+Manual `check-registry-auth` rehearses actual draft access, isolated Docker login,
+Node's home credential read and a registry read before another immutable tag.
+Only packages-read is granted, the publisher is skipped and no image or
+attestation is written. A passing rehearsal is not a successful publication.

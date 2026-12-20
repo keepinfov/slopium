@@ -4341,3 +4341,30 @@ The probe may run from a trusted branch against an existing draft before the
 next immutable tag, checking API visibility that doubles cannot establish.
 Publication still requires tag context; the probe never builds, attests, pushes,
 promotes or publishes a release. A frozen tag is never moved to fix its workflow.
+
+
+## D-176 — registry clients share a private job home
+
+Status: approved · 2026-12-20
+
+Release publication creates a mode-700 home under the runner temporary directory
+and uses its private `.docker` directory as `DOCKER_CONFIG`. Docker and the
+attestation action therefore see the same credentials without changing the
+runner's original home or registry configuration. The resolved attestation
+client reads only `HOME/.docker/config.json`, ignoring `DOCKER_CONFIG`; a
+successful Docker login alone cannot prove that the action can read it.
+
+A shared setup/check/cleanup helper checks path agreement, private permissions
+and a nonempty GHCR credential entry without printing credentials. Cleanup
+accepts only a marked home created for this job. Executable positive and negative
+controls cover these boundaries. Source, draft, tag, smoke, digest and provenance
+requirements in `D-174` and `D-175` remain unchanged; no immutable tag is moved
+and no personal token, new dependency or alternative attestation is introduced.
+
+
+Before freezing a release tag, a separate `check-registry-auth` manual operation
+rehearses the same setup, draft lookup, Docker login, Node home credential read,
+registry read and cleanup. It has draft visibility and packages-read capability,
+not image/attestation write permissions; the publisher is skipped. It does not
+replace the real tagged build, smoke or OCI verification. This checks an
+integration boundary that command doubles alone cannot establish.
