@@ -50,6 +50,43 @@ class RegistryHome(unittest.TestCase):
         file.chmod(0o600)
         return file
 
+    def test_workflow_contract(self):
+        file = SCRIPT.parent.parent / ".github/workflows/container-release.yml"
+        text = file.read_text()
+
+        def validate(workflow):
+            publisher = workflow.split("  publish:\n", 1)[1]
+            required = ["scripts/container-release-auth.sh setup",
+                        "scripts/container-release.sh prepare",
+                        "scripts/container-release-auth.sh check",
+                        "uses: actions/attest-build-provenance@v2",
+                        "scripts/container-release.sh promote",
+                        "scripts/container-release-auth.sh cleanup"]
+            if any(value not in publisher for value in required):
+                raise ValueError("publisher credential path is incomplete")
+            indices = [publisher.index(value) for value in required]
+            if indices != sorted(indices) or "if: inputs.operation == 'publish'" not in publisher:
+                raise ValueError("publisher ordering or guard differs")
+            probe = workflow.split("  registry-auth:\n", 1)[1].split("  publish:\n", 1)[0]
+            if "packages: read" not in probe or any(value in probe for value in
+                    ("packages: write", "id-token:", "attestations:", "docker push", "uses: actions/attest")):
+                raise ValueError("probe write capability differs")
+            if "if: inputs.operation == 'check-registry-auth'" not in probe:
+                raise ValueError("probe guard differs")
+            for value in ("scripts/container-release-auth.sh setup", "scripts/container-release-auth.sh check",
+                          "scripts/container-release-auth.sh cleanup", "docker login", "os.homedir()"):
+                if value not in probe:
+                    raise ValueError("probe credential path is incomplete")
+
+        validate(text)
+        for before, after in (("scripts/container-release-auth.sh setup", "true"),
+                              ("scripts/container-release-auth.sh check", "true"),
+                              ("packages: read", "packages: write"),
+                              ("if: inputs.operation == 'publish'", "if: always()")):
+            with self.subTest(before=before):
+                with self.assertRaises(ValueError):
+                    validate(text.replace(before, after))
+
     def test_setup_check_cleanup(self):
         home = self.setup_home()
         self.run_phase("check", success=False)

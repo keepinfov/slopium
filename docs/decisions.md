@@ -4360,3 +4360,11 @@ accepts only a marked home created for this job. Executable positive and negativ
 controls cover these boundaries. Source, draft, tag, smoke, digest and provenance
 requirements in `D-174` and `D-175` remain unchanged; no immutable tag is moved
 and no personal token, new dependency or alternative attestation is introduced.
+
+
+Before freezing a release tag, a separate `check-registry-auth` manual operation
+rehearses the same setup, draft lookup, Docker login, Node home credential read,
+registry read and cleanup. It has draft visibility and packages-read capability,
+not image/attestation write permissions; the publisher is skipped. It does not
+replace the real tagged build, smoke or OCI verification. This checks an
+integration boundary that command doubles alone cannot establish.

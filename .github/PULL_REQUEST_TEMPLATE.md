@@ -37,3 +37,5 @@ Not run here, and why:
       rehearsal passed; offline doubles are not API visibility proof.
 - [ ] Release registry clients share the private job home; credential-path and
       guarded-cleanup controls pass without changing runner credentials.
+- [ ] Before the next immutable tag, actual `check-registry-auth` passed;
+      isolated Docker login alone is not attestation credential-access proof.

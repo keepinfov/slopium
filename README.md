@@ -124,7 +124,9 @@ Publisher принимает числовой ID черновика и пров�
 Для чтения draft GitHub требует `contents: write`; это право есть только у
 ручных jobs, а PR-проверки остаются read-only. Docker и attestation используют
 один приватный временный `HOME/.docker`: исходная авторизация runner не меняется,
-секреты не выводятся. Порядок — в `containers/README.md`.
+секреты не выводятся. Перед тегом `check-registry-auth` отдельно проверяет
+Docker/Node-доступ к credentials и чтение registry без загрузки образов.
+Порядок — в `containers/README.md`.
 
 
 ## Установка в конфигурацию NixOS

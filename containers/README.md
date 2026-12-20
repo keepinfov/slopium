@@ -260,10 +260,19 @@ read-only, and no personal token is used (`D-175`).
 # Read-only API rehearsal, before creating the next tag:
 gh workflow run container-release.yml --ref <reviewed-ref> \
   -f operation=check-draft -f release_id=<draft-id> -f check_tag=vX.Y.Z
+# Rehearse shared Docker/Node credentials and a registry read, without pushing:
+gh workflow run container-release.yml --ref <reviewed-ref> \
+  -f operation=check-registry-auth -f release_id=<draft-id> -f check_tag=vX.Y.Z
 # After the new tag's archive workflow has created its draft:
 gh workflow run container-release.yml --ref vX.Y.Z \
   -f operation=publish -f release_id=<new-draft-id> -f variant=slim
 ```
+
+Before another immutable tag, also run `check-registry-auth` on the reviewed
+source. It uses the same home helper, real Docker login, Node's home credential
+lookup and a registry read. Its packages-read token cannot push images or
+attestations, and the publisher is skipped. The token still needs draft-visible
+contents-write capability; operations are read-only, not the token itself.
 
 Docker, the attestation action and `gh` share a private temporary `HOME` and its
 mode-700 `.docker` directory. The action's credential reader ignores

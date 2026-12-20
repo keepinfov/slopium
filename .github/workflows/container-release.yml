@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Publish images or check an existing draft without writing
+        description: Publish images or rehearse draft and registry access
         type: choice
-        options: [publish, check-draft]
+        options: [publish, check-draft, check-registry-auth]
         default: publish
         required: true
       check_tag:
-        description: Stable draft tag for check-draft only
+        description: Stable draft tag for access rehearsals
         type: string
         required: false
       release_id:
@@ -57,6 +57,43 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api --hostname github.com repos/keepinfov/slopium --jq '.permissions'
+
+  registry-auth:
+    if: inputs.operation == 'check-registry-auth'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: create the same private registry home as publication
+        run: scripts/container-release-auth.sh setup
+      - name: rehearse draft visibility and registry credential readers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          RELEASE_TAG: ${{ inputs.check_tag }}
+        run: |
+          python3 scripts/container-release-draft.py "$RELEASE_ID" "$RELEASE_TAG" > "$RUNNER_TEMP/auth-checked-draft.json"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          scripts/container-release-auth.sh check
+          node <<'JS'
+          const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+          const file = path.join(os.homedir(), '.docker', 'config.json');
+          if (file !== path.join(process.env.DOCKER_CONFIG, 'config.json')) throw Error('Credential paths differ');
+          const auth = JSON.parse(fs.readFileSync(file, 'utf8')).auths?.['ghcr.io']?.auth;
+          if (typeof auth !== 'string' || !auth) throw Error('GHCR credentials missing from Node home');
+          console.log('Node home credential lookup passed without printing credentials');
+          JS
+          docker buildx imagetools inspect ghcr.io/keepinfov/slopium:edge-slim > /dev/null
+          printf 'Draft and registry credential access passed; no images or attestations written.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: discard this job's registry credentials
+        if: always()
+        run: scripts/container-release-auth.sh cleanup
 
   publish:
     if: inputs.operation == 'publish'

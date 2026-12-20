@@ -782,3 +782,8 @@ directory, because the attestation client does not honor `DOCKER_CONFIG`.
 Credentials are checked without printing them and removed only from this job's
 marked home; the runner's original registry configuration is untouched (`D-176`).
 A successful candidate push remains distinct from verified stable promotion.
+
+
+Before the next tag, `check-registry-auth` additionally rehearses actual
+Docker/Node credential access and a registry read with packages-read permissions.
+It skips publication and does not create an image or attestation (`D-176`).

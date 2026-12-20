@@ -116,3 +116,9 @@ helper without a registry or real credentials. It covers shared paths, absent
 credentials, malformed data, permissive modes, symlinks, invalid cleanup paths
 and preservation of the original home. Strict verification and container CI run
 these controls; the action's actual credential access still needs rehearsal.
+
+
+Manual `check-registry-auth` rehearses actual draft access, isolated Docker login,
+Node's home credential read and a registry read before another immutable tag.
+Only packages-read is granted, the publisher is skipped and no image or
+attestation is written. A passing rehearsal is not a successful publication.

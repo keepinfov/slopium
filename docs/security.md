@@ -397,3 +397,10 @@ Docker и attestation-action используют один временный `H
 секретов. Cleanup принимает только помеченный временный каталог этого job.
 Успешный login или загруженный SHA-кандидат не заменяет OCI verification и
 не разрешает продвижение stable aliases после ошибки attestation.
+
+
+Ручной `check-registry-auth` проверяет тот же временный HOME, настоящий login,
+чтение credentials через Node и чтение registry до нового неизменяемого тега.
+У него только `packages: read`, без id-token/attestations; publisher пропущен.
+Токен по-прежнему write-capable для видимости draft, но операция не записывает
+образы, attestations или release. Этот probe не заменяет проверку публикации.
