@@ -40,5 +40,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except subprocess.CalledProcessError as error:
+        status = re.search(r"HTTP [0-9]{3}", error.stderr or "")
+        detail = " (" + status.group() + ")" if status else ""
+        sys.exit("container-release-draft: GitHub lookup failed" + detail)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as error:
         sys.exit("container-release-draft: " + str(error))

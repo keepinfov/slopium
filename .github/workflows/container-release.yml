@@ -52,6 +52,12 @@ jobs:
           python3 scripts/container-release-draft.py "$RELEASE_ID" "$RELEASE_TAG" > "$RUNNER_TEMP/checked-draft.json"
           printf 'Validated stable draft %s (%s) with a read-only token.\n' "$RELEASE_ID" "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: report repository permissions if draft access fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --hostname github.com repos/keepinfov/slopium --jq '.permissions'
+
   publish:
     if: inputs.operation == 'publish'
     runs-on: ubuntu-latest

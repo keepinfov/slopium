@@ -155,6 +155,8 @@ print(json.dumps(d))
                                      ['api', '--hostname', 'github.com', 'repos/keepinfov/slopium/releases/123'])
                     if mode == "success":
                         draft.validate(json.loads(result.stdout), "123", TAG)
+                    elif mode == "missing":
+                        self.assertIn("HTTP 404", result.stderr)
             marker.unlink()
             for release_id, tag in (("", TAG), ("0", TAG), ("0123", TAG), ("../123", TAG),
                                     ("1"*21, TAG), ("123", "v0.18.0-rc.1"), ("123", "main")):
