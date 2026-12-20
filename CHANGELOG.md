@@ -13,6 +13,13 @@ rather than everything it touched.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-20
+
+### Fixed
+- Share a private job home between Docker and release attestation, so registry
+  credentials are visible without changing the runner's original authorization.
+
+
 ## [0.18.1] - 2026-12-20
 
 ### Fixed
@@ -776,7 +783,8 @@ The baseline this changelog was reconstructed from: the language core, the
 package manager, the language server and the Neovim plugin as they stood when
 tagging began.
 
-[Unreleased]: https://github.com/keepinfov/slopium/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/keepinfov/slopium/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/keepinfov/slopium/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/keepinfov/slopium/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/keepinfov/slopium/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/keepinfov/slopium/compare/v0.16.0...v0.17.0
