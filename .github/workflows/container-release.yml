@@ -3,6 +3,10 @@ name: container-release
 on:
   workflow_dispatch:
     inputs:
+      release_id:
+        description: Numeric ID of the existing stable draft release
+        type: string
+        required: true
       variant:
         description: Release image variant (dispatch the annotated release tag)
         type: choice
@@ -44,6 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CONTAINER_VARIANT: ${{ inputs.variant }}
+          RELEASE_ID: ${{ inputs.release_id }}
         run: scripts/container-release.sh prepare
       - uses: actions/attest-build-provenance@v2
         with:
@@ -54,6 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CONTAINER_VARIANT: ${{ inputs.variant }}
+          RELEASE_ID: ${{ inputs.release_id }}
           RELEASE_DIGEST: ${{ steps.prepare.outputs.digest }}
         run: scripts/container-release.sh promote
       - name: discard this job's registry credentials
