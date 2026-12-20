@@ -265,6 +265,12 @@ gh workflow run container-release.yml --ref vX.Y.Z \
   -f operation=publish -f release_id=<new-draft-id> -f variant=slim
 ```
 
+Docker, the attestation action and `gh` share a private temporary `HOME` and its
+mode-700 `.docker` directory. The action's credential reader ignores
+`DOCKER_CONFIG`; a pre-attestation check requires both clients' paths to agree
+and the credential file to be private. Cleanup removes only the marked job home,
+not the runner's original configuration (`D-176`). Credentials are never printed.
+
 Each publication job builds inside the pinned Debian/Rust bases,
 runs the real variant smoke gate before login, pushes a disambiguated immutable
 `sha-<commit>-release-<variant>-trixie-amd64` candidate, pulls it by digest and

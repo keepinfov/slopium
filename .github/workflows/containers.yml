@@ -27,6 +27,7 @@ jobs:
           scripts/container-ci-check.sh
           scripts/container-publish-check.sh
           python3 scripts/container-release-test.py
+          python3 scripts/container-release-auth-test.py
           scripts/container-ci.sh
 
   full:

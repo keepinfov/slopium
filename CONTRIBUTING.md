@@ -64,6 +64,7 @@ for each amd64 variant, passing that draft's numeric release ID. Before freezing
 another tag, use its separate `check-draft` operation on an existing stable draft
 to verify actual API access without a publisher job. Draft visibility requires
 `contents: write` even for GET-only probing; PR jobs retain read-only tokens.
+Registry clients must share the private job home, never the runner credentials.
 Source gates, smoke, digest checks and OCI provenance
 must pass before stable aliases move; do not dispatch from main, rewrite an
 exact version or publish the GitHub draft as a recovery step. See
