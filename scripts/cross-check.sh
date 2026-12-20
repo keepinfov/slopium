@@ -184,6 +184,8 @@ fi
 cargo build --quiet --workspace --manifest-path "$workspace_dir/Cargo.toml"
 compiler="$workspace_dir/target/debug/slopic"
 
+[[ -f "$projects_dir/pass/value-order/src/main.slp" ]] ||
+  fail "missing operand evaluation-order fixture"
 [[ -f "$projects_dir/pass/concrete-generic-fields/src/main.slp" ]] ||
   fail 'concrete generic field regression fixture is missing'
 
@@ -225,6 +227,8 @@ for profile in dev release; do
       --emit check >/dev/null 2>&1; then
       [[ "$name" != concrete-generic-fields ]] ||
         fail "concrete generic fields must compile in $profile"
+      [[ "$name" != value-order ]] ||
+        fail "operand evaluation-order fixture must compile in $profile"
       continue
     fi
     expected=0

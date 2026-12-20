@@ -1,0 +1,23 @@
+(take std:io println-i64 println)
+
+(struct Pair ((first i64) (second i64)))
+
+(fn first ((value i64) (ignored i64)) -> i64 value)
+(fn owned-first ((value String) (ignored i64)) -> String value)
+
+(fn main () -> i32
+  (let mut n 10)
+  (println-i64 (+ n (do (set n 100) 5)))
+  (set n 10)
+  (println-i64 (first n (do (set n 100) 0)))
+  (set n 10)
+  (let indirect first)
+  (println-i64 (indirect n (do (set n 100) 0)))
+  (set n 10)
+  (let pair (Pair :first n :second (do (set n 100) 0)))
+  (match &pair ((Pair :first value :second _) (println-i64 (clone value))))
+  (let mut text "old")
+  (let result (owned-first text (do (set text "new") 0)))
+  (println &result)
+  (println &text)
+  0)
