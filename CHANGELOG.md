@@ -13,6 +13,13 @@ rather than everything it touched.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-20
+
+### Fixed
+- Find release image drafts by a validated numeric release ID instead of the
+  published-only tag endpoint, retaining exact tag, source and provenance gates.
+
+
 ## [0.18.0] - 2026-12-20
 
 ### Added
@@ -769,7 +776,8 @@ The baseline this changelog was reconstructed from: the language core, the
 package manager, the language server and the Neovim plugin as they stood when
 tagging began.
 
-[Unreleased]: https://github.com/keepinfov/slopium/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/keepinfov/slopium/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/keepinfov/slopium/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/keepinfov/slopium/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/keepinfov/slopium/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/keepinfov/slopium/compare/v0.15.2...v0.16.0
