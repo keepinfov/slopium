@@ -33,5 +33,5 @@ Not run here, and why:
 
 - [ ] For release-image changes: tag-context provenance, immutable-version and
       downgrade refusal controls pass; preview labels are not treated as proof.
-- [ ] Before freezing a release-image workflow: the real read-only draft-ID
+- [ ] Before freezing a release-image workflow: the real GET-only draft-ID
       rehearsal passed; offline doubles are not API visibility proof.

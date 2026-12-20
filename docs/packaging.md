@@ -770,6 +770,8 @@ references remain the deployment identity because moving aliases are mutable.
 
 Release images identify the existing stable draft by numeric release ID, not
 by the published-only release-by-tag endpoint. The exact ID/tag/draft response
-is revalidated before promotion. The separate read-only `check-draft` workflow
-operation rehearses actual API/token access before another immutable tag; it
-has no registry or release write path (`D-175`).
+is revalidated before promotion. The separate GET-only `check-draft` operation
+rehearses actual API/token access before another immutable tag. GitHub draft
+visibility requires `contents: write`, as the real read-token HTTP 403 showed;
+the probe has that capability but no registry or release write operation.
+PR jobs remain read-only (`D-175`).

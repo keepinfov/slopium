@@ -249,8 +249,12 @@ and `slim` or `full`. The ID is read through the draft-capable by-ID API and its
 ID/tag/stable/draft fields must match; the published-only by-tag endpoint is not
 used. Before freezing a new release tag, run the same workflow from the reviewed
 branch or main with `operation: check-draft`, `release_id` and `check_tag` naming
-an existing stable draft. That operation has only `contents: read`, skips the
-publisher entirely and never writes registry or release state (`D-175`).
+an existing stable draft. That GET-only operation skips the publisher entirely
+and never writes registry or release state. GitHub denies draft access with
+`contents: read` (HTTP 403 in the actual rehearsal), so both manual jobs need
+`contents: write` for draft visibility. The probe has that capability but makes
+no write calls; it has no package/attestation/id-token permissions. PR jobs stay
+read-only, and no personal token is used (`D-175`).
 
 ```sh
 # Read-only API rehearsal, before creating the next tag:

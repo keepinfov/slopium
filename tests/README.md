@@ -106,6 +106,6 @@ workflow can provide real OCI attestation/publication evidence.
 
 Release-image controls also model the published-only by-tag API refusal and
 validate numeric draft ID/tag/state through the same helper as production.
-The manual read-only `check-draft` operation checks real Actions token visibility
+The manual GET-only `check-draft` operation checks real Actions token visibility
 against an existing draft before freezing the next tag; offline doubles alone
 are not that proof. See `containers/README.md` and `D-175`.

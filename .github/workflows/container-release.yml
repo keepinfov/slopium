@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,7 +50,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.check_tag }}
         run: |
           python3 scripts/container-release-draft.py "$RELEASE_ID" "$RELEASE_TAG" > "$RUNNER_TEMP/checked-draft.json"
-          printf 'Validated stable draft %s (%s) with a read-only token.\n' "$RELEASE_ID" "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Validated stable draft %s (%s) with a draft-capable token.\n' "$RELEASE_ID" "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: report repository permissions if draft access fails
         if: failure()
@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      contents: read
+      contents: write
       checks: read
       packages: write
       id-token: write

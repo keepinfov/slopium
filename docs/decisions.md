@@ -4328,10 +4328,16 @@ draft precondition in D-174. An explicit ID avoids ambiguous selection among
 release listings and remains revalidated before every promotion. Existing
 source, annotation, version, smoke and provenance gates are unchanged.
 
-The manual workflow also has a separate `check-draft` operation that runs the
-same lookup with a read-only Actions token and no publisher job or registry
-permissions. It may run from a branch against an existing draft before the next
-immutable tag is created. This checks actual API visibility and token scope,
-which offline doubles cannot establish. Publication still requires tag context;
-this operation never builds, attests, pushes, promotes or publishes a release.
-A frozen release tag is never moved to repair its workflow.
+The manual workflow also has a separate GET-only `check-draft` operation using
+the same lookup, with no publisher job or registry permissions. A real Actions
+probe showed that `contents: read` receives HTTP 403 for an existing draft,
+although the owner can read it. Both manual jobs therefore need a short-lived
+`contents: write` token for draft visibility; the probe has write capability but
+performs no write operation. PR jobs remain read-only, checkout credentials are
+not persisted, and no personal token is introduced. This permission distinction
+is explicit rather than calling a write-capable token read-only.
+
+The probe may run from a trusted branch against an existing draft before the
+next immutable tag, checking API visibility that doubles cannot establish.
+Publication still requires tag context; the probe never builds, attests, pushes,
+promotes or publishes a release. A frozen tag is never moved to fix its workflow.
