@@ -808,7 +808,9 @@ impl Resolver<'_> {
                 }
                 self.rewrite_expr(value, diagnostics);
             }
-            ExprKind::Set { value, .. } => self.rewrite_expr(value, diagnostics),
+            ExprKind::Set { value, .. } | ExprKind::Update { value, .. } => {
+                self.rewrite_expr(value, diagnostics)
+            }
             ExprKind::Defer(body) => self.rewrite_expr(body, diagnostics),
             ExprKind::Do(items) | ExprKind::Unsafe(items) => {
                 for item in items {
@@ -1111,7 +1113,7 @@ fn collect_qualified_names<'a>(program: &'a Program, output: &mut Vec<&'a str>) 
                 }
                 expr(value, output);
             }
-            ExprKind::Set { value, .. } => expr(value, output),
+            ExprKind::Set { value, .. } | ExprKind::Update { value, .. } => expr(value, output),
             ExprKind::Do(items) | ExprKind::Unsafe(items) => {
                 items.iter().for_each(|item| expr(item, output))
             }
@@ -1327,6 +1329,12 @@ fn shift_program(program: &mut Program, base: usize) {
                 shift_expr(value, base);
             }
             ExprKind::Set { value, .. } => shift_expr(value, base),
+            ExprKind::Update {
+                name_span, value, ..
+            } => {
+                shift_span(name_span, base);
+                shift_expr(value, base);
+            }
             ExprKind::Do(items) | ExprKind::Unsafe(items) => {
                 items.iter_mut().for_each(|item| shift_expr(item, base))
             }

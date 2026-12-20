@@ -32,7 +32,8 @@ trap 'rm -rf "$check_dir"' EXIT
 command -v nvim >/dev/null 2>&1 || skip "no nvim; skipping the editor plugin checks"
 
 cat >"$check_dir/init.lua" <<LUA
-vim.opt.runtimepath:prepend("$workspace_dir/editors/nvim")
+vim.opt.packpath = {}
+vim.opt.runtimepath = { "$workspace_dir/editors/nvim", vim.env.VIMRUNTIME }
 vim.opt.swapfile = false
 vim.cmd("filetype plugin indent on")
 LUA
@@ -314,5 +315,49 @@ SLOPIUM_COMPLETION_PROJECT="$check_dir/completion" \
     cat "$check_dir/nvim.scanner.stderr" >&2
     fail "the scanner-only completion check failed"
   }
+
+# Symbolic update forms must highlight as assignments, not generic calls.
+cat >"$check_dir/numeric-updates.lua" <<'LUA'
+local ok, err = pcall(function()
+  vim.cmd("syntax on")
+  vim.cmd("new updates.slp")
+  vim.bo.filetype = "slopium"
+  local forms = { "+=", "-=", "*=", "/=", "%=", "++", "--" }
+  local lines = {}
+  for _, form in ipairs(forms) do
+    table.insert(lines, "(" .. form .. " count" .. (form:sub(-1) == "=" and " 1)" or ")"))
+  end
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  local items = require("slopium.completion").items(0)
+  local labels = {}
+  for _, item in ipairs(items) do labels[item.label] = true end
+  for row, form in ipairs(forms) do
+    local name = vim.fn.synIDattr(vim.fn.synID(row, 2, 1), "name")
+    assert(name == "slopiumAssignmentKeyword", form .. " highlighted as " .. name)
+    assert(labels[form], "missing completion for " .. form)
+  end
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, {
+    "(fn main () -> i32", "(let mut n 0)", "(+= n", "(+ 1 2))", "(++ n)", "0)",
+  })
+  vim.cmd("normal! gg=G")
+  local expected = {
+    "(fn main () -> i32", "  (let mut n 0)", "  (+= n", "    (+ 1 2))", "  (++ n)", "  0)",
+  }
+  assert(vim.deep_equal(vim.api.nvim_buf_get_lines(0, 0, -1, false), expected),
+    "numeric update indentation differs from assignment indentation: " ..
+    vim.inspect(vim.api.nvim_buf_get_lines(0, 0, -1, false)))
+end)
+if not ok then
+  io.stderr:write(tostring(err) .. "\n")
+  vim.cmd("cquit 1")
+end
+vim.cmd("qa!")
+LUA
+timeout 30 nvim --headless -u "$check_dir/init.lua" -S "$check_dir/numeric-updates.lua" \
+  > /dev/null 2>"$check_dir/numeric-updates.stderr" || {
+    cat "$check_dir/numeric-updates.stderr" >&2
+    fail "numeric update syntax/completion failed"
+  }
+echo "nvim-check: numeric update forms highlight and complete ... ok"
 
 echo "nvim-check: all editor plugin checks passed"

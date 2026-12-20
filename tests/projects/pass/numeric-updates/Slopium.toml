@@ -1,0 +1,8 @@
+[package]
+name = "numeric-updates"
+version = "0.1.0"
+source = "src"
+entry = "src/main.slp"
+
+[dependencies]
+std = { toolchain = true }

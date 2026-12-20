@@ -1,0 +1,4 @@
+numeric-update-borrowed.slp:1:45: error[SL0300]: cannot assign to `n` while it is borrowed
+  |
+ 1 | (fn main () -> i32 (let mut n 0) (let r &n) (++ n) (clone r) 0)
+  |                                             ^^^^^^

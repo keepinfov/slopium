@@ -1,0 +1,4 @@
+numeric-update-target.slp:1:24: error[SL0100]: expected binding name
+  |
+ 1 | (fn main () -> i32 (+= (+ 1 2) 3) 0)
+  |                        ^^^^^^^

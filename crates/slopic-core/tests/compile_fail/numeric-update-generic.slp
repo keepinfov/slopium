@@ -1,0 +1,2 @@
+(fn change (T) ((value T)) -> unit (let mut n value) (+= n value))
+(fn main () -> i32 0)

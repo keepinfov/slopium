@@ -1,0 +1,51 @@
+[
+  {
+    "code": "SL0100",
+    "start": 4,
+    "end": 6,
+    "line": 1,
+    "column": 5
+  },
+  {
+    "code": "SL0100",
+    "start": 24,
+    "end": 26,
+    "line": 2,
+    "column": 5
+  },
+  {
+    "code": "SL0100",
+    "start": 44,
+    "end": 46,
+    "line": 3,
+    "column": 5
+  },
+  {
+    "code": "SL0100",
+    "start": 64,
+    "end": 66,
+    "line": 4,
+    "column": 5
+  },
+  {
+    "code": "SL0100",
+    "start": 84,
+    "end": 86,
+    "line": 5,
+    "column": 5
+  },
+  {
+    "code": "SL0100",
+    "start": 104,
+    "end": 106,
+    "line": 6,
+    "column": 5
+  },
+  {
+    "code": "SL0100",
+    "start": 124,
+    "end": 126,
+    "line": 7,
+    "column": 5
+  }
+]

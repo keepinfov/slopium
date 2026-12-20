@@ -1,0 +1,6 @@
+numeric-update-immutable.slp:1:30: error[SL0300]: cannot assign to immutable `n`
+  |
+ 1 | (fn main () -> i32 (let n 0) (+= n 1) 0)
+  |                              ^^^^^^^^
+  = label 1:20: immutable binding declared here
+  = help: declare it with `(let mut n ...)`

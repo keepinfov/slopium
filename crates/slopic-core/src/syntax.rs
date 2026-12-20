@@ -615,7 +615,7 @@ fn head_line_groups(head: &str, groups: &[Group]) -> Option<usize> {
     match head {
         "fn" | "lambda" => Some(arrow.map_or(groups.len().min(2), |index| index + 1)),
         "extern" => Some(1),
-        "let" | "set" | "const" => Some(
+        "let" | "set" | "const" | "+=" | "-=" | "*=" | "/=" | "%=" => Some(
             groups
                 .iter()
                 .rposition(|group| !is_glue(&group.lead().item))

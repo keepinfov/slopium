@@ -4,7 +4,7 @@ use crate::sema::{self, BindingId, TExpr, TExprKind, TPattern, TypedFunction, Ty
 use crate::syntax::{parse_lossless, LosslessSyntax, SyntaxKind, SyntaxToken};
 use crate::{lexer, parser, reader, CompileOptions};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub type SymbolId = u32;
 
@@ -292,6 +292,17 @@ impl<'a> SymbolIndexBuilder<'a> {
         for function in &program.functions {
             self.function(function);
         }
+        // An update writes and reads the same source name. Its synthetic read
+        // must not make references or rename return the same occurrence twice.
+        let mut seen = HashSet::new();
+        self.occurrences.retain(|occurrence| {
+            seen.insert((
+                occurrence.symbol,
+                occurrence.span.start,
+                occurrence.span.end,
+                occurrence.is_definition,
+            ))
+        });
         (self.symbols, self.occurrences)
     }
 
@@ -608,7 +619,11 @@ impl<'a> SymbolIndexBuilder<'a> {
         let Some(symbol) = self.top_level.get(name).copied() else {
             return;
         };
-        let span = self.atom_span(outer, name).unwrap_or(outer);
+        // Desugaring can introduce arithmetic or clone calls that have no
+        // written callee. Do not mask the real operand names with a fake range.
+        let Some(span) = self.atom_span(outer, name) else {
+            return;
+        };
         self.occurrences.push(SymbolOccurrence {
             symbol,
             span,

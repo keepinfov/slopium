@@ -1,0 +1,4 @@
+numeric-update-generic.slp:1:58: error[SL0200]: numeric update requires a number, found `T`
+  |
+ 1 | (fn change (T) ((value T)) -> unit (let mut n value) (+= n value))
+  |                                                          ^

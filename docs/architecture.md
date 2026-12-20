@@ -91,6 +91,14 @@ checkout. Native ARM64-host and musl support are not implied by cross tools.
    out of the block and jump to it (`D-101`). Every statement carries the span
    of the expression it came from, and every block is terminated by
    construction.
+   Numeric updates retain their target span in the AST until semantic analysis
+   resolves whether the name is a scalar or an exclusive-match place (`D-177`).
+   They then become ordinary typed arithmetic and `Set`; a field's old value
+   is loaded through its borrow before evaluating the right operand. Both
+   backends use existing checked arithmetic, `Assign` and field stores. Package
+   span shifting and name/liveness walkers traverse the update's operand and
+   retain its target use; editor analysis deduplicates the synthetic read and
+   write at the one source occurrence.
    Reading a mutable binding materializes its value in a fresh MIR local before
    later operands run. Returning the mutable binding's slot instead would delay
    the read until a call or binary instruction, allowing a later argument to change

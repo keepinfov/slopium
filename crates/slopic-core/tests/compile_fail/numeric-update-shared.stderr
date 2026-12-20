@@ -1,0 +1,6 @@
+numeric-update-shared.slp:2:72: error[SL0300]: cannot assign through the shared borrow `value`
+  |
+ 2 | (fn change ((count &Count)) -> unit (match count ((Count :value value) (++ value))))
+  |                                                                        ^^^^^^^^^^
+  = label 2:65: borrow bound here
+  = help: read it with `clone`; to assign, match through `(&mut ...)`

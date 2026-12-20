@@ -79,6 +79,7 @@ programs=(
   # had, and the ones most worth holding against `as` — a width that is one
   # size wrong does not fault, it writes over the register next door.
   "tests/projects/pass/raw-pointers/src/main.slp"
+  "examples/numeric-updates.slp"
   "examples/fibonacci.slp"
   "examples/lists.slp"
   "examples/match.slp"
