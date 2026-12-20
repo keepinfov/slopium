@@ -102,3 +102,10 @@ failed smoke/provenance/readback and stable downgrades. It checks actual shell
 ordering, not merely a parallel description of it. Ordinary strict verification
 and container CI run these controls; only the separately authorized tagged
 workflow can provide real OCI attestation/publication evidence.
+
+
+Release-image controls also model the published-only by-tag API refusal and
+validate numeric draft ID/tag/state through the same helper as production.
+The manual GET-only `check-draft` operation checks real Actions token visibility
+against an existing draft before freezing the next tag; offline doubles alone
+are not that proof. See `containers/README.md` and `D-175`.

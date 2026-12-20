@@ -244,7 +244,28 @@ already have passed all twelve exact-source checks, and the archive release
 workflow must have created its stable **draft** release. The image job never
 publishes that GitHub draft or changes package visibility.
 
-Select `slim` or `full`. Each job builds inside the pinned Debian/Rust bases,
+Supply the existing draft's numeric `release_id` and select `operation: publish`
+and `slim` or `full`. The ID is read through the draft-capable by-ID API and its
+ID/tag/stable/draft fields must match; the published-only by-tag endpoint is not
+used. Before freezing a new release tag, run the same workflow from the reviewed
+branch or main with `operation: check-draft`, `release_id` and `check_tag` naming
+an existing stable draft. That GET-only operation skips the publisher entirely
+and never writes registry or release state. GitHub denies draft access with
+`contents: read` (HTTP 403 in the actual rehearsal), so both manual jobs need
+`contents: write` for draft visibility. The probe has that capability but makes
+no write calls; it has no package/attestation/id-token permissions. PR jobs stay
+read-only, and no personal token is used (`D-175`).
+
+```sh
+# Read-only API rehearsal, before creating the next tag:
+gh workflow run container-release.yml --ref <reviewed-ref> \
+  -f operation=check-draft -f release_id=<draft-id> -f check_tag=vX.Y.Z
+# After the new tag's archive workflow has created its draft:
+gh workflow run container-release.yml --ref vX.Y.Z \
+  -f operation=publish -f release_id=<new-draft-id> -f variant=slim
+```
+
+Each publication job builds inside the pinned Debian/Rust bases,
 runs the real variant smoke gate before login, pushes a disambiguated immutable
 `sha-<commit>-release-<variant>-trixie-amd64` candidate, pulls it by digest and
 checks its platform, source/version labels and binary version. The existing

@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("release_policy", ROOT / "container-release-policy.py")
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
+draft_spec = importlib.util.spec_from_file_location("release_draft", ROOT / "container-release-draft.py")
+draft = importlib.util.module_from_spec(draft_spec)
+draft_spec.loader.exec_module(draft)
 SHA = "a" * 40
 DIGEST = "sha256:" + "2" * 64
 TAG = "v0.18.0"
@@ -56,12 +59,16 @@ elif name=='gh':
   if mode=='bad-attestation':sys.exit(1)
  else:
   assert args[0]=='api'
+  endpoint=args[-1]
+  if endpoint=='repos/keepinfov/slopium/releases/123':
+   print(json.dumps(dict(fixture['release'],id=123)));sys.exit(0)
   if '/git/ref/' in args[1]:
    p=state/'reads';n=int(p.read_text())+1 if p.exists() else 1;p.write_text(str(n))
    if mode=='moved-tag' and n>=2:fixture['ref']['object']['sha']='c'*40
    value=fixture['ref']
   elif '/git/tags/' in args[1]:value=fixture['annotation']
-  elif '/releases/tags/' in args[1]:value=fixture['release']
+  elif '/releases/tags/' in args[1]:
+   print('HTTP 404: by-tag lookup returns only published releases',file=sys.stderr);sys.exit(1)
   else:value=fixture['checks']
   print(json.dumps(value))
 elif name=='release-check.sh':
@@ -98,6 +105,68 @@ else:sys.exit(99)
 
 
 class ReleasePolicy(unittest.TestCase):
+    def test_draft_identity(self):
+        value = dict(data()["release"], id=123)
+        draft.validate(value, "123", TAG)
+        for field, wrong in (("id", 124), ("id", True), ("id", "123"),
+                             ("tag_name", "v0.17.0"), ("draft", False),
+                             ("draft", 1), ("prerelease", True), ("prerelease", None)):
+            with self.subTest(field=field, wrong=wrong):
+                invalid = dict(value)
+                invalid[field] = wrong
+                with self.assertRaises(ValueError):
+                    draft.validate(invalid, "123", TAG)
+        for missing in value:
+            invalid = dict(value)
+            del invalid[missing]
+            with self.assertRaises(ValueError):
+                draft.validate(invalid, "123", TAG)
+
+    def test_draft_cli_routes_and_refusals(self):
+        with tempfile.TemporaryDirectory(prefix="slopium-draft-api-") as temporary:
+            directory = Path(temporary)
+            gh = directory / "gh"
+            gh.write_text("""#!/usr/bin/env python3
+import json,os,sys
+from pathlib import Path
+Path(os.environ['CALLS']).write_text(json.dumps(sys.argv[1:]))
+if sys.argv[1:]!=['api','--hostname','github.com','repos/keepinfov/slopium/releases/123']:
+ print('HTTP 404: published releases only',file=sys.stderr);sys.exit(1)
+mode=os.environ['MODE']
+if mode=='missing':print('HTTP 404',file=sys.stderr);sys.exit(1)
+if mode=='invalid-json':print('not JSON');sys.exit(0)
+d={'id':123,'tag_name':'v0.18.0','draft':True,'prerelease':False}
+if mode=='wrong-id':d['id']=124
+if mode=='wrong-tag':d['tag_name']='v0.17.0'
+if mode=='published':d['draft']=False
+if mode=='prerelease':d['prerelease']=True
+print(json.dumps(d))
+""")
+            gh.chmod(0o755)
+            marker = directory / "calls"
+            for mode in ("success", "missing", "invalid-json", "wrong-id", "wrong-tag", "published", "prerelease"):
+                with self.subTest(mode=mode):
+                    env = dict(os.environ, PATH=str(directory)+os.pathsep+os.environ['PATH'],
+                               CALLS=str(marker), MODE=mode)
+                    result = subprocess.run([sys.executable, str(ROOT / "container-release-draft.py"), "123", TAG],
+                                            env=env, text=True, capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode == 0, mode == "success", result.stderr)
+                    self.assertEqual(json.loads(marker.read_text()),
+                                     ['api', '--hostname', 'github.com', 'repos/keepinfov/slopium/releases/123'])
+                    if mode == "success":
+                        draft.validate(json.loads(result.stdout), "123", TAG)
+                    elif mode == "missing":
+                        self.assertIn("HTTP 404", result.stderr)
+            marker.unlink()
+            for release_id, tag in (("", TAG), ("0", TAG), ("0123", TAG), ("../123", TAG),
+                                    ("1"*21, TAG), ("123", "v0.18.0-rc.1"), ("123", "main")):
+                env = dict(os.environ, PATH=str(directory)+os.pathsep+os.environ['PATH'],
+                           CALLS=str(marker), MODE="success")
+                result = subprocess.run([sys.executable, str(ROOT / "container-release-draft.py"), release_id, tag],
+                                        env=env, text=True, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(marker.exists())
+
     def test_exact_source(self):
         policy.validate(data(), SHA, TAG)
 
@@ -164,7 +233,7 @@ class ReleasePolicy(unittest.TestCase):
     def test_real_orchestration(self):
         with tempfile.TemporaryDirectory(prefix='slopium-release-test-') as temporary:
             root=Path(temporary);(root/'scripts').mkdir();(root/'bin').mkdir()
-            for name in ('container-release.sh','container-release-policy.py'):
+            for name in ('container-release.sh','container-release-policy.py','container-release-draft.py'):
                 shutil.copyfile(ROOT/name,root/'scripts'/name)
             for name in ('git','gh','docker','container-check.sh','release-check.sh'):
                 p=root/('scripts' if name.endswith('.sh') else 'bin')/name
@@ -182,7 +251,7 @@ class ReleasePolicy(unittest.TestCase):
                             GITHUB_ACTIONS='true',GITHUB_EVENT_NAME='workflow_dispatch',GITHUB_REF='refs/tags/'+TAG,
                             GITHUB_REPOSITORY='keepinfov/slopium',GITHUB_SHA=SHA,GITHUB_ACTOR='fixture',
                             GH_TOKEN='fixture-token',DOCKER_CONFIG=str(config),CONTAINER_VARIANT=variant,
-                            GITHUB_OUTPUT=str(state/'outputs'),GITHUB_STEP_SUMMARY=str(state/'summary'),RELEASE_DIGEST=DIGEST)
+                            RELEASE_ID='123',GITHUB_OUTPUT=str(state/'outputs'),GITHUB_STEP_SUMMARY=str(state/'summary'),RELEASE_DIGEST=DIGEST)
                         result=subprocess.run(['bash',str(root/'scripts/container-release.sh'),phase],env=env,text=True,capture_output=True,timeout=30)
                         success=mode in ('success','existing-same')
                         self.assertEqual(result.returncode==0,success,(phase,mode,result.stderr))

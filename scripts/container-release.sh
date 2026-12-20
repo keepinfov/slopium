@@ -35,7 +35,7 @@ require_release() {
   annotation="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["object"]["sha"])' "$scratch/ref.json")"
   [[ "$annotation" =~ ^[0-9a-f]{40}$ ]] || fail 'invalid annotation identity'
   gh api "repos/$GITHUB_REPOSITORY/git/tags/$annotation" > "$scratch/annotation.json"
-  gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$scratch/release.json"
+  python3 scripts/container-release-draft.py "${RELEASE_ID:-}" "$tag" > "$scratch/release.json"
   gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100&filter=latest" > "$scratch/checks.json"
   python3 scripts/container-release-policy.py --sha "$GITHUB_SHA" --tag "$tag" "$scratch"
 }
