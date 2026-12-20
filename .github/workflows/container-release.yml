@@ -3,6 +3,16 @@ name: container-release
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Publish images or check an existing draft without writing
+        type: choice
+        options: [publish, check-draft]
+        default: publish
+        required: true
+      check_tag:
+        description: Stable draft tag for check-draft only
+        type: string
+        required: false
       release_id:
         description: Numeric ID of the existing stable draft release
         type: string
@@ -22,7 +32,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  draft-lookup:
+    if: inputs.operation == 'check-draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: read the exact stable draft with the publication lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          RELEASE_TAG: ${{ inputs.check_tag }}
+        run: |
+          python3 scripts/container-release-draft.py "$RELEASE_ID" "$RELEASE_TAG" > "$RUNNER_TEMP/checked-draft.json"
+          printf 'Validated stable draft %s (%s) with a read-only token.\n' "$RELEASE_ID" "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+
   publish:
+    if: inputs.operation == 'publish'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

@@ -766,3 +766,10 @@ These container attestations are build-producer statements, not replacements
 for Ed25519 source-package signatures or lockfile checksums. No package format
 or resolution policy changes. Exact-version tags refuse different bytes; digest
 references remain the deployment identity because moving aliases are mutable.
+
+
+Release images identify the existing stable draft by numeric release ID, not
+by the published-only release-by-tag endpoint. The exact ID/tag/draft response
+is revalidated before promotion. The separate read-only `check-draft` workflow
+operation rehearses actual API/token access before another immutable tag; it
+has no registry or release write path (`D-175`).

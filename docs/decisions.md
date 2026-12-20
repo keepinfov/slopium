@@ -4315,3 +4315,23 @@ through this workflow. Mutable APT prevents byte-reproducible image claims.
 Provenance identifies the producer and source context, not source equivalence,
 safety, native ARM support or musl compatibility. GitHub releases remain drafts
 for manual publication; image publication is an independently authorized action.
+
+
+## D-175 — draft identity uses a release ID and a read-only rehearsal
+
+Status: approved · 2026-12-20
+
+The release publisher takes a positive numeric release ID and reads the by-ID
+API, checking that the response names that exact ID, stable tag and draft state.
+The by-tag endpoint serves published releases only; it cannot establish the
+draft precondition in D-174. An explicit ID avoids ambiguous selection among
+release listings and remains revalidated before every promotion. Existing
+source, annotation, version, smoke and provenance gates are unchanged.
+
+The manual workflow also has a separate `check-draft` operation that runs the
+same lookup with a read-only Actions token and no publisher job or registry
+permissions. It may run from a branch against an existing draft before the next
+immutable tag is created. This checks actual API visibility and token scope,
+which offline doubles cannot establish. Publication still requires tag context;
+this operation never builds, attests, pushes, promotes or publishes a release.
+A frozen release tag is never moved to repair its workflow.
