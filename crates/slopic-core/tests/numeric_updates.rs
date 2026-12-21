@@ -160,6 +160,29 @@ fn numeric_update_formatting_is_idempotent() {
 }
 
 #[test]
+fn numeric_update_fixtures_use_canonical_format() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let options = slopic_core::syntax::FormatOptions::default();
+    for path in [
+        "tests/projects/pass/numeric-updates/src/main.slp",
+        "tests/projects/pass/numeric-updates/src/updates.slp",
+        "examples/numeric-updates.slp",
+        "tests/projects/runtime-fail/update-add/src/main.slp",
+        "tests/projects/runtime-fail/update-dec-byte/src/main.slp",
+        "tests/projects/runtime-fail/update-div-zero/src/main.slp",
+        "tests/projects/runtime-fail/update-inc-byte/src/main.slp",
+        "tests/projects/runtime-fail/update-rem-zero/src/main.slp",
+    ] {
+        let source = fs::read_to_string(root.join(path)).unwrap();
+        assert_eq!(
+            source,
+            slopic_core::syntax::format_source(path, &source, &options).unwrap(),
+            "noncanonical fixture: {path}"
+        );
+    }
+}
+
+#[test]
 fn numeric_update_synthetic_calls_do_not_mask_rhs_names() {
     let source = "(fn main () -> i32 (let mut n 0) (let step 2) (+= n step) 0)";
     let analysis =

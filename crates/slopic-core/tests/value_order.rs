@@ -7,6 +7,16 @@ use std::process::Command;
 fn operands_keep_their_values_across_later_assignments() {
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/projects/pass/value-order");
+    let source = fs::read_to_string(fixture.join("src/main.slp")).unwrap();
+    assert_eq!(
+        source,
+        slopic_core::syntax::format_source(
+            "value-order.slp",
+            &source,
+            &slopic_core::syntax::FormatOptions::default(),
+        )
+        .unwrap()
+    );
     let directory = std::env::temp_dir().join(format!("slopic-value-order-{}", std::process::id()));
     fs::create_dir(&directory).unwrap();
     let expected = fs::read(fixture.join("expected.stdout")).unwrap();
