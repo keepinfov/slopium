@@ -1,0 +1,4 @@
+comptime-annotation-target.slp:3:9: error[SL0100]: `comptime` does not apply to a `const`; it applies to a `fn`
+  |
+ 3 | (const (comptime) answer 42)
+  |         ^^^^^^^^

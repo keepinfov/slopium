@@ -1,0 +1,6 @@
+(fn (comptime) add-one ((x u8)) -> u8
+  (+ x 1))
+
+(fn main () -> i32
+  (let value (add-one 255))
+  0)

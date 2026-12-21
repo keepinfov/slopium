@@ -1,0 +1,9 @@
+(fn (comptime) bytes-for ((count u64) (width u64)) -> u64
+  (let size (* count width))
+  size)
+
+(const fixed-size (bytes-for 16 4))
+
+(fn main () -> i32
+  (let calculate bytes-for)
+  (if (= fixed-size (calculate 16 4)) 0 1))

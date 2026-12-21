@@ -1,0 +1,4 @@
+(fn main () -> i32 0)
+
+(const answer (value))
+(fn (comptime) value () -> i64 answer)

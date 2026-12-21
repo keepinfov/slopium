@@ -1,0 +1,4 @@
+comptime-annotation-args.slp:3:5: error[SL0100]: `comptime` takes no arguments
+  |
+ 3 | (fn (comptime "yes") bad () -> i64 42)
+  |     ^^^^^^^^^^^^^^^^

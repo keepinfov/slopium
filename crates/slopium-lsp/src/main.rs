@@ -101,6 +101,7 @@ const KEYWORDS: &[&str] = &[
     "not",
     "unsafe",
     "inline",
+    "comptime",
     "deprecated",
     "target",
 ];
@@ -2303,6 +2304,39 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(definition["uri"], limits_uri);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn workspace_links_imported_comptime_calls_in_initializers() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("slopium-lsp-comptime-{}-{id}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("Slopium.toml"), "[package]\nname = \"functions\"\nversion = \"0.1.0\"\nentry = \"src/main.slp\"\nsource = \"src\"\n").unwrap();
+        let helper = "(export twice) (fn (comptime) twice ((x i64)) -> i64 (* x 2))";
+        let main = "(take helper (twice :as calculate)) (const answer (calculate 21)) (fn main () -> i64 answer)";
+        let helper_path = root.join("src/helper.slp");
+        let main_path = root.join("src/main.slp");
+        fs::write(&helper_path, helper).unwrap();
+        fs::write(&main_path, main).unwrap();
+        let helper_uri = path_file_uri(&helper_path.canonicalize().unwrap());
+        let main_uri = path_file_uri(&main_path.canonicalize().unwrap());
+        let mut server = Server::default();
+        assert!(server.update(main_uri.clone(), 1, main.into()));
+        assert!(server
+            .workspace
+            .as_ref()
+            .unwrap()
+            .diagnostics
+            .get(&main_uri)
+            .unwrap()
+            .is_empty());
+        let params = json!({ "textDocument": { "uri": main_uri }, "position": offset_position(main, main.find("calculate 21").unwrap()) });
+        let definition = server.definition(&params).unwrap();
+        assert_eq!(definition["uri"], helper_uri);
+        let references = server.references(&json!({ "textDocument": { "uri": main_uri }, "position": offset_position(main, main.find("calculate 21").unwrap()), "context": { "includeDeclaration": true } })).unwrap();
+        assert!(references.as_array().unwrap().len() >= 3);
         fs::remove_dir_all(root).unwrap();
     }
 

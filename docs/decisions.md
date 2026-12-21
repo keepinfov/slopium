@@ -4424,3 +4424,43 @@ participate in module-interface cache identity. No function execution, allocatio
 mutation, computed floating/string/aggregate values, FFI, volatile or ambient I/O
 is introduced. Dual-phase functions, metadata contexts and macros are separate
 extensions; this decision does not change `D-109` or reserve a virtual namespace.
+
+
+## D-179 — comptime is a scalar capability, not a second runtime
+
+Status: approved · 2026-12-21
+
+`(fn (comptime) name ...)` extends `D-122` with a zero-argument, function-only
+interface annotation. One body remains an ordinary runtime function and function
+value, and can also satisfy required calls in `const` initializers. A required
+call produces a value or a diagnostic; it never becomes a runtime fallback.
+An ordinary call need not run early merely because its arguments are literals.
+This extends the no-function-execution boundary of `D-178`, not the macro model
+of `D-109`, and executes neither host-native code nor ambient build I/O.
+
+The initial capability is deliberately closed: non-generic integer, boolean and
+unit signatures, scalar operators and integer conversions, immutable local
+bindings, blocks, conditionals, constants and direct annotated helpers. Check
+the entire body even when unused or behind an untaken branch. A capability is
+not a claim that every input avoids arithmetic traps. No inferred purity of
+unannotated helpers, mutation, loops, recursion, indirect calls, allocation,
+borrows, raw operations or computed floating/string/aggregate values is added.
+These are staged restrictions, not a permanent limit on compile-time facilities.
+
+Constants and annotated functions share an iterative syntactic dependency graph,
+including untaken branches. Type each annotated body once after its dependencies,
+then use the same checked scalar evaluator for required calls and retain normal
+runtime lowering. Scan at most 1,000,000 expression nodes per analysis, and spend
+at most 1,000,000 evaluation steps across its required initializers. Evaluation
+allows at most 128 total nested expression frames and 64 active function calls;
+whichever bound is reached first reports `SL0201`. Depth is not reset at a call,
+so a call chain cannot multiply the host stack bound. Operation spans, constant
+origins and bounded call-site labels explain failures. Annotation arguments and
+target errors remain syntax errors, and ordinary typing keeps `SL0200`.
+
+An annotated body and its lexical import bindings are interface because changing
+them can change a consumer's compiled constant without changing any signature.
+All module interfaces already enter object keys, covering transitive helpers and
+constants. Serialize without source spans. Unrelated ordinary function bodies
+remain outside interface identity; runtime metadata, generators and macros are
+separate changes, not additional effects granted by this annotation.

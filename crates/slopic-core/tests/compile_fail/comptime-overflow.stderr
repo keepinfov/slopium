@@ -1,0 +1,6 @@
+comptime-overflow.slp:3:35: error[SL0201]: integer overflow in constant operator `+`
+  |
+ 3 | (fn (comptime) add ((x u8)) -> u8 (+ x 1))
+  |                                   ^^^^^^^
+  = label 4:1: constant `answer` requires this value
+  = label 4:15: while evaluating `add`

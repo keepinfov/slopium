@@ -907,4 +907,22 @@ mod tests {
             assert_eq!(analysis.occurrences_of(symbol.id).count(), count, "{name}");
         }
     }
+    #[test]
+    fn required_function_calls_retain_navigation_occurrences() {
+        let source = "(fn (comptime) double ((x i64)) -> i64 (* x 2)) (const answer (double 21)) (fn main () -> i64 (let calculate double) (calculate answer))";
+        let analysis = analyze_source("comptime.slp", source, &CompileOptions::default());
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        for (name, count) in [("double", 3), ("answer", 2)] {
+            let symbol = analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.name == name)
+                .unwrap();
+            assert_eq!(analysis.occurrences_of(symbol.id).count(), count, "{name}");
+        }
+    }
 }

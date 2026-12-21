@@ -1,0 +1,14 @@
+comptime-dead-type.slp:3:40: error[SL0200]: expected `i64`, found `bool`
+  |
+ 3 | (fn (comptime) bad () -> i64 (if false true 42))
+  |                                        ^^^^
+
+comptime-dead-type.slp:3:45: error[SL0200]: expected `bool`, found `i64`
+  |
+ 3 | (fn (comptime) bad () -> i64 (if false true 42))
+  |                                             ^^
+
+comptime-dead-type.slp:3:30: error[SL0200]: expected `i64`, found `bool`
+  |
+ 3 | (fn (comptime) bad () -> i64 (if false true 42))
+  |                              ^^^^^^^^^^^^^^^^^^

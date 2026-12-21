@@ -1,0 +1,4 @@
+comptime-allocation.slp:3:40: error[SL0201]: only direct calls to `comptime` functions are supported
+  |
+ 3 | (fn (comptime) bad () -> i64 (let data (list 1 2)) 42)
+  |                                        ^^^^^^^^^^

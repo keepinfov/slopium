@@ -575,6 +575,13 @@ struct AnnotationSpec {
 /// with the target that wants them (`D-110`).
 const ANNOTATIONS: &[AnnotationSpec] = &[
     AnnotationSpec {
+        name: "comptime",
+        args: AnnotationArgs::Nothing,
+        targets: &[AnnotationTarget::Function],
+        // Callers may require this body during compilation (D-179).
+        interface: true,
+    },
+    AnnotationSpec {
         name: "inline",
         args: AnnotationArgs::Nothing,
         targets: &[AnnotationTarget::Function],

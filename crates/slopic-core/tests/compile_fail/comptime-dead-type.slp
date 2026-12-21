@@ -1,0 +1,3 @@
+(fn main () -> i32 0)
+
+(fn (comptime) bad () -> i64 (if false true 42))

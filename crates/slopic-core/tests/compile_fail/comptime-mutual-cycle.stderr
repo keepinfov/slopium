@@ -1,0 +1,4 @@
+comptime-mutual-cycle.slp:4:33: error[SL0201]: constant/function dependency cycle reaches `first`
+  |
+ 4 | (fn (comptime) second () -> i64 (first))
+  |                                 ^^^^^^^

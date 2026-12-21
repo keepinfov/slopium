@@ -1,0 +1,4 @@
+(fn main () -> i32 0)
+
+(fn (comptime) first () -> i64 (second))
+(fn (comptime) second () -> i64 (first))

@@ -1,0 +1,34 @@
+(take std:io println-u64 println-bool)
+(take sizes bytes-for)
+(take wrappers total)
+
+(const fixed (total 16))
+(const chosen (safe true))
+
+(fn (comptime) safe ((enabled bool)) -> u64
+  (if enabled fixed (/ 1 0)))
+
+(fn (comptime) complete () -> unit
+  (if true () ()))
+(const empty (complete))
+
+(fn main () -> i32
+  (println-u64 fixed)
+  (let dynamic-count 3 : u64)
+  (println-u64 (total dynamic-count))
+  (let calculate bytes-for)
+  (println-u64 (calculate 5 2))
+  (println-u64 chosen)
+  (println-bool (accepted true))
+  (complete)
+  0)
+
+(fn (comptime) accepted ((flag bool)) -> bool
+  (let first flag)
+  (do
+    (let first false)
+    (and first (or true (= (/ 1 0) 0))))
+  (and first (or true (= (/ 1 0) 0|)
+
+(test "constant and runtime calls agree"
+  (= fixed (total 16)))

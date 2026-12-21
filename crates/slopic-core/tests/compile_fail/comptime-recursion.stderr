@@ -1,0 +1,4 @@
+comptime-recursion.slp:3:48: error[SL0201]: constant/function dependency cycle reaches `bad`
+  |
+ 3 | (fn (comptime) bad ((x i64)) -> i64 (if true x (bad x)))
+  |                                                ^^^^^^^

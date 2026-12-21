@@ -1,0 +1,23 @@
+[
+  {
+    "code": "SL0200",
+    "start": 62,
+    "end": 66,
+    "line": 3,
+    "column": 40
+  },
+  {
+    "code": "SL0200",
+    "start": 67,
+    "end": 69,
+    "line": 3,
+    "column": 45
+  },
+  {
+    "code": "SL0200",
+    "start": 52,
+    "end": 70,
+    "line": 3,
+    "column": 30
+  }
+]

@@ -73,9 +73,10 @@ The compiler's codes, complete:
 - `SL0100`: invalid declaration or expression syntax;
 - `SL0101`: a reserved word;
 - `SL0200`: a name resolution or type error;
-- `SL0201`: a constant initializer has an unsupported expression, a dependency
-  cycle, exceeds its evaluation bounds, or an evaluated integer operation
-  would trap (`D-178`);
+- `SL0201`: a required initializer or `comptime` function has an unsupported
+  expression/signature, a constant/function dependency cycle, exceeds evaluation
+  bounds, or an evaluated integer operation would trap (`D-178`, `D-179`);
+  required-call failures label the originating constant and bounded call sites;
 - `SL0300`: an ownership or borrowing error;
 - `SL0301`: a raw-pointer operation outside an `unsafe` block;
 - `SL0400`: a pattern matching error;
