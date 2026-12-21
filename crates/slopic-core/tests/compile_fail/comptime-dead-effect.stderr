@@ -1,0 +1,4 @@
+comptime-dead-effect.slp:4:40: error[SL0201]: only direct calls to `comptime` functions are supported
+  |
+ 4 | (fn (comptime) bad () -> i64 (if false (output) 42))
+  |                                        ^^^^^^^^

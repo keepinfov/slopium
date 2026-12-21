@@ -67,6 +67,12 @@ checkout. Native ARM64-host and musl support are not implied by cross tools.
    scanning work prevent unbounded evaluator recursion. The typed use retains
    its constant identity for tooling and its use-site span, while MIR receives
    the reduced literal with the existing ownership behavior (`D-121`).
+   Annotated `comptime` functions share that dependency graph (`D-179`); bodies
+   are checked once in dependency order, with all branches restricted to the
+   scalar subset. Required calls bind typed scalar parameters and immutable
+   locals in the same evaluator; runtime calls keep ordinary MIR lowering.
+   Work, total expression depth and active calls are bounded independently.
+   Operation diagnostics retain bounded call-site labels and constant origins.
    A fieldless enum is its tag word, so borrowing one takes its slot's address
    and matching or cloning it through that borrow loads the tag; the
    representation question is answered with the module's enum layouts in hand,
@@ -492,7 +498,10 @@ its value is interface: a dependent that does not rebuild keeps the old number
 compiled into it. Initializer structure is serialized without source spans,
 including constant references, import bindings and untaken branches (`D-178`).
 Every module's interface contributes to the object key, covering transitive
-constant changes. A `deprecated` annotation is interface too, because the caller
+constant changes. A `comptime` function's body and lexical imports are also
+interface (`D-179`), covering transitive required calls at unchanged signatures.
+Unrelated ordinary bodies remain excluded. A `deprecated` annotation is interface
+too, because the caller
 is what warns. An `inline` annotation is not, because nothing inlines
 across a module boundary (`D-122`).
 Objects live under `objects/<package>/`, because two members can compile a

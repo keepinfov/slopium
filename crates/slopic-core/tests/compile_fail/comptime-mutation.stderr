@@ -1,0 +1,4 @@
+comptime-mutation.slp:3:30: error[SL0201]: this expression is not supported in a `comptime` function
+  |
+ 3 | (fn (comptime) bad () -> i64 (let mut x 1) (set x 2) x)
+  |                              ^^^^^^^^^^^^^

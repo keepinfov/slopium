@@ -81,6 +81,7 @@ programs=(
   "tests/projects/pass/raw-pointers/src/main.slp"
   "examples/numeric-updates.slp"
   "examples/derived-constants.slp"
+  "examples/comptime-functions.slp"
   "examples/fibonacci.slp"
   "examples/lists.slp"
   "examples/match.slp"

@@ -1611,6 +1611,15 @@ fn module_interface(file: &str, source: &str) -> Result<(String, bool), String> 
         interface.push_str("->");
         interface.push_str(&function.return_type.to_string());
         interface.push('\n');
+        if function.annotations.iter().any(|a| a.name == "comptime") {
+            // Body and lexical imports can change a required result without
+            // changing the callable signature (D-179).
+            interface.push_str("comptime-body|");
+            interface.push_str(&interface_json(&function.body));
+            interface.push_str("|imports|");
+            interface.push_str(&interface_json(&program.takes));
+            interface.push('\n');
+        }
     }
     // An extern is callable from another module, so its signature is interface
     // in exactly the way a `fn`'s is — and the C symbol belongs here too, since
@@ -3851,6 +3860,99 @@ mod tests {
             const_value(&literal(f64::NEG_INFINITY))
         );
         assert_ne!(const_value(&literal(0.0)), const_value(&literal(-0.0)));
+    }
+
+    #[test]
+    fn comptime_interfaces_track_bodies_and_imports_not_positions() {
+        let interface = |source: &str| module_interface("functions.slp", source).unwrap().0;
+        let base = "(fn (comptime) calculate ((x i64)) -> i64 (+ x 1))";
+        assert_eq!(interface(base), interface(&format!("; moved\n{base}")));
+        assert_ne!(
+            interface(base),
+            interface("(fn (comptime) calculate ((x i64)) -> i64 (+ x 2))")
+        );
+        assert_ne!(
+            interface(base),
+            interface("(fn calculate ((x i64)) -> i64 (+ x 1))")
+        );
+        assert_ne!(
+            interface("(take first value) (fn (comptime) calculate () -> i64 value)"),
+            interface("(take second value) (fn (comptime) calculate () -> i64 value)")
+        );
+        assert_eq!(
+            interface("(fn ordinary () -> i64 1)"),
+            interface("(fn ordinary () -> i64 2)")
+        );
+    }
+
+    #[test]
+    fn transitive_comptime_body_changes_invalidate_consumer_objects() {
+        let root =
+            std::env::temp_dir().join(format!("slopium-comptime-cache-{}", std::process::id()));
+        create_project("comptime-cache", Some(root.clone()), false).unwrap();
+        let project = load_project(Some(root.join("Slopium.toml"))).unwrap();
+        let source_root = project.source_root().unwrap();
+        let compiler = root.join("Slopium.toml");
+        let runtimes = vec![root.join("src/main.slp")];
+        let inputs = CacheInputs {
+            project: &project,
+            source_root: &source_root,
+            dependencies: &Dependencies::default(),
+            target: DEFAULT_TARGET,
+            profile_name: "dev",
+            profile: project.manifest.profile.get("dev"),
+            test: false,
+            compiler: &compiler,
+            runtimes: &runtimes,
+            cc: "cc",
+        };
+        let unit = |name: &str, source: &str| {
+            let (interface, has_generics) = module_interface(name, source).unwrap();
+            ModuleCacheUnit {
+                name: name.into(),
+                source: source.into(),
+                interface,
+                has_generics,
+            }
+        };
+        let main = unit(
+            "main",
+            "(take helper total) (const answer (total)) (fn main () -> i64 answer)",
+        );
+        let helper = unit(
+            "helper",
+            "(export total) (take leaf value) (fn (comptime) total () -> i64 (value))",
+        );
+        let leaf = unit(
+            "leaf",
+            "(export value) (fn (comptime) value () -> i64 1) (fn ordinary () -> i64 10)",
+        );
+        let original = vec![main.clone(), helper.clone(), leaf];
+        let changed = vec![
+            main.clone(),
+            helper.clone(),
+            unit(
+                "leaf",
+                "(export value) (fn (comptime) value () -> i64 2) (fn ordinary () -> i64 10)",
+            ),
+        ];
+        assert_ne!(
+            module_cache_key(inputs, &main, &original).unwrap(),
+            module_cache_key(inputs, &main, &changed).unwrap()
+        );
+        let unrelated = vec![
+            main.clone(),
+            helper.clone(),
+            unit(
+                "leaf",
+                "(export value) (fn (comptime) value () -> i64 1) (fn ordinary () -> i64 11)",
+            ),
+        ];
+        assert_eq!(
+            module_cache_key(inputs, &main, &original).unwrap(),
+            module_cache_key(inputs, &main, &unrelated).unwrap()
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// A dependency reached through two different packages is resolved once,

@@ -969,16 +969,38 @@ impl<'a> Analyzer<'a> {
 
     /// Dependencies are reduced first, so each use still inlines one typed
     /// literal rather than cloning an expression tree into every caller.
-    fn collect_consts(&mut self, program: &Program) -> bool {
-        let order = match crate::const_eval::order(program) {
+    fn collect_consts(&mut self, program: &Program) -> Option<HashMap<String, TypedFunction>> {
+        let order = match crate::const_eval::plan(program) {
             Ok(order) => order,
             Err(failure) => {
                 self.error_with_code(codes::CONSTANT, failure.span, failure.message);
-                return false;
+                return None;
             }
         };
-        self.env.push();
-        for index in order {
+        let mut functions = HashMap::new();
+        let mut budget = crate::const_eval::MAX_STEPS;
+        for item in order {
+            let index = match item {
+                crate::const_eval::Item::Constant(index) => index,
+                crate::const_eval::Item::Function(index) => {
+                    let before = self.diagnostics.len();
+                    self.constant_context = true;
+                    let typed = self.function(&program.functions[index])?;
+                    self.constant_context = false;
+                    if before != self.diagnostics.len() {
+                        return None;
+                    }
+                    if let Err(failure) = crate::const_eval::validate(&typed.body, &functions, true)
+                    {
+                        self.error_with_code(codes::CONSTANT, failure.span, failure.message);
+                        return None;
+                    }
+                    functions.insert(typed.name.clone(), typed);
+                    continue;
+                }
+            };
+            self.env = Environment::default();
+            self.env.push();
             let constant = &program.consts[index];
             self.current_module = module_of(&constant.name);
             if self.signatures.contains_key(&constant.name) {
@@ -986,6 +1008,7 @@ impl<'a> Analyzer<'a> {
                     constant.span,
                     format!("`{}` is already a function", constant.name),
                 );
+                self.env.pop();
                 continue;
             }
             let before = self.diagnostics.len();
@@ -1009,28 +1032,30 @@ impl<'a> Analyzer<'a> {
                 // A failed expression is not a value another initializer may
                 // evaluate. In particular a mistyped condition is not bool.
                 self.env.pop();
-                return false;
+                return None;
             }
             if before == self.diagnostics.len() {
-                match crate::const_eval::validate(&value)
-                    .and_then(|()| crate::const_eval::evaluate(&value))
+                match crate::const_eval::validate(&value, &functions, false)
+                    .and_then(|()| crate::const_eval::evaluate(&value, &functions, &mut budget))
                 {
                     Ok(reduced) => value = reduced,
                     Err(failure) => {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                codes::CONSTANT,
-                                self.file,
-                                failure.span,
-                                failure.message,
-                            )
-                            .with_label(
-                                constant.span,
-                                format!("constant `{}` requires this value", constant.name),
-                            ),
+                        let mut diagnostic = Diagnostic::error(
+                            codes::CONSTANT,
+                            self.file,
+                            failure.span,
+                            failure.message,
+                        )
+                        .with_label(
+                            constant.span,
+                            format!("constant `{}` requires this value", constant.name),
                         );
+                        for (span, message) in failure.trace {
+                            diagnostic = diagnostic.with_label(span, message);
+                        }
+                        self.diagnostics.push(diagnostic);
                         self.env.pop();
-                        return false;
+                        return None;
                     }
                 }
             }
@@ -1044,9 +1069,9 @@ impl<'a> Analyzer<'a> {
                     format!("`{}` is defined more than once", constant.name),
                 );
             }
+            self.env.pop();
         }
-        self.env.pop();
-        true
+        Some(functions)
     }
 
     fn analyze(
@@ -1055,9 +1080,9 @@ impl<'a> Analyzer<'a> {
         warnings: &mut Vec<Diagnostic>,
     ) -> CompileResult<TypedProgram> {
         self.collect_signatures(program);
-        if !self.collect_consts(program) {
+        let Some(mut required_functions) = self.collect_consts(program) else {
             return Err(self.diagnostics);
-        }
+        };
         self.validate_declarations(program);
         // Ordinary aggregates need the same concrete field identities as
         // function signatures before constructors and patterns compare them.
@@ -1098,7 +1123,10 @@ impl<'a> Analyzer<'a> {
         }
         let mut functions = Vec::new();
         for function in &program.functions {
-            if let Some(typed) = self.function(function) {
+            if let Some(typed) = required_functions
+                .remove(&function.name)
+                .or_else(|| self.function(function))
+            {
                 functions.push(typed);
             }
         }

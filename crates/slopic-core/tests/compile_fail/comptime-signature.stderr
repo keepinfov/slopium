@@ -1,0 +1,4 @@
+comptime-signature.slp:3:1: error[SL0201]: `comptime` functions require non-generic integer, bool or unit signatures
+  |
+ 3 | (fn (comptime) bad ((x f64)) -> f64 x)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

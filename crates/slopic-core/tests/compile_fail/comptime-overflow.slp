@@ -1,0 +1,4 @@
+(fn main () -> i32 0)
+
+(fn (comptime) add ((x u8)) -> u8 (+ x 1))
+(const answer (add 255))

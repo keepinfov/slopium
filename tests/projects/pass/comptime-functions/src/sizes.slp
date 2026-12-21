@@ -1,0 +1,7 @@
+(export bytes-for width)
+
+(fn (comptime) bytes-for ((count u64) (size u64)) -> u64
+  (let product (* count size))
+  product)
+
+(const width 4 : u64)

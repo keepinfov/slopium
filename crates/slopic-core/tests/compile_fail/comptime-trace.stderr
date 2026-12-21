@@ -1,0 +1,7 @@
+comptime-trace.slp:3:40: error[SL0201]: division by zero in constant operator `/`
+  |
+ 3 | (fn (comptime) divide ((x i64)) -> i64 (/ 1 x))
+  |                                        ^^^^^^^
+  = label 5:1: constant `answer` requires this value
+  = label 4:39: while evaluating `divide`
+  = label 5:15: while evaluating `outer`

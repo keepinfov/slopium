@@ -1,0 +1,4 @@
+comptime-unannotated.slp:4:30: error[SL0201]: only direct calls to `comptime` functions are supported
+  |
+ 4 | (fn (comptime) bad () -> i64 (ordinary))
+  |                              ^^^^^^^^^^

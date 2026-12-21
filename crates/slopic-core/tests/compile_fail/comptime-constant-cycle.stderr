@@ -1,0 +1,4 @@
+comptime-constant-cycle.slp:4:32: error[SL0201]: constant/function dependency cycle reaches `answer`
+  |
+ 4 | (fn (comptime) value () -> i64 answer)
+  |                                ^^^^^^

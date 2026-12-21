@@ -254,14 +254,48 @@ zero divisor or invalid shift is `SL0201`, not a runtime trap. Integer widths,
 signedness, truncating shifts and explicit integer conversions have the same
 meaning as ordinary expressions. Operator arities do not change.
 
-Existing literal `f64`, `String` and `unit` constants remain valid. Function
-calls, loops, mutation, allocation, computed floats/strings/aggregates, borrowed
+Existing literal `f64`, `String` and `unit` constants remain valid. Direct calls
+to `comptime` functions are also supported (`D-179`). Ordinary function calls,
+loops, mutation, allocation, computed floats/strings/aggregates, borrowed
 computation, FFI and external I/O are not supported initializers. A reference
 may alias an existing literal constant without changing its type. Constant
 expression depth is bounded to 128 evaluator frames and dependency scanning to
-1,000,000 expression nodes per analysis; exceeding a bound reports `SL0201`.
+1,000,000 expression nodes per analysis. Required evaluation has a shared budget
+of 1,000,000 expression steps per analysis and at most 64 active function calls;
+the 128-frame depth bound includes bodies across calls. Whichever bound is
+reached first reports `SL0201`.
 No host code is executed to obtain a result. Borrowing a string constant still
 creates an ordinary temporary, valid in the existing call-argument positions.
+
+### Compile-time-capable functions
+
+```lisp
+(fn (comptime) bytes-for ((count u64) (width u64)) -> u64
+  (let size (* count width))
+  size)
+
+(const fixed-size (bytes-for 16 4))
+; An ordinary call with runtime inputs still runs normally.
+```
+
+`comptime` is a capability of one ordinary function, not a compile-time-only
+function or another function-pointer type. A `const` call must evaluate during
+compilation; ordinary calls and function values remain valid at runtime. There
+is no mandatory early execution for a normal call with literal arguments.
+
+The initial subset accepts non-generic integer, `bool` and `unit` signatures,
+integer/bool operators, integer `as`, immutable local `let`, `do`, `if`, constants
+and direct calls to other annotated functions. Every body is checked in full,
+even if unused or an effect occurs in an untaken branch. Unannotated helpers,
+indirect calls, mutation, loops, recursion, allocation, borrows, FFI, volatile and
+external I/O are refused. Computed floats, strings and aggregates are not yet
+part of this capability. Ordinary typing and binding rules still apply.
+
+Functions and constants may refer forward or across imports, but their combined
+syntactic dependency graph must be acyclic. Arithmetic only executes on selected
+branches. Required traps identify the operation, originating constant and call
+sites with `SL0201`; runtime calls retain normal checked runtime arithmetic.
+These are limits of the first subset, not a permanent ceiling on `comptime`.
 
 ### Annotations
 
@@ -280,13 +314,14 @@ name.
 (fn (inline) (deprecated) legacy () -> i64 0)
 ```
 
-There are three annotations, and each one says which declarations it applies to.
+There are four annotations, and each one says which declarations it applies to.
 Writing one where it does not apply is refused by name, as is an unknown name,
 a wrong argument and the same annotation written twice.
 
 | Annotation | Arguments | Applies to | Meaning |
 | --- | --- | --- | --- |
 | `inline` | none | `fn` | this body is worth copying into its callers |
+| `comptime` | none | `fn` | pure scalar body usable in required constant calls |
 | `deprecated` | zero or one string | `fn`, `extern`, `const` | every use warns, with the string as a note |
 | `target` | one string | every form | this declaration is built only for that target |
 

@@ -1,0 +1,4 @@
+(fn main () -> i32 0)
+
+(fn ordinary () -> i64 42)
+(fn (comptime) bad () -> i64 (let callback ordinary) (callback))

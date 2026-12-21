@@ -1,0 +1,4 @@
+comptime-indirect.slp:4:44: error[SL0201]: `ordinary` is not a constant
+  |
+ 4 | (fn (comptime) bad () -> i64 (let callback ordinary) (callback))
+  |                                            ^^^^^^^^
