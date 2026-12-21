@@ -680,5 +680,35 @@ if command -v valgrind >/dev/null 2>&1; then
   echo "runtime-check: the same harness under valgrind ... ok"
 fi
 
+# Both exits of generic `try` carry owners through a changed Result instance.
+# The fixture also keeps an owner borrowed by defers and a nested lambda, so
+# comparing output checks unwind order while the memory tools check the payloads.
+for profile in dev release; do
+  optimize=()
+  [[ "$profile" != release ]] || optimize=(--optimize)
+  cargo run --quiet --manifest-path "$workspace_dir/Cargo.toml" -p slopic -- \
+    "$workspace_dir/tests/projects/pass/generic-try/src/main.slp" \
+    --emit asm "${optimize[@]}" --output "$check_dir/generic-try-$profile.s"
+  cc -g -fsanitize=address -fno-omit-frame-pointer \
+    -o "$check_dir/generic-try-$profile-asan" \
+    "$check_dir/generic-try-$profile.s" "$workspace_dir/runtime/slop_rt_core.c" \
+    "$workspace_dir/runtime/slop_rt_hosted.c"
+  ASAN_OPTIONS=detect_leaks="${SLOPIUM_ASAN_DETECT_LEAKS:-0}":halt_on_error=1 \
+    "$check_dir/generic-try-$profile-asan" >"$check_dir/generic-try-$profile.out"
+  cmp "$workspace_dir/tests/projects/pass/generic-try/expected.stdout" \
+    "$check_dir/generic-try-$profile.out"
+  echo "runtime-check: generic try ($profile) under ASan ... ok"
+  if command -v valgrind >/dev/null 2>&1; then
+    cc -g -o "$check_dir/generic-try-$profile-valgrind" \
+      "$check_dir/generic-try-$profile.s" "$workspace_dir/runtime/slop_rt_core.c" \
+      "$workspace_dir/runtime/slop_rt_hosted.c"
+    valgrind --quiet --leak-check=full --show-leak-kinds=all --error-exitcode=99 \
+      "$check_dir/generic-try-$profile-valgrind" >"$check_dir/generic-try-$profile.out"
+    cmp "$workspace_dir/tests/projects/pass/generic-try/expected.stdout" \
+      "$check_dir/generic-try-$profile.out"
+    echo "runtime-check: generic try ($profile) under valgrind ... ok"
+  fi
+done
+
 echo "runtime-check: all runtime checks passed"
 

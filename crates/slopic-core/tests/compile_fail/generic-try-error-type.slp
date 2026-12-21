@@ -1,0 +1,4 @@
+(enum Result (T E) (Ok ((value T))) (Err ((error E))))
+(fn chain (T E) ((value (Result T E))) -> (Result T i64)
+  (Result:Ok (try value)))
+(fn main () -> i32 0)

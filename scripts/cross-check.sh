@@ -188,6 +188,8 @@ compiler="$workspace_dir/target/debug/slopic"
   fail "missing operand evaluation-order fixture"
 [[ -f "$projects_dir/pass/concrete-generic-fields/src/main.slp" ]] ||
   fail 'concrete generic field regression fixture is missing'
+[[ -f "$projects_dir/pass/generic-try/src/main.slp" ]] ||
+  fail 'generic try regression fixture is missing'
 
 for profile in dev release; do
   for source in "$workspace_dir"/examples/*.slp; do
@@ -227,6 +229,8 @@ for profile in dev release; do
       --emit check >/dev/null 2>&1; then
       [[ "$name" != concrete-generic-fields ]] ||
         fail "concrete generic fields must compile in $profile"
+      [[ "$name" != generic-try ]] ||
+        fail "generic try must compile in $profile"
       [[ "$name" != value-order ]] ||
         fail "operand evaluation-order fixture must compile in $profile"
       [[ "$name" != numeric-updates ]] ||

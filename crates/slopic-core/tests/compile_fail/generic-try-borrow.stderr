@@ -1,0 +1,4 @@
+generic-try-borrow.slp:3:3: error[SL0200]: `try` expects `Result`, found `&(Result T E)`
+  |
+ 3 |   (try value)
+  |   ^^^^^^^^^^^

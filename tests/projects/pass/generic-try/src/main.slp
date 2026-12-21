@@ -1,0 +1,88 @@
+; Generic propagation preserves callback order, owned payloads and deferred reads.
+(take std:prelude Result)
+(take std:io println println-i64)
+(take std:string concat)
+
+(fn chain (T E) ((value (Result T E))) -> (Result T E)
+  (let inner (try value))
+  (Result:Ok inner))
+
+(fn convert (T U E) ((value (Result T E)) (f (Fn (T) U))) -> (Result U E)
+  (let note (concat &"owned " &"note"))
+  (defer (println &note))
+  (defer (println &"scope ended"))
+  (let inner (try (chain value)))
+  (Result:Ok (f inner)))
+
+(fn ready ((marker unit)) -> String
+  (println &"callback")
+  "ready")
+
+(fn input ((ok bool)) -> (Result unit String)
+  (if ok (Result:Ok ()) (Result:Err "original error")))
+
+(fn display ((value (Result String String))) -> unit
+  (match value
+    ((Result:Ok message) (println &message))
+    ((Result:Err reason) (println &reason|)
+
+; The lambda's return type is not the enclosing generic function's return type.
+(fn adapter (T E) ((fallback T)) -> (Fn ((Result unit E)) (Result T E))
+  (lambda (fallback) ((value (Result unit E))) -> (Result T E)
+    (try value)
+    (Result:Ok (clone &fallback|)
+
+(fn nested ((ok bool)) -> (Result (List String) (List String))
+  (chain (if ok (Result:Ok (list "a" "b")) (Result:Err (list "c" "d"|)
+
+(enum Cause
+  Busy
+  Gone)
+
+(fn unit-error ((ok bool)) -> (Result String unit)
+  (chain (if ok (Result:Ok "unit error") (Result:Err (|)
+
+(fn marker-error ((ok bool)) -> (Result unit Cause)
+  (chain (if ok (Result:Ok ()) (Result:Err (Cause:Gone|)
+
+(fn main () -> i32
+  (display (convert (input false) ready))
+  (display (convert (input true) ready))
+  (let lifted
+    (adapter "lambda success")
+    : (Fn ((Result unit String)) (Result String String)))
+  (display (lifted (input false)))
+  (display (lifted (input true)))
+  (let number (chain (Result:Ok 42)) : (Result i64 String))
+  (match number
+    ((Result:Ok value) (println-i64 value))
+    ((Result:Err _) (return 1)))
+  (match (nested false)
+    ((Result:Ok _) (return 2))
+    ((Result:Err reasons)
+      (when (not (= (len &reasons) 2))
+        (return 3))))
+  (match (nested true)
+    ((Result:Ok values)
+      (when (not (= (len &values) 2))
+        (return 4)))
+    ((Result:Err _) (return 5)))
+  (match (unit-error false)
+    ((Result:Ok _) (return 6))
+    ((Result:Err _) ()))
+  (match (unit-error true)
+    ((Result:Ok _) ())
+    ((Result:Err _) (return 7)))
+  (match (marker-error false)
+    ((Result:Ok _) (return 8))
+    ((Result:Err reason)
+      (when (!= reason (Cause:Gone))
+        (return 9))))
+  (match (marker-error true)
+    ((Result:Ok _) ())
+    ((Result:Err _) (return 10)))
+  (let relay chain : (Fn ((Result unit String)) (Result unit String)))
+  (match (relay (input false))
+    ((Result:Ok _) (return 11))
+    ((Result:Err _) ()))
+  0)

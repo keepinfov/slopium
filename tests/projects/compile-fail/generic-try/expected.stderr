@@ -1,2 +1,2 @@
 error[SL0200]
-`try` expects Result, found `(core:result:Result T E)`
+`try` error type `E` is incompatible with function return type `(core:result:Result T i64)`

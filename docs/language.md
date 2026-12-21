@@ -417,10 +417,11 @@ Generic applications use S-expressions, for example `(Box String)` and
 The compiler monomorphizes only reachable concrete instances. A generic
 function may take, match, build and return a generic type, so
 `(fn map (T U) ((value (Option T)) (f (Fn (T) U))) -> (Option U) ...)` is an
-ordinary declaration; inside such a body the type is still an application and
-not an instance, which is why `try` refuses one (`D-095`). Inference is
-positional and left to right: an argument is typed against the parameter it is
-passed to, so a value that says nothing about a parameter on its own — an empty
+ordinary declaration; inside such a body the type is still an application,
+which `match`, constructors and `try` understand before specialization
+(`D-095`, `D-180`). Inference is positional and left to right: an argument is
+typed against the parameter it is passed to, so a value that says nothing about
+a parameter on its own — an empty
 `(list)`, an `(Option:None)` — needs an earlier argument or the expected type
 to have settled it. The language has
 no traits and no bounds, and none are planned for 1.0 (`D-088`). A bound can be
@@ -1131,8 +1132,22 @@ std = { toolchain = true }
   (Result:Ok value))
 ```
 
+`try` also works in a generic function. Its operand and the function's return
+must be applications of the configured result, with exactly the same error
+type; the success types may differ. It moves the operand, yields its success
+payload, or returns the original error payload in the return type's own error
+variant, ending scopes in the usual defer-before-drop order (`D-180`). No error
+conversion or implicit clone occurs.
+
+```lisp
+(fn chain (T E) ((value (Result T E))) -> (Result T E)
+  (let inner (try value))
+  (Result:Ok inner))
+```
+
 `try` is configured through replaceable language items, so a path dependency
-can supply a compatible standard library instead of the bundled one.
+can supply a compatible standard library instead of the bundled one. Names and
+variant order are not hardcoded; the configured error payload types must agree.
 
 ## The library
 

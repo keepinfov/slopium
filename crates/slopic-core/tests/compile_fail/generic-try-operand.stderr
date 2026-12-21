@@ -1,0 +1,4 @@
+generic-try-operand.slp:3:3: error[SL0200]: `try` expects `Result`, found `List<T>`
+  |
+ 3 |   (try value)
+  |   ^^^^^^^^^^^

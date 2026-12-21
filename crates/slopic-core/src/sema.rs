@@ -239,13 +239,13 @@ pub enum TExprKind {
         /// The payload the error branch carries out of the aggregate it leaves.
         ///
         /// Sema has matched this against the error half of
-        /// `return_enum_name`, so what is read out of the input aggregate fits
+        /// `return_type`, so what is read out of the input aggregate fits
         /// the rebuilt variant word for word and only the instance differs.
         err_type: Type,
-        /// The `Result` instance whose `Err` the error branch rebuilds, which
-        /// is the enclosing function's return type and not necessarily the
-        /// instance the tried call produced.
-        return_enum_name: String,
+        /// The enclosing function's result, kept as a type until substitution
+        /// and materialization settle its instance. Its success half need not
+        /// match the tried value's, but its error half must.
+        return_type: Type,
         enum_name: String,
         ok_tag: usize,
         err_tag: usize,
@@ -3028,51 +3028,29 @@ impl<'a> Analyzer<'a> {
             );
             return self.typed(expr, Type::Unit, TExprKind::Unit);
         };
-        let Type::Named(instance_name) = &value.ty else {
-            self.error(
-                expr.span,
-                format!("`try` expects Result, found `{}`", value.ty),
-            );
-            // A generic body's `(Result T E)` is the one case where the
-            // refusal still knows what the form would have produced, so it
-            // recovers as that rather than as `unit` and the one cause reports
-            // once instead of three times (`D-095`).
-            let recovered = match &value.ty {
-                Type::Apply { name, args } if name == &result_name && args.len() == 2 => {
-                    args[0].clone()
-                }
-                _ => Type::Unit,
-            };
-            return self.typed(expr, recovered, TExprKind::Unit);
-        };
-        let instance_name = instance_name.clone();
-        let Some((base, arguments)) = self.enum_instances.get(&instance_name).cloned() else {
-            self.error(
-                expr.span,
-                format!("`try` expects Result, found `{}`", value.ty),
-            );
-            return self.typed(expr, Type::Unit, TExprKind::Unit);
-        };
-        if base != result_name || arguments.len() != 2 {
+        let Some(arguments) = self
+            .expected_arguments(Some(&value.ty), &result_name)
+            .filter(|arguments| arguments.len() == 2)
+        else {
             self.error(
                 expr.span,
                 format!("`try` expects `{result_name}`, found `{}`", value.ty),
             );
             return self.typed(expr, Type::Unit, TExprKind::Unit);
-        }
+        };
+        let instance_name = self.enum_of_type(&value.ty).unwrap_or(result_name.clone());
         let ok_type = arguments[0].clone();
         let error_type = arguments[1].clone();
-        let Some(Type::Named(return_name)) = self.current_return_type.as_ref() else {
+        let Some(return_type) = self.current_return_type.clone() else {
             self.error(
                 expr.span,
                 "`try` can only be used in a function returning Result",
             );
             return self.typed(expr, Type::Unit, TExprKind::Unit);
         };
-        // Held as an owned copy, so the borrow of the return type is over
-        // before anything below borrows `self` mutably again.
-        let return_enum_name = return_name.clone();
-        let Some((return_base, return_arguments)) = self.enum_instances.get(&return_enum_name)
+        let Some(return_arguments) = self
+            .expected_arguments(Some(&return_type), &result_name)
+            .filter(|arguments| arguments.len() == 2)
         else {
             self.error(
                 expr.span,
@@ -3080,12 +3058,11 @@ impl<'a> Analyzer<'a> {
             );
             return self.typed(expr, Type::Unit, TExprKind::Unit);
         };
-        if return_base != &result_name || return_arguments.get(1) != Some(&error_type) {
+        if return_arguments[1] != error_type {
             self.error(
                 expr.span,
                 format!(
-                    "`try` error type `{error_type}` is incompatible with function return type `{}`",
-                    self.current_return_type.as_ref().unwrap_or(&Type::Unit)
+                    "`try` error type `{error_type}` is incompatible with function return type `{return_type}`"
                 ),
             );
         }
@@ -3123,7 +3100,7 @@ impl<'a> Analyzer<'a> {
                 value: Box::new(value),
                 ok_type,
                 err_type: error_type,
-                return_enum_name,
+                return_type,
                 enum_name: instance_name,
                 ok_tag: ok.tag,
                 err_tag: err.tag,
@@ -5409,12 +5386,14 @@ impl<'a> Analyzer<'a> {
                 value,
                 ok_type,
                 err_type,
+                return_type,
                 enum_name,
                 ..
             } => {
                 self.materialize_typed_expr(value);
                 *ok_type = self.normalize_type(ok_type, expression.span);
                 *err_type = self.normalize_type(err_type, expression.span);
+                *return_type = self.normalize_type(return_type, expression.span);
                 if let Type::Named(name) = &value.ty {
                     *enum_name = name.clone();
                 }
@@ -6683,11 +6662,13 @@ fn specialize_expr(
             value,
             ok_type,
             err_type,
+            return_type,
             ..
         } => {
             specialize_expr(value, substitutions, queue);
             *ok_type = substitute_type(ok_type, substitutions);
             *err_type = substitute_type(err_type, substitutions);
+            *return_type = substitute_type(return_type, substitutions);
         }
         TExprKind::Break(value) => {
             if let Some(value) = value {

@@ -1,0 +1,11 @@
+generic-try-defer.slp:3:10: error[SL0200]: `try` cannot be written inside a `defer`, because the scope is already ending
+  |
+ 3 |   (defer (try value))
+  |          ^^^^^^^^^^^
+
+generic-try-defer.slp:3:15: error[SL0300]: cannot move `value` inside a `defer`
+  |
+ 3 |   (defer (try value))
+  |               ^^^^^
+  = label 2:18: value was declared here
+  = help: a deferred expression runs before the scope releases what it owns, so the value has to still be there; borrow it or `clone` it
