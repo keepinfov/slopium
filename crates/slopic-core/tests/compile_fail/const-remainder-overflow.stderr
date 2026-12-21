@@ -1,0 +1,5 @@
+const-remainder-overflow.slp:1:14: error[SL0201]: integer overflow in constant operator `%`
+  |
+ 1 | (const limit (% -9223372036854775808 -1))
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = label 1:1: constant `limit` requires this value

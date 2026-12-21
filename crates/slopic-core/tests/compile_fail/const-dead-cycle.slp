@@ -1,0 +1,4 @@
+(const first (if true 1 second))
+(const second first)
+
+(fn main () -> i32 0)

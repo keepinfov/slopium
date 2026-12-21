@@ -1,0 +1,11 @@
+(take std:io println-u64)
+
+(const capacity (* page-size 4) : u64)
+(const page-size 4096 : u64)
+(const mask (bit-or (shl 1 7) 1) : u64)
+(const selected (if (> capacity page-size) capacity (/ 1 0)))
+
+(fn main () -> i32
+  (println-u64 selected)
+  (println-u64 mask)
+  0)

@@ -709,6 +709,7 @@ struct Analyzer<'a> {
     /// sites raise it themselves rather than inheriting it, because a `do`
     /// used as a value is as much a value as a call argument.
     statement: bool,
+    constant_context: bool,
     language_items: crate::LanguageItems,
     validate_entry_point: bool,
     current_return_type: Option<Type>,
@@ -924,6 +925,7 @@ impl<'a> Analyzer<'a> {
             active_type_params: HashSet::new(),
             argument_depth: 0,
             statement: false,
+            constant_context: false,
             language_items: language_items.clone(),
             validate_entry_point,
             current_return_type: None,
@@ -965,16 +967,20 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// Types every module-level `const` before anything can name one
-    /// (`D-121`).
-    ///
-    /// The value is a literal, so this is the only place it is ever typed and
-    /// a use is a copy of the result. Order does not matter: a `const` cannot
-    /// mention another one, which is exactly the property that lets this be a
-    /// single pass with no dependency between its entries.
-    fn collect_consts(&mut self, program: &Program) {
+    /// Dependencies are reduced first, so each use still inlines one typed
+    /// literal rather than cloning an expression tree into every caller.
+    fn collect_consts(&mut self, program: &Program) -> bool {
+        let order = match crate::const_eval::order(program) {
+            Ok(order) => order,
+            Err(failure) => {
+                self.error_with_code(codes::CONSTANT, failure.span, failure.message);
+                return false;
+            }
+        };
         self.env.push();
-        for constant in &program.consts {
+        for index in order {
+            let constant = &program.consts[index];
+            self.current_module = module_of(&constant.name);
             if self.signatures.contains_key(&constant.name) {
                 self.error(
                     constant.span,
@@ -982,11 +988,52 @@ impl<'a> Analyzer<'a> {
                 );
                 continue;
             }
+            let before = self.diagnostics.len();
             let written = constant.ty.as_ref().map(|ty| {
                 self.validate_type(ty, constant.span);
                 self.normalize_type(ty, constant.span)
             });
-            let value = self.expr(&constant.value, written.as_ref());
+            self.constant_context = true;
+            let mut value = self.expr(&constant.value, written.as_ref());
+            self.constant_context = false;
+            if before != self.diagnostics.len()
+                && !matches!(
+                    value.kind,
+                    TExprKind::Unit
+                        | TExprKind::Bool(_)
+                        | TExprKind::Int(_)
+                        | TExprKind::Float(_)
+                        | TExprKind::String(_)
+                )
+            {
+                // A failed expression is not a value another initializer may
+                // evaluate. In particular a mistyped condition is not bool.
+                self.env.pop();
+                return false;
+            }
+            if before == self.diagnostics.len() {
+                match crate::const_eval::validate(&value)
+                    .and_then(|()| crate::const_eval::evaluate(&value))
+                {
+                    Ok(reduced) => value = reduced,
+                    Err(failure) => {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                codes::CONSTANT,
+                                self.file,
+                                failure.span,
+                                failure.message,
+                            )
+                            .with_label(
+                                constant.span,
+                                format!("constant `{}` requires this value", constant.name),
+                            ),
+                        );
+                        self.env.pop();
+                        return false;
+                    }
+                }
+            }
             if let Some(deprecation) = deprecation(&constant.annotations) {
                 self.deprecated_consts
                     .insert(constant.name.clone(), deprecation);
@@ -999,6 +1046,7 @@ impl<'a> Analyzer<'a> {
             }
         }
         self.env.pop();
+        true
     }
 
     fn analyze(
@@ -1007,7 +1055,9 @@ impl<'a> Analyzer<'a> {
         warnings: &mut Vec<Diagnostic>,
     ) -> CompileResult<TypedProgram> {
         self.collect_signatures(program);
-        self.collect_consts(program);
+        if !self.collect_consts(program) {
+            return Err(self.diagnostics);
+        }
         self.validate_declarations(program);
         // Ordinary aggregates need the same concrete field identities as
         // function signatures before constructors and patterns compare them.
@@ -5182,7 +5232,7 @@ impl<'a> Analyzer<'a> {
             }
             self.diagnostics.push(diagnostic);
         }
-        if spec.shift {
+        if spec.shift && !self.constant_context {
             self.check_shift_amount(callee, &left.ty, args.get(1));
         }
         // Negation on an unsigned type can only answer for zero, so it is a

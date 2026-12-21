@@ -1,0 +1,4 @@
+const-cycle.slp:2:15: error[SL0201]: constant dependency cycle reaches `first`
+  |
+ 2 | (const second first)
+  |               ^^^^^

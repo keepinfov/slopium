@@ -289,6 +289,9 @@ impl<'a> SymbolIndexBuilder<'a> {
                 file_scope,
             );
         }
+        for constant in &self.ast.consts {
+            self.const_expr(&constant.value);
+        }
         for function in &program.functions {
             self.function(function);
         }
@@ -366,6 +369,31 @@ impl<'a> SymbolIndexBuilder<'a> {
             bindings.insert(parameter.id, id);
         }
         self.expr(&function.body, function.span, &mut bindings);
+    }
+
+    // Required evaluation has already replaced these expressions by values in
+    // typed IR; source references must be indexed from the original initializer.
+    fn const_expr(&mut self, root: &ast::Expr) {
+        let mut pending = vec![root];
+        while let Some(expr) = pending.pop() {
+            match &expr.kind {
+                ast::ExprKind::Var { name, .. } => self.top_level_reference(name, expr.span),
+                ast::ExprKind::Call { callee, args } => {
+                    self.top_level_reference(callee, expr.span);
+                    pending.extend(args);
+                }
+                ast::ExprKind::Convert { value, .. } => pending.push(value),
+                ast::ExprKind::Logical { operands, .. } => pending.extend(operands),
+                ast::ExprKind::If {
+                    condition,
+                    then_expr,
+                    else_expr,
+                } => {
+                    pending.extend([condition.as_ref(), then_expr.as_ref(), else_expr.as_ref()]);
+                }
+                _ => {}
+            }
+        }
     }
 
     fn expr(
@@ -860,5 +888,23 @@ mod tests {
         assert!(library.diagnostics.is_empty());
         assert!(library.program.is_some());
         assert!(library.symbols.iter().any(|symbol| symbol.name == "answer"));
+    }
+    #[test]
+    fn derived_constant_initializers_retain_source_references() {
+        let source = "(const base 21)\n(const answer (* base 2))\n(fn main () -> i64 answer)";
+        let analysis = analyze_source("const.slp", source, &CompileOptions::default());
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        for (name, count) in [("base", 2), ("answer", 2)] {
+            let symbol = analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.name == name)
+                .unwrap();
+            assert_eq!(analysis.occurrences_of(symbol.id).count(), count, "{name}");
+        }
     }
 }

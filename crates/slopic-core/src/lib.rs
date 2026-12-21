@@ -5,6 +5,7 @@ pub mod asm;
 pub mod ast;
 pub mod cfg;
 pub mod codegen;
+mod const_eval;
 pub mod diagnostic;
 pub mod elf;
 pub mod lexer;

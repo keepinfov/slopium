@@ -4400,3 +4400,27 @@ width. No atomicity, wrapping, pointer arithmetic, string concatenation or
 implicit conversion is added (`D-031`, `D-090`). The seven heads join the
 existing declaration collision rule: functions cannot claim a form head,
 while ordinary value bindings retain the rules used for `set`.
+
+
+## D-178 — derived constants evaluate typed expressions before lowering
+
+Status: approved · 2026-12-21
+
+The literal-only boundary in `D-121` is extended to integer and boolean
+expressions: references to constants, ordinary integer operators, comparisons,
+short-circuiting boolean forms, `if` and integer `as`. Existing literal values
+and borrowing behavior remain unchanged. Resolve dependencies before typing
+users, including forward and imported references, and refuse dependency cycles
+even in an untaken branch. Every branch is typed and restricted to the supported
+subset; only selected branches evaluate their arithmetic. Required evaluation
+uses the same checked widths, signedness, truncating shifts and conversions as
+ordinary code. A trap is a source diagnostic, never a deferred runtime operation.
+
+A constant is reduced to a typed literal before MIR, retaining its identity for
+source tooling and the span of each successful use. Dependency discovery is
+iterative, expression evaluation is bounded, and failures identify the operation
+and the constant requiring it. Expression structure and all constant dependencies
+participate in module-interface cache identity. No function execution, allocation,
+mutation, computed floating/string/aggregate values, FFI, volatile or ambient I/O
+is introduced. Dual-phase functions, metadata contexts and macros are separate
+extensions; this decision does not change `D-109` or reserve a virtual namespace.

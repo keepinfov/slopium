@@ -1,0 +1,5 @@
+const-invalid-shift.slp:2:14: error[SL0201]: invalid shift count in constant operator `shl`
+  |
+ 2 | (const limit (shl 1 count) : u8)
+  |              ^^^^^^^^^^^^^
+  = label 2:1: constant `limit` requires this value

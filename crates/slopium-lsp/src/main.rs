@@ -48,7 +48,7 @@ const KEYWORDS: &[&str] = &[
     "test",
     "struct",
     "enum",
-    "const",
+    "const", // Literal or checked integer/bool initializer (D-178).
     "let",
     "mut",
     "set",
@@ -493,7 +493,7 @@ impl Server {
                 AnalysisSymbolKind::Field => 4,
                 AnalysisSymbolKind::Struct | AnalysisSymbolKind::Enum => 5,
                 AnalysisSymbolKind::Constructor => 6,
-                // A `const` is a name for a literal, and the editor already
+                // A `const` is a compile-time value, and the editor already
                 // has a colour for a name that never changes.
                 AnalysisSymbolKind::Constant => 2,
             };
@@ -1266,6 +1266,7 @@ fn scan_program_occurrences(
         scan_expr_occurrences(workspace, modules, summary, file, &function.body);
     }
     for constant in &file.program.consts {
+        scan_const_occurrences(workspace, modules, summary, file, &constant.value);
         if let Some(ty) = &constant.ty {
             scan_type_occurrences(workspace, modules, summary, file, ty, constant.span);
         }
@@ -1284,6 +1285,40 @@ fn scan_program_occurrences(
     }
     for test in &file.program.tests {
         scan_expr_occurrences(workspace, modules, summary, file, &test.body);
+    }
+}
+
+// Initializers cannot bind locals. Unlike a general raw function expression,
+// every value name here is a top-level reference, even after evaluation has
+// reduced it away from typed IR.
+fn scan_const_occurrences(
+    workspace: &mut Workspace,
+    modules: &[ModuleSummary],
+    summary: &ModuleSummary,
+    file: &ParsedWorkspaceFile,
+    root: &Expr,
+) {
+    let mut pending = vec![root];
+    while let Some(expression) = pending.pop() {
+        match &expression.kind {
+            ExprKind::Var { name, .. } => {
+                add_workspace_reference(workspace, modules, summary, file, name, expression.span)
+            }
+            ExprKind::Call { callee, args } => {
+                add_workspace_reference(workspace, modules, summary, file, callee, expression.span);
+                pending.extend(args);
+            }
+            ExprKind::Convert { value, .. } => pending.push(value),
+            ExprKind::Logical { operands, .. } => pending.extend(operands),
+            ExprKind::If {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                pending.extend([condition.as_ref(), then_expr.as_ref(), else_expr.as_ref()]);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -2233,6 +2268,41 @@ mod tests {
             .unwrap()
             .iter()
             .any(|item| item["label"] == "length"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn workspace_links_imported_values_inside_constant_initializers() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("slopium-lsp-const-{}-{id}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("Slopium.toml"), "[package]\nname = \"constants\"\nversion = \"0.1.0\"\nentry = \"src/main.slp\"\nsource = \"src\"\n").unwrap();
+        let limits = "(export base)\n(const base 21)\n";
+        let main = "(take limits base)\n(const answer (* base 2))\n(fn main () -> i64 answer)\n";
+        let limits_path = root.join("src/limits.slp");
+        let main_path = root.join("src/main.slp");
+        fs::write(&limits_path, limits).unwrap();
+        fs::write(&main_path, main).unwrap();
+        let limits_uri = path_file_uri(&limits_path.canonicalize().unwrap());
+        let main_uri = path_file_uri(&main_path.canonicalize().unwrap());
+        let mut server = Server::default();
+        assert!(server.update(main_uri.clone(), 1, main.into()));
+        assert!(server
+            .workspace
+            .as_ref()
+            .unwrap()
+            .diagnostics
+            .get(&main_uri)
+            .unwrap()
+            .is_empty());
+        let definition = server
+            .definition(&json!({
+                "textDocument": { "uri": main_uri },
+                "position": offset_position(main, main.find("base 2").unwrap())
+            }))
+            .unwrap();
+        assert_eq!(definition["uri"], limits_uri);
         fs::remove_dir_all(root).unwrap();
     }
 

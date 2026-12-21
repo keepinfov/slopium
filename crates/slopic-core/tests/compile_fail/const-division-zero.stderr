@@ -1,0 +1,5 @@
+const-division-zero.slp:1:14: error[SL0201]: division by zero in constant operator `/`
+  |
+ 1 | (const limit (/ 1 0))
+  |              ^^^^^^^
+  = label 1:1: constant `limit` requires this value

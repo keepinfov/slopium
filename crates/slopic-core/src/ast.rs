@@ -736,13 +736,10 @@ pub struct Function {
     pub span: Span,
 }
 
-/// A module-level name for a literal, inlined wherever it is used (`D-121`).
+/// A module-level value, reduced before uses are typed (`D-178`).
 ///
-/// The value is a literal and nothing else — not arithmetic, not another
-/// `const` — because a constant that can call is a constant evaluator, and one
-/// that can only be a literal is additive to whatever a later milestone decides
-/// about that. What it replaces is a `fn` with a body of one number, which is
-/// what a program addressing hardware wrote before this existed.
+/// Required evaluation leaves a literal, so borrowing and runtime lowering have
+/// the same ownership behavior as a literal constant (`D-121`).
 #[derive(Clone, Debug, Serialize)]
 pub struct ConstDecl {
     pub name: String,
@@ -2321,20 +2318,6 @@ impl AstBuilder<'_> {
         self.check_reserved(&name, items[0].span);
         let value = self.expr(&items[1])?;
         let ty = self.ascription(span, &items[2..], "const")?;
-        // A literal and nothing else (`D-121`). Arithmetic here would be a
-        // constant evaluator, and every program that would want one can write
-        // the number; allowing it later is additive, and taking it back is not.
-        if !matches!(
-            value.kind,
-            ExprKind::Unit
-                | ExprKind::Bool(_)
-                | ExprKind::Int(_)
-                | ExprKind::Float(_)
-                | ExprKind::String(_)
-        ) {
-            self.error(value.span, "a `const` value must be a literal");
-            return None;
-        }
         Some(ConstDecl {
             name,
             annotations,

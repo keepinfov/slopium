@@ -38,7 +38,7 @@ Code families are stable:
   field, a variant, a generic parameter, an import alias — and where `usize`,
   `isize` or `f32` is written as a type, so a reserved type name answers with
   the reservation rather than as an unknown type;
-- `SL02xx`: name resolution and types;
+- `SL02xx`: name resolution, types and required constant evaluation;
 - `SL03xx`: ownership and borrowing, and `SL0301` for a raw-pointer operation
   written outside an `unsafe` block;
 - `SL04xx`: pattern matching and entry/test rules;
@@ -73,6 +73,9 @@ The compiler's codes, complete:
 - `SL0100`: invalid declaration or expression syntax;
 - `SL0101`: a reserved word;
 - `SL0200`: a name resolution or type error;
+- `SL0201`: a constant initializer has an unsupported expression, a dependency
+  cycle, exceeds its evaluation bounds, or an evaluated integer operation
+  would trap (`D-178`);
 - `SL0300`: an ownership or borrowing error;
 - `SL0301`: a raw-pointer operation outside an `unsafe` block;
 - `SL0400`: a pattern matching error;

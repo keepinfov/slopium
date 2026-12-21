@@ -40,6 +40,7 @@ syntax keyword slopiumAnnotation inline deprecated target
 syntax keyword slopiumBindingKeyword let nextgroup=slopiumModifier,slopiumVariableDefinition,slopiumReservedWord skipwhite
 " A module-level name for a literal. It binds like `let` and is declared like a
 " `fn`, so it takes the binding group and the declaration's `nextgroup`.
+" Constant initializers use the ordinary expression forms (D-178).
 syntax keyword slopiumConstKeyword const nextgroup=slopiumVariableDefinition,slopiumReservedWord skipwhite
 syntax keyword slopiumModifier mut contained nextgroup=slopiumVariableDefinition,slopiumReservedWord skipwhite
 syntax match slopiumVariableDefinition "[a-z_][A-Za-z0-9_-]*" contained
