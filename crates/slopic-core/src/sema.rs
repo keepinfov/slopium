@@ -1706,6 +1706,13 @@ impl<'a> Analyzer<'a> {
                 )
             }
             ExprKind::Set { name, value } => self.set(expr, name, value),
+            ExprKind::Update {
+                name,
+                name_span,
+                operator,
+                value,
+                integer_only,
+            } => self.update(expr, name, *name_span, operator, value, *integer_only),
             ExprKind::Do(expressions) => self.do_expr(expr, expressions, expected, statement),
             ExprKind::Compose {
                 rightward,
@@ -2222,6 +2229,66 @@ impl<'a> Analyzer<'a> {
                 value: Box::new(value),
             },
         )
+    }
+
+    fn update(
+        &mut self,
+        expr: &Expr,
+        name: &str,
+        name_span: Span,
+        operator: &str,
+        value: &Expr,
+        integer_only: bool,
+    ) -> TExpr {
+        let Some(binding) = self
+            .env
+            .lookup_id(name)
+            .and_then(|id| self.env.bindings.get(&id))
+        else {
+            self.unknown_name(name_span, name, format!("undefined variable `{name}`"));
+            return self.typed(expr, Type::Unit, TExprKind::Unit);
+        };
+        let ty = binding.ty.strip_ref();
+        if !ty.is_integer() && (integer_only || *ty != Type::F64) {
+            let expected = if integer_only {
+                "an integer"
+            } else {
+                "a number"
+            };
+            self.error(
+                name_span,
+                format!("numeric update requires {expected}, found `{ty}`"),
+            );
+            return self.typed(expr, Type::Unit, TExprKind::Unit);
+        }
+        let mut read = Expr {
+            kind: ExprKind::Var {
+                name: name.to_owned(),
+                resolved: None,
+            },
+            span: name_span,
+        };
+        // A match place holds a borrow, whereas a scalar local is already a
+        // value. Only the former needs a load through `clone` (D-177).
+        if matches!(binding.ty, Type::Ref { .. }) {
+            read = Expr {
+                kind: ExprKind::Call {
+                    callee: "clone".into(),
+                    args: vec![read],
+                },
+                span: name_span,
+            };
+        }
+        let arithmetic = Expr {
+            kind: ExprKind::Call {
+                callee: operator.to_owned(),
+                args: vec![read, value.clone()],
+            },
+            span: expr.span,
+        };
+        // `set` checks the same destination and types the arithmetic left to
+        // right. The old value is read before the RHS, which is checked once.
+        self.set(expr, name, &arithmetic)
     }
 
     fn do_expr(
@@ -5845,7 +5912,7 @@ fn collect_variable_names(expr: &Expr, output: &mut HashSet<String>) {
         // reads is live until then however far above the last other use it was
         // written (`D-133`).
         ExprKind::Defer(body) => collect_variable_names(body, output),
-        ExprKind::Set { name, value } => {
+        ExprKind::Set { name, value } | ExprKind::Update { name, value, .. } => {
             output.insert(name.clone());
             collect_variable_names(value, output);
         }

@@ -1,0 +1,194 @@
+(take std:io println-i64 println-bool)
+(take updates step)
+
+(struct Counter ((value i64) (byte u8)))
+(enum State
+  (Active ((value u16)))
+  Idle)
+
+(fn bump ((counter &mut Counter)) -> unit
+  (match counter
+    ((Counter :value value :byte byte)
+      (do
+        (+= value 7)
+        (*= value 2)
+        (-= value 4)
+        (/= value 2)
+        (%= value 5)
+        (++ byte)
+        (-- byte|)
+
+(fn hit ((counter &mut Counter)) -> i64
+  (match counter
+    ((Counter :value value :byte _)
+      (do
+        (++ value)
+        5|)
+
+(fn enum-update ((state &mut State)) -> i64
+  (match state
+    ((State:Active value)
+      (do
+        (+= value 4)
+        (++ value)
+        (-- value)
+        (as i64 (clone value))))
+    ((State:Idle) 0)))
+
+(fn later ((counter &mut Counter)) -> unit
+  (match counter
+    ((Counter :value value :byte _) (defer (++ value|)
+
+(fn generic-local (T) ((value T)) -> i64
+  (let mut n 2)
+  (+= n (step))
+  n)
+
+(fn check-i8 () -> bool
+  (let mut n 12 : i8)
+  (+= n 3)
+  (*= n 2)
+  (-= n 6)
+  (/= n 4)
+  (%= n 5)
+  (++ n)
+  (-- n)
+  (= n 1))
+
+(fn check-i16 () -> bool
+  (let mut n 12 : i16)
+  (+= n 3)
+  (*= n 2)
+  (-= n 6)
+  (/= n 4)
+  (%= n 5)
+  (++ n)
+  (-- n)
+  (= n 1))
+
+(fn check-i32 () -> bool
+  (let mut n 12 : i32)
+  (+= n 3)
+  (*= n 2)
+  (-= n 6)
+  (/= n 4)
+  (%= n 5)
+  (++ n)
+  (-- n)
+  (= n 1))
+
+(fn check-i64 () -> bool
+  (let mut n 12 : i64)
+  (+= n 3)
+  (*= n 2)
+  (-= n 6)
+  (/= n 4)
+  (%= n 5)
+  (++ n)
+  (-- n)
+  (= n 1))
+
+(fn check-u8 () -> bool
+  (let mut n 12 : u8)
+  (+= n 3)
+  (*= n 2)
+  (-= n 6)
+  (/= n 4)
+  (%= n 5)
+  (++ n)
+  (-- n)
+  (= n 1))
+
+(fn check-u16 () -> bool
+  (let mut n 12 : u16)
+  (+= n 3)
+  (*= n 2)
+  (-= n 6)
+  (/= n 4)
+  (%= n 5)
+  (++ n)
+  (-- n)
+  (= n 1))
+
+(fn check-u32 () -> bool
+  (let mut n 12 : u32)
+  (+= n 3)
+  (*= n 2)
+  (-= n 6)
+  (/= n 4)
+  (%= n 5)
+  (++ n)
+  (-- n)
+  (= n 1))
+
+(fn check-u64 () -> bool
+  (let mut n 12 : u64)
+  (+= n 3)
+  (*= n 2)
+  (-= n 6)
+  (/= n 4)
+  (%= n 5)
+  (++ n)
+  (-- n)
+  (= n 1))
+
+(fn check-float () -> bool
+  (let mut n 4.0)
+  (+= n 2.0)
+  (*= n 3.0)
+  (-= n 2.0)
+  (/= n 4.0)
+  (let mut infinity 1.0)
+  (/= infinity 0.0)
+  (let mut nan 0.0)
+  (/= nan 0.0)
+  (and (= n 4.0) (> infinity 1.0) (!= nan nan)))
+
+(fn tick () -> unit
+  (let mut n 0)
+  (++ n))
+
+(fn main () -> i32
+  (println-bool (check-i8))
+  (println-bool (check-i16))
+  (println-bool (check-i32))
+  (println-bool (check-i64))
+  (println-bool (check-u8))
+  (println-bool (check-u16))
+  (println-bool (check-u32))
+  (println-bool (check-u64))
+  (println-bool (check-float))
+  (let mut n 10)
+  (+= n
+    (do
+      (set n 100)
+      5))
+  (println-i64 n)
+  (let mut hits (Counter :value 0 :byte 254))
+  (+= n (hit &mut hits))
+  (println-i64 n)
+  (+= n
+    (do
+      (let n 99)
+      1))
+  (println-i64 n)
+  (match &hits
+    ((Counter :value value :byte _) (println-i64 (clone value))))
+  (bump &mut hits)
+  (match &hits
+    ((Counter :value value :byte byte)
+      (do
+        (println-i64 (clone value))
+        (println-i64 (as i64 (clone byte))))))
+  (later &mut hits)
+  (match &hits
+    ((Counter :value value :byte _) (println-i64 (clone value))))
+  (let mut state (State:Active 3))
+  (println-i64 (enum-update &mut state))
+  (let mut index 0)
+  (while (< index 3)
+    (++ index))
+  (println-i64 index)
+  (println-i64 (generic-local "owned"))
+  (tick)
+  0)

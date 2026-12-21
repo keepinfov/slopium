@@ -1,0 +1,3 @@
+(struct Count ((value i64)))
+(fn change ((count &Count)) -> unit (match count ((Count :value value) (++ value))))
+(fn main () -> i32 0)

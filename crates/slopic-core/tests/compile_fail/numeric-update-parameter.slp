@@ -1,0 +1,2 @@
+(fn change ((n &mut i64)) -> unit (++ n))
+(fn main () -> i32 0)

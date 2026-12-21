@@ -813,7 +813,7 @@ impl FreeNames<'_> {
                 self.scoped(value);
                 self.scope.push(name.clone());
             }
-            ExprKind::Set { name, value } => {
+            ExprKind::Set { name, value } | ExprKind::Update { name, value, .. } => {
                 self.used(name);
                 self.scoped(value);
             }

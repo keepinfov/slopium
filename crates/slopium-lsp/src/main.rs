@@ -52,6 +52,13 @@ const KEYWORDS: &[&str] = &[
     "let",
     "mut",
     "set",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "%=",
+    "++",
+    "--",
     "if",
     "match",
     "when",
@@ -1294,7 +1301,7 @@ fn scan_expr_occurrences(
             }
             scan_expr_occurrences(workspace, modules, summary, file, value);
         }
-        ExprKind::Set { value, .. } => {
+        ExprKind::Set { value, .. } | ExprKind::Update { value, .. } => {
             scan_expr_occurrences(workspace, modules, summary, file, value);
         }
         ExprKind::Defer(body) => {
@@ -1840,6 +1847,21 @@ mod tests {
                 "`{operator}` is an operator of the language and the `slopiumOperator` match \
                  in `editors/nvim/syntax/slopium.vim` does not mention it"
             );
+        }
+    }
+
+    #[test]
+    fn numeric_update_forms_have_completion_and_syntax_entries() {
+        let syntax = editor_file("syntax/slopium.vim");
+        let completion = completion_labels(&editor_file("lua/slopium/completion.lua"));
+        let assignment = syntax
+            .lines()
+            .find(|line| line.starts_with("syntax match slopiumAssignmentKeyword"))
+            .unwrap();
+        for form in ["+=", "-=", "*=", "/=", "%=", "++", "--"] {
+            assert!(KEYWORDS.contains(&form));
+            assert!(completion.iter().any(|label| label == form));
+            assert!(assignment.contains(form));
         }
     }
 

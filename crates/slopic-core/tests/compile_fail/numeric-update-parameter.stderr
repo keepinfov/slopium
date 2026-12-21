@@ -1,0 +1,6 @@
+numeric-update-parameter.slp:1:35: error[SL0300]: cannot assign through the borrow `n`
+  |
+ 1 | (fn change ((n &mut i64)) -> unit (++ n))
+  |                                   ^^^^^^
+  = label 1:13: borrow bound here
+  = help: match the aggregate and assign one of its fields

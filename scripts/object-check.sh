@@ -34,6 +34,7 @@ cross_target="aarch64-unknown-linux-gnu"
 programs=(
   "tests/projects/pass/basics/src/main.slp"
   "tests/projects/pass/loops/src/main.slp"
+  "tests/projects/pass/value-order/src/main.slp"
   "tests/projects/pass/aggregates-patterns/src/main.slp"
   "tests/projects/pass/process-io/src/main.slp"
   "tests/projects/pass/ownership-borrows/src/main.slp"
@@ -78,6 +79,7 @@ programs=(
   # had, and the ones most worth holding against `as` — a width that is one
   # size wrong does not fault, it writes over the register next door.
   "tests/projects/pass/raw-pointers/src/main.slp"
+  "examples/numeric-updates.slp"
   "examples/fibonacci.slp"
   "examples/lists.slp"
   "examples/match.slp"

@@ -102,7 +102,7 @@ pub const RESERVED_WORDS: &[ReservedWord] = &[
 /// which is why the program-level words (`fn`, `take`, `struct`) are not here.
 pub const FORM_HEADS: &[&str] = &[
     "let", "set", "do", "unsafe", "if", "when", "and", "or", "loop", "while", "break", "continue",
-    "return", "defer", "lambda", "match", "try", "as",
+    "return", "defer", "lambda", "match", "try", "as", "+=", "-=", "*=", "/=", "%=", "++", "--",
 ];
 
 /// The row for a reserved word, if `name` is one.
@@ -880,6 +880,14 @@ pub enum ExprKind {
     Set {
         name: String,
         value: Box<Expr>,
+    },
+    /// Numeric read/modify/write; references are resolved before expanding it.
+    Update {
+        name: String,
+        name_span: Span,
+        operator: String,
+        value: Box<Expr>,
+        integer_only: bool,
     },
     Do(Vec<Expr>),
     /// `(defer body ...)` — work that runs when the enclosing scope ends
@@ -2000,6 +2008,37 @@ impl AstBuilder<'_> {
                             value: Box::new(self.expr(&items[2])?),
                         }
                     }
+                    "+=" | "-=" | "*=" | "/=" | "%=" | "++" | "--" => {
+                        let unary = matches!(head, "++" | "--");
+                        let arity = if unary { 2 } else { 3 };
+                        if items.len() != arity {
+                            let expects = if unary {
+                                "a name"
+                            } else {
+                                "a name and a value"
+                            };
+                            self.error(form.span, format!("`{head}` expects {expects}"));
+                            return None;
+                        }
+                        ExprKind::Update {
+                            name: self.required_atom(&items[1], "binding name")?.to_owned(),
+                            name_span: items[1].span,
+                            operator: head[..1].to_owned(),
+                            value: Box::new(if unary {
+                                Expr {
+                                    kind: ExprKind::Int(IntLiteral {
+                                        magnitude: 1,
+                                        negative: false,
+                                        bits: false,
+                                    }),
+                                    span: items[0].span,
+                                }
+                            } else {
+                                self.expr(&items[2])?
+                            }),
+                            integer_only: unary,
+                        }
+                    }
                     "do" => {
                         let mut body = Vec::new();
                         for item in &items[1..] {
@@ -2636,6 +2675,29 @@ fn strip_separators(body: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::{lexer, parser, reader};
+
+    #[test]
+    fn numeric_update_forms_check_arity_and_target_shape() {
+        for head in ["+=", "-=", "*=", "/=", "%=", "++", "--"] {
+            let unary = matches!(head, "++" | "--");
+            for args in ["", "n", "n 1", "n 1 2"] {
+                let source = format!("(fn main () -> i32 ({head} {args}) 0)");
+                let tokens = lexer::lex("updates.slp", &source).unwrap();
+                let forms = parser::parse("updates.slp", &tokens).unwrap();
+                let result = build_program("updates.slp", &forms);
+                assert_eq!(
+                    result.is_ok(),
+                    args == if unary { "n" } else { "n 1" },
+                    "{source}"
+                );
+            }
+            let args = if unary { "(get xs 0)" } else { "(get xs 0) 1" };
+            let source = format!("(fn main () -> i32 ({head} {args}) 0)");
+            let tokens = lexer::lex("updates.slp", &source).unwrap();
+            let forms = parser::parse("updates.slp", &tokens).unwrap();
+            assert!(build_program("updates.slp", &forms).is_err());
+        }
+    }
 
     #[test]
     fn builds_function_and_test() {

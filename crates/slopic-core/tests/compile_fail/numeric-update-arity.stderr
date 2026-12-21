@@ -1,0 +1,34 @@
+numeric-update-arity.slp:1:23: error[SL0100]: `+=` expects a name and a value
+  |
+ 1 | (fn arity0 () -> unit (+= n))
+  |                       ^^^^^^
+
+numeric-update-arity.slp:2:23: error[SL0100]: `-=` expects a name and a value
+  |
+ 2 | (fn arity1 () -> unit (-= n))
+  |                       ^^^^^^
+
+numeric-update-arity.slp:3:23: error[SL0100]: `*=` expects a name and a value
+  |
+ 3 | (fn arity2 () -> unit (*= n))
+  |                       ^^^^^^
+
+numeric-update-arity.slp:4:23: error[SL0100]: `/=` expects a name and a value
+  |
+ 4 | (fn arity3 () -> unit (/= n))
+  |                       ^^^^^^
+
+numeric-update-arity.slp:5:23: error[SL0100]: `%=` expects a name and a value
+  |
+ 5 | (fn arity4 () -> unit (%= n))
+  |                       ^^^^^^
+
+numeric-update-arity.slp:6:23: error[SL0100]: `++` expects a name
+  |
+ 6 | (fn arity5 () -> unit (++ n 1))
+  |                       ^^^^^^^^
+
+numeric-update-arity.slp:7:23: error[SL0100]: `--` expects a name
+  |
+ 7 | (fn arity6 () -> unit (-- n 1))
+  |                       ^^^^^^^^

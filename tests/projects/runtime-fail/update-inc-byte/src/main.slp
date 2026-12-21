@@ -1,0 +1,4 @@
+(fn main () -> i32
+  (let mut n 255 : u8)
+  (++ n)
+  0)

@@ -1,0 +1,24 @@
+numeric-update-types.slp:2:26: error[SL0200]: numeric update requires a number, found `String`
+  |
+ 2 |   (let mut text "a") (+= text "b")
+  |                          ^^^^
+
+numeric-update-types.slp:3:27: error[SL0200]: numeric update requires an integer, found `bool`
+  |
+ 3 |   (let mut flag true) (++ flag)
+  |                           ^^^^
+
+numeric-update-types.slp:4:27: error[SL0200]: numeric update requires an integer, found `f64`
+  |
+ 4 |   (let mut float 1.0) (++ float)
+  |                           ^^^^^
+
+numeric-update-types.slp:5:3: error[SL0200]: operator `%` does not support `f64`
+  |
+ 5 |   (%= float 2.0)
+  |   ^^^^^^^^^^^^^^
+
+numeric-update-types.slp:8:9: error[SL0200]: expected `u8`, found `i64`
+  |
+ 8 |   (+= n wide)
+  |         ^^^^

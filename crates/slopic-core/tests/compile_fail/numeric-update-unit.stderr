@@ -1,0 +1,9 @@
+numeric-update-unit.slp:1:44: error[SL0200]: expected `unit`, found `i64`
+  |
+ 1 | (fn main () -> i32 (let mut n 0) (+ (++ n) 1) 0)
+  |                                            ^
+
+numeric-update-unit.slp:1:34: error[SL0200]: operator `+` does not support `unit`
+  |
+ 1 | (fn main () -> i32 (let mut n 0) (+ (++ n) 1) 0)
+  |                                  ^^^^^^^^^^^^

@@ -1,0 +1,18 @@
+(take std:io println-i64)
+
+(struct Counter ((value i64)))
+
+(fn main () -> i32
+  (let mut counter (Counter :value 10))
+  (match &mut counter
+    ((Counter :value value)
+      (do
+        (+= value 3)
+        (-= value 1)
+        (*= value 2)
+        (/= value 4)
+        (%= value 5)
+        (++ value)
+        (-- value)
+        (println-i64 (clone value)))))
+  0)

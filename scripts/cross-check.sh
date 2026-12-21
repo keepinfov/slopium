@@ -184,6 +184,8 @@ fi
 cargo build --quiet --workspace --manifest-path "$workspace_dir/Cargo.toml"
 compiler="$workspace_dir/target/debug/slopic"
 
+[[ -f "$projects_dir/pass/value-order/src/main.slp" ]] ||
+  fail "missing operand evaluation-order fixture"
 [[ -f "$projects_dir/pass/concrete-generic-fields/src/main.slp" ]] ||
   fail 'concrete generic field regression fixture is missing'
 
@@ -225,6 +227,10 @@ for profile in dev release; do
       --emit check >/dev/null 2>&1; then
       [[ "$name" != concrete-generic-fields ]] ||
         fail "concrete generic fields must compile in $profile"
+      [[ "$name" != value-order ]] ||
+        fail "operand evaluation-order fixture must compile in $profile"
+      [[ "$name" != numeric-updates ]] ||
+        fail "numeric update fixture must compile in $profile"
       continue
     fi
     expected=0
@@ -399,6 +405,25 @@ cat >"$trap_dir/shift-byte.slp" <<'EOF'
 (fn main () -> i32
   (println-i64 (as i64 (shift 1 (amount))))
   0)
+EOF
+
+cat >"$trap_dir/update-add.slp" <<'EOF'
+(fn main () -> i32 (let mut n 9223372036854775807 : i64) (+= n 1) 0)
+EOF
+cat >"$trap_dir/update-inc-byte.slp" <<'EOF'
+(fn main () -> i32 (let mut n 255 : u8) (++ n) 0)
+EOF
+cat >"$trap_dir/update-dec-byte.slp" <<'EOF'
+(fn main () -> i32 (let mut n 0 : u8) (-- n) 0)
+EOF
+cat >"$trap_dir/update-mul.slp" <<'EOF'
+(fn main () -> i32 (let mut n 40000 : u16) (*= n 2) 0)
+EOF
+cat >"$trap_dir/update-div-zero.slp" <<'EOF'
+(fn main () -> i32 (let mut n 1 : i64) (/= n 0) 0)
+EOF
+cat >"$trap_dir/update-rem-zero.slp" <<'EOF'
+(fn main () -> i32 (let mut n 1 : u8) (%= n 0) 0)
 EOF
 
 for profile in dev release; do

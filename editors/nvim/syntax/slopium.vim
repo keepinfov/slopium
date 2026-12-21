@@ -78,6 +78,7 @@ syntax keyword slopiumBuiltin clone list array slice len push get get-ref pop re
 " `<<` and `>>` compose functions (`D-139`) and come first, so that a
 " composition is not highlighted as the comparison its first character is.
 syntax match slopiumOperator "\%((\s*\)\@<=\%(<<\|>>\|[<>!]\=[=]\|[-+*/<>%]\)"
+syntax match slopiumAssignmentKeyword "\%((\s*\)\@<=\%(+=\|-=\|\*=\|/=\|%=\|++\|--\)\ze\%(\s\|)\)" nextgroup=slopiumVariable,slopiumReservedWord skipwhite
 syntax keyword slopiumType unit bool i8 i16 i32 i64 u8 u16 u32 u64 f64 String List Array Slice Fn Ptr
 syntax match slopiumEnumPath "\v<[A-Za-z_][A-Za-z0-9_-]*(:[A-Za-z_][A-Za-z0-9_-]*)+>"
 syntax match slopiumField "\v:[A-Za-z_][A-Za-z0-9_-]*"

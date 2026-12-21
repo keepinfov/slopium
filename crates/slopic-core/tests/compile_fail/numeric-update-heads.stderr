@@ -1,0 +1,41 @@
+numeric-update-heads.slp:1:5: error[SL0100]: `+=` is the head of a form and cannot name a function
+  |
+ 1 | (fn += () -> i64 0)
+  |     ^^
+  = help: every call would read as the form before it read as a call; give the function another name
+
+numeric-update-heads.slp:2:5: error[SL0100]: `-=` is the head of a form and cannot name a function
+  |
+ 2 | (fn -= () -> i64 0)
+  |     ^^
+  = help: every call would read as the form before it read as a call; give the function another name
+
+numeric-update-heads.slp:3:5: error[SL0100]: `*=` is the head of a form and cannot name a function
+  |
+ 3 | (fn *= () -> i64 0)
+  |     ^^
+  = help: every call would read as the form before it read as a call; give the function another name
+
+numeric-update-heads.slp:4:5: error[SL0100]: `/=` is the head of a form and cannot name a function
+  |
+ 4 | (fn /= () -> i64 0)
+  |     ^^
+  = help: every call would read as the form before it read as a call; give the function another name
+
+numeric-update-heads.slp:5:5: error[SL0100]: `%=` is the head of a form and cannot name a function
+  |
+ 5 | (fn %= () -> i64 0)
+  |     ^^
+  = help: every call would read as the form before it read as a call; give the function another name
+
+numeric-update-heads.slp:6:5: error[SL0100]: `++` is the head of a form and cannot name a function
+  |
+ 6 | (fn ++ () -> i64 0)
+  |     ^^
+  = help: every call would read as the form before it read as a call; give the function another name
+
+numeric-update-heads.slp:7:5: error[SL0100]: `--` is the head of a form and cannot name a function
+  |
+ 7 | (fn -- () -> i64 0)
+  |     ^^
+  = help: every call would read as the form before it read as a call; give the function another name

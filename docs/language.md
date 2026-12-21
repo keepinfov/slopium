@@ -799,6 +799,35 @@ the one a `return` leaves, so inside a `lambda` it leaves the `lambda`.
 ...)` match — see the patterns below. In both cases the value that was there is
 dropped.
 
+Numeric updates (`D-177`) use the same writable names as `set`:
+
+```lisp
+(let mut count 10)
+(+= count 3)
+(-= count 1)
+(*= count 2)
+(/= count 4)
+(%= count 5)
+(++ count)
+(-- count)
+```
+
+All seven forms answer `unit`. The five compound forms take a name and a
+right operand; `++` and `--` take only a name and add or subtract one, without
+separate prefix/postfix value results. The old scalar is read before the right
+operand, that operand runs once, and only then is the result stored. For
+example, `(+= count (do (set count 100) 5))` with an initial count of `10`
+stores `15`, not `105`. Through an exclusive match field the old value is
+loaded automatically; the name is still a borrow and not an owner.
+
+The five compound forms keep their ordinary operator's numeric types and
+checks. `%=` and the two unary forms require integers; the other four also
+accept `f64`. There is no implicit conversion, wrapping, pointer arithmetic,
+string concatenation or atomicity. A `u8` increment at `255` and decrement at
+`0` trap. Immutable bindings, shared fields and ordinary `&mut T` parameters
+remain unwritable, as do indexed or computed targets. Functions cannot be
+declared with any of these form heads.
+
 `(defer body ...)` runs its body when the enclosing scope ends, whatever ended it:
 falling off the end, a `break`, a `continue`, a `return`, or the error arm of a
 `try` (`D-133`). Deferred expressions run in the reverse of the order they were

@@ -1,0 +1,4 @@
+numeric-update-unknown.slp:1:24: error[SL0200]: undefined variable `absent`
+  |
+ 1 | (fn main () -> i32 (++ absent) 0)
+  |                        ^^^^^^

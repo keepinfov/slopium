@@ -1,0 +1,9 @@
+(fn main () -> i32
+  (let mut text "a") (+= text "b")
+  (let mut flag true) (++ flag)
+  (let mut float 1.0) (++ float)
+  (%= float 2.0)
+  (let mut n 1 : u8)
+  (let wide 1 : i64)
+  (+= n wide)
+  0)

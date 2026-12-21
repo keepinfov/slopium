@@ -186,6 +186,8 @@ of what was believed at the time is the part worth keeping.
 - [D-172 — the full SDK extends slim without changing its build or inventory](#d-172--the-full-sdk-extends-slim-without-changing-its-build-or-inventory)
 - [D-173 — codec consumers pin source bytes without freezing the tested toolchain](#d-173--codec-consumers-pin-source-bytes-without-freezing-the-tested-toolchain)
 
+- [D-177 — numeric updates read a value and write an existing place](#d-177--numeric-updates-read-a-value-and-write-an-existing-place)
+
 ## D-001 — a native compiler, without LLVM
 
 Status: approved · 2026-07-29
@@ -4368,3 +4370,33 @@ registry read and cleanup. It has draft visibility and packages-read capability,
 not image/attestation write permissions; the publisher is skipped. It does not
 replace the real tagged build, smoke or OCI verification. This checks an
 integration boundary that command doubles alone cannot establish.
+
+
+## D-177 — numeric updates read a value and write an existing place
+
+Status: approved · 2026-12-21
+
+The numeric forms `+=`, `-=`, `*=`, `/=` and `%=` take a writable name and one
+right operand. Integer `++` and `--` add or subtract one. They answer `unit`,
+not an old or new value selected by prefix/postfix position. These are forms
+in the existing S-expression reader, not infix tokens or user-overloadable
+functions. Repeating a target in every counter or accumulator update adds no
+useful ownership information; the shorter form keeps that information in the
+same destination rules that `set` already checks.
+
+The destination is a mutable local or a numeric field bound by an exclusive
+match. Ordinary `&mut T` parameters, shared fields, captured immutable values
+and computed/indexed targets remain outside that rule (`D-120`). Read the old
+scalar before the right operand, evaluate that operand once, then store the
+checked result. A borrowed field is loaded rather than moved, and an owned
+scalar is read without a meaningless structural clone. Lowering uses the
+existing typed arithmetic and assignment, not a new runtime or instruction.
+
+The first five forms have the operand types and checks of their arithmetic
+operator: integer widths do not widen, integer overflow and zero divisors
+still trap, `%=` is integer-only, and floating arithmetic retains its existing
+behavior. `++` and `--` require integers and type one in the destination's
+width. No atomicity, wrapping, pointer arithmetic, string concatenation or
+implicit conversion is added (`D-031`, `D-090`). The seven heads join the
+existing declaration collision rule: functions cannot claim a form head,
+while ordinary value bindings retain the rules used for `set`.

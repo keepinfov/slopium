@@ -657,6 +657,7 @@ struct Builder {
     blocks: Vec<BuilderBlock>,
     current: BlockId,
     bindings: HashMap<BindingId, LocalId>,
+    mutable_bindings: HashSet<BindingId>,
     /// Where each name an exclusive pattern bound actually lives (`D-120`).
     ///
     /// A binding carries its type and nothing else, so the aggregate a field
@@ -762,6 +763,7 @@ impl Builder {
             }],
             current: 0,
             bindings: HashMap::new(),
+            mutable_bindings: HashSet::new(),
             places: HashMap::new(),
             live: BTreeMap::new(),
             left: false,
@@ -1093,7 +1095,17 @@ impl Builder {
                 })
             }
             TExprKind::Var(id) => {
-                let local = self.bindings[id];
+                let mut local = self.bindings[id];
+                // Only a mutable slot can change in a later operand, including
+                // after moving its owner. Immutable values need no extra copy.
+                if self.mutable_bindings.contains(id) {
+                    let snapshot = self.temp(expr.ty.clone());
+                    self.emit(Instruction::Assign {
+                        dst: snapshot,
+                        src: local,
+                    });
+                    local = snapshot;
+                }
                 if !self.is_copy(&expr.ty) {
                     self.live.insert(*id, false);
                 }
@@ -1104,7 +1116,10 @@ impl Builder {
                 })
             }
             TExprKind::Let {
-                id, name, value, ..
+                id,
+                name,
+                mutable,
+                value,
             } => {
                 let value = self.expr(value)?;
                 let dst = self.local(value.ty.clone(), Some(name.clone()), false);
@@ -1113,6 +1128,9 @@ impl Builder {
                     src: value.local,
                 });
                 self.bindings.insert(*id, dst);
+                if *mutable {
+                    self.mutable_bindings.insert(*id);
+                }
                 self.live.insert(*id, true);
                 if let Some(scope) = self.scopes.last_mut() {
                     scope.bindings.push(*id);

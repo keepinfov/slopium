@@ -1,0 +1,6 @@
+numeric-update-capture.slp:1:64: error[SL0300]: cannot assign to immutable `n`
+  |
+ 1 | (fn main () -> i32 (let mut n 0) (let f (lambda (n) () -> unit (++ n))) (f) 0)
+  |                                                                ^^^^^^
+  = label 1:50: immutable binding declared here
+  = help: declare it with `(let mut n ...)`

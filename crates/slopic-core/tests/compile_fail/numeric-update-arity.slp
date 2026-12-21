@@ -1,0 +1,8 @@
+(fn arity0 () -> unit (+= n))
+(fn arity1 () -> unit (-= n))
+(fn arity2 () -> unit (*= n))
+(fn arity3 () -> unit (/= n))
+(fn arity4 () -> unit (%= n))
+(fn arity5 () -> unit (++ n 1))
+(fn arity6 () -> unit (-- n 1))
+(fn main () -> i32 0)
