@@ -1,0 +1,31 @@
+(take std:io println-i64 println-u64 println-bool println)
+(take limits (doubled :as answer))
+
+(const high (shl 1 63) : u64)
+(const mask (bit-not 0) : u8)
+(const minimum (- -127 1) : i8)
+(const truncated (as u8 high))
+(const chosen (if true answer (/ 1 0)))
+(const safe-and (and false (= (/ 1 0) 0)))
+(const safe-or (or true (= (shl 1 64) 0)))
+(const greeting "constant values")
+(const unchanged-float 1.25)
+(const unchanged-unit ())
+
+(fn main () -> i32
+  (println-i64 answer)
+  (println-u64 high)
+  (println-u64 (as u64 mask))
+  (println-i64 (as i64 minimum))
+  (println-u64 (as u64 truncated))
+  (println-i64 chosen)
+  (println-bool safe-and)
+  (println-bool safe-or)
+  (println &greeting)
+  0)
+
+(test "derived constants use imports and forward references"
+  (= answer 42))
+
+(test "unselected arithmetic is not evaluated"
+  (and (= chosen 42) (not safe-and) safe-or))

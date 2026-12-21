@@ -59,9 +59,14 @@ checkout. Native ARM64-host and musl support are not implied by cross tools.
    dependency's own source is the dependency's, and a run building one codegen
    module reports that module's alone, or `slopium` would print every warning
    in the package once per object. It is also where a
-   module-level `const` disappears: the declaration's literal is typed once and
-   a use is a copy of it, so nothing after this pass knows the name existed
-   (`D-121`).
+   module-level `const` is resolved through an iterative dependency graph,
+   typed and reduced to a value before runtime lowering (`D-178`). Required
+   evaluation shares checked arithmetic with release folding, but reports a
+   source error instead of leaving a trapping operation behind. All branches
+   are typed; only selected branches evaluate. Bounded expression depth and
+   scanning work prevent unbounded evaluator recursion. The typed use retains
+   its constant identity for tooling and its use-site span, while MIR receives
+   the reduced literal with the existing ownership behavior (`D-121`).
    A fieldless enum is its tag word, so borrowing one takes its slot's address
    and matching or cloning it through that borrow loads the tag; the
    representation question is answered with the module's enum layouts in hand,
@@ -484,8 +489,11 @@ consumer bodies because their reachable concrete instance set can change.
 A module's interface is everything a *consumer's object* can depend on, which
 is more than its signatures. A `const` is inlined at every use (`D-121`), so
 its value is interface: a dependent that does not rebuild keeps the old number
-compiled into it. A `deprecated` annotation is interface too, because the
-caller is what warns. An `inline` annotation is not, because nothing inlines
+compiled into it. Initializer structure is serialized without source spans,
+including constant references, import bindings and untaken branches (`D-178`).
+Every module's interface contributes to the object key, covering transitive
+constant changes. A `deprecated` annotation is interface too, because the caller
+is what warns. An `inline` annotation is not, because nothing inlines
 across a module boundary (`D-122`).
 Objects live under `objects/<package>/`, because two members can compile a
 module of the same name.

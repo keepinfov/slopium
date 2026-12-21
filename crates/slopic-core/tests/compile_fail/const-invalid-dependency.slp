@@ -1,0 +1,4 @@
+(const invalid (+ true 1))
+(const consumer (if invalid 1 2))
+
+(fn main () -> i32 0)

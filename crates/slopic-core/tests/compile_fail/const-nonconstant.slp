@@ -1,0 +1,4 @@
+(const limit runtime-value)
+(fn runtime-value () -> i64 1)
+
+(fn main () -> i32 0)

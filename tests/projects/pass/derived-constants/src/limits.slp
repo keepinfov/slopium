@@ -1,0 +1,4 @@
+(export doubled base)
+
+(const doubled (* base 2))
+(const base 21)

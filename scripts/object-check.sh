@@ -80,6 +80,7 @@ programs=(
   # size wrong does not fault, it writes over the register next door.
   "tests/projects/pass/raw-pointers/src/main.slp"
   "examples/numeric-updates.slp"
+  "examples/derived-constants.slp"
   "examples/fibonacci.slp"
   "examples/lists.slp"
   "examples/match.slp"

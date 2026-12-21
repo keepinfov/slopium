@@ -1,6 +1,5 @@
-; A `const` is a name for a literal and nothing else (`D-121`). Arithmetic here
-; would be a constant evaluator, which is a milestone rather than a form, and
-; allowing it later stays compatible while taking it back would not.
-(const doubled (* 2 21))
+; Function execution remains outside the derived-constant subset (D-178).
+(const doubled (twice 21))
+(fn twice ((n i64)) -> i64 (* n 2))
 
 (fn main () -> i32 0)

@@ -232,16 +232,36 @@ and the rest — because every call to it would read as the form first (`D-163`)
 A binding or a parameter may: it is read as a value, and the standard library
 has a parameter named `set`.
 
-A **constant** is a module-level name for a literal, inlined wherever it is
-used and exported like anything else. It is a literal and nothing else — no
-arithmetic, no reference to another constant — and it carries a type after the
-value when the literal cannot choose one for itself (`D-121`).
+A **constant** is a module-level value computed before runtime lowering and
+exported like any other declaration (`D-178`). Its type is inferred or written
+as `: Type` after the initializer. Integer and boolean initializers admit
+references to constants, integer arithmetic and bitwise operators, comparisons,
+`not`, short-circuiting `and`/`or`, `if` and integer `as` conversions.
 
 ```lisp
 (const com1-data 0x3F8 : u16)
-(const retry-limit 3)
+(const page-size 4096 : u64)
+(const buffer-size (* page-size 4) : u64)
+(const enabled (> buffer-size page-size))
 (const greeting "hello")
 ```
+
+References may name later declarations or imported constants. Dependencies must
+be acyclic, including references in untaken branches. Every branch is typed and
+checked against the supported subset, but only selected branches evaluate their
+arithmetic: `(const chosen (if true 42 (/ 1 0)))` is valid. An evaluated overflow,
+zero divisor or invalid shift is `SL0201`, not a runtime trap. Integer widths,
+signedness, truncating shifts and explicit integer conversions have the same
+meaning as ordinary expressions. Operator arities do not change.
+
+Existing literal `f64`, `String` and `unit` constants remain valid. Function
+calls, loops, mutation, allocation, computed floats/strings/aggregates, borrowed
+computation, FFI and external I/O are not supported initializers. A reference
+may alias an existing literal constant without changing its type. Constant
+expression depth is bounded to 128 evaluator frames and dependency scanning to
+1,000,000 expression nodes per analysis; exceeding a bound reports `SL0201`.
+No host code is executed to obtain a result. Borrowing a string constant still
+creates an ordinary temporary, valid in the existing call-argument positions.
 
 ### Annotations
 

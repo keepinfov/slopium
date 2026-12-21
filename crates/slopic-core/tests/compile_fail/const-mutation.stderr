@@ -1,0 +1,4 @@
+const-mutation.slp:1:14: error[SL0201]: this expression is not supported in a `const` initializer
+  |
+ 1 | (const limit (do (let mut n 1) (set n 2) n))
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

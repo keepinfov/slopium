@@ -231,6 +231,8 @@ for profile in dev release; do
         fail "operand evaluation-order fixture must compile in $profile"
       [[ "$name" != numeric-updates ]] ||
         fail "numeric update fixture must compile in $profile"
+      [[ "$name" != derived-constants ]] ||
+        fail "derived constant fixture must compile in $profile"
       continue
     fi
     expected=0

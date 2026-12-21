@@ -1,0 +1,4 @@
+const-pointer.slp:1:14: error[SL0201]: this expression is not supported in a `const` initializer
+  |
+ 1 | (const limit (as (Ptr u8) 1))
+  |              ^^^^^^^^^^^^^^^

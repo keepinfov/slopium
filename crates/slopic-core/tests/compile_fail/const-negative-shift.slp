@@ -1,0 +1,4 @@
+(const count -1)
+(const limit (shr 1 count))
+
+(fn main () -> i32 0)

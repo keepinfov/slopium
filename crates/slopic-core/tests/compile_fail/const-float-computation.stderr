@@ -1,0 +1,5 @@
+const-float-computation.slp:2:14: error[SL0201]: only integer and boolean computation is supported in a `const` initializer
+  |
+ 2 | (const limit (+ source source))
+  |              ^^^^^^^^^^^^^^^^^
+  = label 2:1: constant `limit` requires this value

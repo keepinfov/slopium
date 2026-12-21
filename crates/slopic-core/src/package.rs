@@ -767,6 +767,7 @@ impl Resolver<'_> {
         for constant in &mut program.consts {
             let original = constant.name.clone();
             constant.name = self.unit.declarations[&original].canonical.clone();
+            self.rewrite_expr(&mut constant.value, diagnostics);
             if let Some(ty) = &mut constant.ty {
                 self.rewrite_type(ty, constant.span, diagnostics);
             }
@@ -1204,6 +1205,7 @@ fn collect_qualified_names<'a>(program: &'a Program, output: &mut Vec<&'a str>) 
         expr(&test.body, output);
     }
     for constant in &program.consts {
+        expr(&constant.value, output);
         if let Some(written) = &constant.ty {
             ty(written, output);
         }

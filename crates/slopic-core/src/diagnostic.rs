@@ -28,6 +28,7 @@ pub mod codes {
     /// is the answer and the note is where the answer lives.
     pub const RESERVED_WORD: &str = "SL0101";
     pub const NAME_OR_TYPE: &str = "SL0200";
+    pub const CONSTANT: &str = "SL0201";
     pub const OWNERSHIP: &str = "SL0300";
     /// A raw-pointer operation written outside an `unsafe` block (`D-067`).
     ///
@@ -71,6 +72,7 @@ pub mod codes {
         (INVALID_SYNTAX, "invalid declaration or expression syntax"),
         (RESERVED_WORD, "reserved word"),
         (NAME_OR_TYPE, "name resolution or type error"),
+        (CONSTANT, "required constant evaluation error"),
         (OWNERSHIP, "ownership or borrowing error"),
         (
             UNSAFE_REQUIRED,

@@ -1672,6 +1672,13 @@ fn module_interface(file: &str, source: &str) -> Result<(String, bool), String> 
     // interface in the strongest sense there is: a dependent that does not
     // rebuild keeps the old number compiled into it. Until this line the
     // interface did not mention constants at all.
+    if !program.consts.is_empty() {
+        // Changing the binding of an initializer's imported name changes its
+        // value even when the initializer text and both providers stay equal.
+        interface.push_str("const-imports|");
+        interface.push_str(&interface_json(&program.takes));
+        interface.push('\n');
+    }
     for constant in &program.consts {
         interface.push_str("const|");
         interface.push_str(&constant.name);
@@ -1730,27 +1737,38 @@ fn interface_annotations(annotations: &[Annotation]) -> String {
     rendered
 }
 
-/// A `const`'s literal, rendered for the interface it is part of.
-///
-/// A hexadecimal literal is not the same as the decimal one of equal magnitude
-/// — `D-112` makes it a bit pattern rather than a number — so the base is part
-/// of the value here.
+/// Constant initializers are interface, including references in untaken
+/// branches. Serialize their structure without spans so moving source lines
+/// does not invalidate every dependent object (`D-178`).
 fn const_value(value: &Expr) -> String {
-    match &value.kind {
-        ExprKind::Unit => "unit".to_owned(),
-        ExprKind::Bool(value) => value.to_string(),
-        ExprKind::Int(literal) => format!(
-            "{}{}{}",
-            if literal.negative { "-" } else { "" },
-            literal.magnitude,
-            if literal.bits { "b" } else { "" }
-        ),
-        ExprKind::Float(value) => format!("{value:?}"),
-        ExprKind::String(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-        // `ast` refuses a `const` that is not a literal, so reaching here means
-        // a diagnostic has already been reported about this declaration.
-        _ => String::new(),
+    // JSON numbers cannot distinguish nonfinite floating literals. They remain
+    // valid literal constants even though computed floats are not supported.
+    if let ExprKind::Float(number) = value.kind {
+        return format!("float-bits:{:016x}", number.to_bits());
     }
+    interface_json(value)
+}
+
+fn interface_json(value: impl serde::Serialize) -> String {
+    fn without_spans(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("span");
+                for field in fields.values_mut() {
+                    without_spans(field);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    without_spans(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = serde_json::to_value(value).expect("constant expressions serialize");
+    without_spans(&mut value);
+    serde_json::to_string(&value).expect("constant interface serializes")
 }
 
 fn encode_file_name(name: &str) -> String {
@@ -3800,6 +3818,39 @@ mod tests {
             module_cache_key(inputs, &main, &interface_changed).unwrap()
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn constant_interfaces_track_expressions_but_not_source_positions() {
+        let interface = |source: &str| module_interface("constants.slp", source).unwrap().0;
+        let base = "(const base 21)\n(const answer (* base 2))";
+        assert_eq!(interface(base), interface(&format!("; moved\n{base}")));
+        assert_ne!(
+            interface(base),
+            interface("(const base 22) (const answer (* base 2))")
+        );
+        assert_ne!(
+            interface(base),
+            interface("(const base 21) (const answer (+ base 2))")
+        );
+        assert_ne!(
+            interface("(const x 0xFF : u8)"),
+            interface("(const x 255 : u8)")
+        );
+        assert_ne!(interface("(const x 0)"), interface("(const x false)"));
+        assert_ne!(
+            interface("(take first value) (const answer value)"),
+            interface("(take second value) (const answer value)")
+        );
+        let literal = |number| Expr {
+            kind: ExprKind::Float(number),
+            span: slopic_core::diagnostic::Span::default(),
+        };
+        assert_ne!(
+            const_value(&literal(f64::INFINITY)),
+            const_value(&literal(f64::NEG_INFINITY))
+        );
+        assert_ne!(const_value(&literal(0.0)), const_value(&literal(-0.0)));
     }
 
     /// A dependency reached through two different packages is resolved once,

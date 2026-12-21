@@ -1,0 +1,9 @@
+const-invalid-dependency.slp:1:24: error[SL0200]: expected `bool`, found `i64`
+  |
+ 1 | (const invalid (+ true 1))
+  |                        ^
+
+const-invalid-dependency.slp:1:16: error[SL0200]: operator `+` does not support `bool`
+  |
+ 1 | (const invalid (+ true 1))
+  |                ^^^^^^^^^^

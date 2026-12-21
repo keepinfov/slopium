@@ -1,4 +1,4 @@
-const-not-a-literal.slp:4:16: error[SL0100]: a `const` value must be a literal
+const-not-a-literal.slp:2:16: error[SL0201]: this expression is not supported in a `const` initializer
   |
- 4 | (const doubled (* 2 21))
-  |                ^^^^^^^^
+ 2 | (const doubled (twice 21))
+  |                ^^^^^^^^^^
