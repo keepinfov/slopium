@@ -208,6 +208,13 @@ what was removed is recorded on the `Program` so an unresolvable name can say
 why (`D-136`). Nothing downstream of that point carries a declaration nobody
 compiles.
 
+A value position specialized to `unit` still has a logical word: generic local
+bindings, assignment and direct/indirect call arguments materialize the canonical
+zero after evaluating a void expression once, as aggregate fields already do
+(`D-162`). Unit return values remain absent from the calling convention. This
+is not blanket materialization for discarded statements or an extension of the
+source-level binding rules, and a path that left does not acquire a value.
+
 MIR keeps numbered locals rather than SSA form. The `cfg` module derives what
 SSA would have carried implicitly — successors, predecessors, reverse
 postorder, reachability, def/use, liveness, and live intervals. Drop

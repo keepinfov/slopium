@@ -896,6 +896,27 @@ impl Builder {
         }
     }
 
+    /// A generic local or argument keeps its logical slot after specializing
+    /// to `unit`, just like an aggregate field does (`D-162`). Evaluating the
+    /// expression still happens once; a void result needs a canonical word,
+    /// not an omitted argument or a binding that was never entered.
+    fn value(&mut self, expr: &TExpr) -> Option<Value> {
+        let value = self.expr(expr);
+        if value.is_some() || expr.ty != Type::Unit || self.left {
+            return value;
+        }
+        let zero = self.temp(Type::Unit);
+        self.emit(Instruction::ConstInt {
+            dst: zero,
+            value: 0,
+        });
+        Some(Value {
+            local: zero,
+            ty: Type::Unit,
+            owned_temporary: false,
+        })
+    }
+
     /// The two operands a unary operator turns into.
     ///
     /// `(- x)` is `0 - x` and the order is the whole point; `(not b)` and
@@ -1121,7 +1142,7 @@ impl Builder {
                 mutable,
                 value,
             } => {
-                let value = self.expr(value)?;
+                let value = self.value(value)?;
                 let dst = self.local(value.ty.clone(), Some(name.clone()), false);
                 self.emit(Instruction::Assign {
                     dst,
@@ -1138,7 +1159,7 @@ impl Builder {
                 None
             }
             TExprKind::Set { id, value } => {
-                let value = self.expr(value)?;
+                let value = self.value(value)?;
                 // Assigning to a field through an exclusive borrow (`D-120`).
                 // The old word comes out first and is dropped only once the new
                 // one is in the slot, so the field never briefly holds two
@@ -1349,10 +1370,10 @@ impl Builder {
                                 ty: arg.ty.clone(),
                                 owned_temporary: false,
                             }),
-                            _ => self.expr(arg),
+                            _ => self.value(arg),
                         }
                     } else {
-                        self.expr(arg)
+                        self.value(arg)
                     };
                     if let Some(value) = value {
                         if callee == "clone" && value.owned_temporary {
@@ -1594,7 +1615,7 @@ impl Builder {
                 let mut lowered = Vec::new();
                 let mut arg_types = Vec::new();
                 for arg in args {
-                    if let Some(value) = self.expr(arg) {
+                    if let Some(value) = self.value(arg) {
                         arg_types.push(value.ty);
                         lowered.push(value.local);
                     }
