@@ -192,6 +192,8 @@ compiler="$workspace_dir/target/debug/slopic"
   fail 'generic try regression fixture is missing'
 [[ -f "$projects_dir/pass/unit-value-slots/src/main.slp" ]] ||
   fail 'unit value slot regression fixture is missing'
+[[ -f "$projects_dir/pass/linear-list/src/main.slp" ]] ||
+  fail 'linear consuming list fixture is missing'
 
 for profile in dev release; do
   for source in "$workspace_dir"/examples/*.slp; do
@@ -235,6 +237,8 @@ for profile in dev release; do
         fail "generic try must compile in $profile"
       [[ "$name" != unit-value-slots ]] ||
         fail "unit value slots must compile in $profile"
+      [[ "$name" != linear-list ]] ||
+        fail "linear consuming lists must compile in $profile"
       [[ "$name" != value-order ]] ||
         fail "operand evaluation-order fixture must compile in $profile"
       [[ "$name" != numeric-updates ]] ||

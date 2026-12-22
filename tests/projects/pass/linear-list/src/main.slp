@@ -1,0 +1,82 @@
+; Consuming combinators keep callback order, even while moving owned values.
+(take std:list map fold)
+(take std:panic assert)
+(take std:io println println-i64)
+(take std:string concat equals)
+(take std:result Result)
+
+(fn empty-numbers () -> (List i64)
+  (list))
+(fn empty-words () -> (List String)
+  (list))
+
+(fn visit ((value i64)) -> i64
+  (println-i64 value)
+  (+ value 1))
+
+(fn digit ((total i64) (value i64)) -> i64
+  (println-i64 value)
+  (+ (* total 10) value))
+
+(fn collect ((words (List String)) (word String)) -> (List String)
+  (let mut output words)
+  (push &mut output word)
+  output)
+
+(fn keep-row ((row (List String))) -> (List String) row)
+
+(fn visit-unit ((value unit)) -> unit
+  (println &"unit")
+  value)
+
+(fn checked ((value i64)) -> (Result i64 String)
+  (println-i64 value)
+  (if (= value 2) (Result:Err "two") (Result:Ok value)))
+
+(fn double-float ((value f64)) -> f64
+  (* value 2.0))
+(fn add-float ((total f64) (value f64)) -> f64
+  (+ total value))
+(fn next-byte ((value u8)) -> u8
+  (+ value 1))
+
+(fn main () -> i32
+  (let none (map (empty-numbers) visit))
+  (assert (= (len &none) 0) &"empty map")
+  (assert (= (fold (empty-numbers) 99 digit) 99) &"empty fold")
+  (let odd (map (list 1 2 3 4 5) visit))
+  (assert (and (= (get &odd 0) 2) (= (get &odd 4) 6)) &"odd order")
+  (assert (= (fold (list 1 2 3 4) 0 digit) 1234) &"even fold order")
+  (let one (map (list 7) visit))
+  (assert (= (get &one 0) 8) &"singleton map")
+  (assert (= (fold (list 8) 0 digit) 8) &"singleton fold")
+  (let prefix ">")
+  (let words
+    (map (list "a" "b" "c" "d")
+      (lambda (prefix) ((word String)) -> String
+        (println &word)
+        (concat &prefix &word))))
+  (assert (and (equals (get-ref &words 0) &">a") (equals (get-ref &words 3) &">d"))
+          &"owned capture and even map")
+  (let gathered (fold words (empty-words) collect))
+  (assert (and (= (len &gathered) 4) (equals (get-ref &gathered 1) &">b"))
+          &"owned accumulator")
+  (let nested (map (list (list "a" "b") (list "c") (list "d" "e")) keep-row))
+  (let middle (get-ref &nested 1))
+  (assert (equals (get-ref middle 0) &"c") &"nested ownership")
+  (let units (map (list () () ()) visit-unit))
+  (assert (= (len &units) 3) &"unit elements")
+  ; An Err is still a value: mapping does not silently stop calling `checked`.
+  (let outcomes (map (list 1 2 3) checked))
+  (assert (= (len &outcomes) 3) &"eager result outputs")
+  (match (get-ref &outcomes 1)
+    ((Result:Err reason) (assert (equals reason &"two") &"error payload"))
+    ((Result:Ok value) (assert false &"expected an error value")))
+  (let floats (map (list 1.25 (- 0.0 2.0) 0.5) double-float))
+  (assert (and (= (get &floats 0) 2.5) (= (get &floats 1) (- 0.0 4.0)))
+          &"float slot transfers")
+  (assert (= (fold floats 0.0 add-float) (- 0.0 0.5)) &"float accumulator")
+  (let narrow (map (list (as u8 1) 2 3) next-byte))
+  (assert (and (= (get &narrow 0) 2) (= (get &narrow 2) 4)) &"narrow slots")
+  (println &"linear-list ok")
+  0)

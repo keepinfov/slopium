@@ -14,7 +14,7 @@ dependencies = [
 name = "core"
 version = "0.18.2"
 source = "toolchain"
-checksum = "415c68e8f58ce97ccd842eaae332874ce503c0a4baaea683e0db346d5ced6192"
+checksum = "824ece10546050445120dc60adc4b5e4607b28d49eed7cecb8d3a650ac7bc961"
 dependencies = []
 
 [[package]]

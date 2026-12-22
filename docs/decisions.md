@@ -4486,3 +4486,32 @@ The existing `D-133` unwind order and concrete error reconstruction remain the
 same: preserve the payload, run defers before drops, release the input aggregate
 and return an error of the enclosing function's concrete result instance.
 Replaceable result and variant names and variant ordering remain supported.
+
+
+## D-181 — consuming list traversal reverses owners before draining
+
+Status: approved · 2026-12-21
+
+`core:list:map` and `fold` keep their eager, ownership-taking signatures and
+left-to-right callback order. Reverse the input in place using the constant-time
+`swap` of `D-146`, then remove its last slot for each callback. Repeated removal
+at index zero shifts a total of `n(n-1)/2` slots; reversing and tail removal
+instead take linear moves and constant auxiliary element storage. `map` still
+allocates its output, and callback cost is not part of this traversal bound.
+The private helper introduces no public reverse API, second input buffer,
+implicit cloning, iterator capability, compiler change or runtime ABI entry.
+
+Empty inputs call no callback, and `fold` still associates from the left with
+its original initial value. An error returned by a callback remains a value;
+there is no new short-circuiting protocol. A callback trap remains fatal, not
+recoverable exception unwinding or a new custom-drop guarantee. `filter` is
+unchanged: asking predicates before removing rejected elements preserves its
+observable order but those removals can still shift quadratic suffixes.
+
+A test-only copy of the actual core runtime counts removal calls and shifted
+slots in both optimization profiles. New traversal must shift zero suffix
+slots and use at most two removals per input element. An explicit old front
+drain must report `n(n-1)/2`, so a disconnected counter cannot pass the test.
+Native owned/capture/nested/unit and callback traces, both-target encodings,
+freestanding linking and sanitizer/leak gates accompany the library change;
+wall-clock or CPU ratios are observations, never a timing-dependent test gate.

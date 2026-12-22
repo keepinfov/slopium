@@ -17,9 +17,9 @@
 ; convention was a workaround for a hole that was not there, it was about to be
 ; frozen at v0.9, and deleting it is most of why v0.7.3 exists (`D-099`).
 ;
-; Every consuming function removes from the front, which is a move of the rest
-; of the list each time. That is quadratic, and it is the honest first version:
-; fixing it is a `reverse` and a second pass, and it changes no signature here.
+; `map` and `fold` reverse their input in place, then consume from the back.
+; Each callback still owns the next element in arrival order, but removing it
+; no longer moves the entire remaining suffix (`D-181`).
 
 (take core:option Option)
 (take core:panic assert)
@@ -34,10 +34,13 @@
   (let mut input items)
   (if (= (len &input) 0)
     (list)
-    (let head (remove &mut input 0))
+    (reverse-input &mut input)
+    (let last (- (len &input) 1))
+    (let head (remove &mut input last))
     (let mut output (list (f head)))
     (while (> (len &input) 0)
-      (let next (remove &mut input 0))
+      (let last (- (len &input) 1))
+      (let next (remove &mut input last))
       (push &mut output (f next)))
     output))
 
@@ -70,10 +73,23 @@
 (fn fold (T A) ((items (List T)) (initial A) (f (Fn (A T) A))) -> A
   (let mut input items)
   (let mut total initial)
+  (reverse-input &mut input)
   (while (> (len &input) 0)
-    (let head (remove &mut input 0))
+    (let last (- (len &input) 1))
+    (let head (remove &mut input last))
     (set total (f total head)))
   total)
+
+; `swap` holds one owner outside the list and removes only its last slot.
+; Reusing it keeps this pass linear without another list or an implicit clone.
+; The negative right index for an empty list is never passed to `swap`.
+(fn reverse-input (T) ((items &mut (List T))) -> unit
+  (let mut left 0)
+  (let mut right (- (len items) 1))
+  (while (< left right)
+    (swap items left right)
+    (set left (+ left 1))
+    (set right (- right 1|)
 
 ; The index of the first element `holds` accepts, like `core:string:find`
 ; returns the index of a match rather than the thing found. Returning the

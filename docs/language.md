@@ -1220,9 +1220,14 @@ owns.
 
 `sort-by` is stable and is a merge sort over the indices, with the resulting
 permutation applied by `swap` (`D-146`): `O(n log n)` comparisons and at most
-one swap per element. `map`, `filter` and `fold` consume their list from the
-front and are still quadratic in the moves that costs; their signatures say
-nothing about it either way.
+one swap per element. `map` and `fold` reverse their owned input in place with
+`swap`, then consume from the back (`D-181`). Traversal takes `O(n)` moves and
+constant auxiliary element storage, excluding callback work and `map`'s output.
+Callbacks still run once per element, from left to right; `fold` remains a left
+fold. Values are moved, not implicitly cloned. Empty lists call no callback,
+and an error value returned by a callback does not stop eager traversal.
+`filter` asks every predicate first and removes rejected elements from the
+back; those removals can still require quadratic suffix moves.
 
 `insert`, `swap`, `clear` and `truncate` take `&mut (List T)` and answer
 `unit`, because what they change is the list they were handed. `insert` accepts
