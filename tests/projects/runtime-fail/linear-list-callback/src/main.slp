@@ -1,0 +1,8 @@
+(take std:list map)
+
+(fn checked ((value i64)) -> i64
+  (/ 10 value))
+
+(fn main () -> i32
+  (let output (map (list 2 0 5) checked))
+  (as i32 (len &output)))

@@ -682,7 +682,8 @@ fi
 
 # Generic `try` checks payload/unwind order; unit slots check effect order and
 # generic unit list ownership in both profiles under the real memory tools.
-for fixture in generic-try unit-value-slots; do
+# List traversal additionally moves nested/string/captured owners in order.
+for fixture in generic-try unit-value-slots linear-list; do
   for profile in dev release; do
     optimize=()
     [[ "$profile" != release ]] || optimize=(--optimize)

@@ -62,6 +62,7 @@ cat > "$work/program.slp" <<'SLP'
 (take core:map Map new insert lookup)
 (take core:builder (new :as builder-new) write-str write-byte write-i64 write-u64 size build)
 (take core:panic assert)
+(take core:list (map :as list-map) (fold :as list-fold))
 
 ; Named `main` and exported, because the link below is asked to validate an
 ; entry point rather than to skip the question with `--library`.
@@ -140,6 +141,14 @@ cat > "$work/program.slp" <<'SLP'
       (as i64 (volatile-read cell))
       0)))
 
+(fn twice ((value i64)) -> i64 (* value 2))
+(fn digit ((total i64) (value i64)) -> i64 (+ (* total 10) value))
+
+; Reverse and tail removal may use only the same four freestanding hooks.
+(fn list-answer () -> i64
+  (let mapped (list-map (list 1 2 3) twice))
+  (if (= (list-fold mapped 0 digit) 246) 42 0))
+
 (fn main () -> i64
   ; `core:panic` is `core` because the failure path is (`D-080`), and the way
   ; to prove that here is to link it: the assertion holds, so nothing fires,
@@ -168,7 +177,8 @@ cat > "$work/program.slp" <<'SLP'
                 (match (lookup (& table) (& key))
                   ((Option:Some held)
                     (if (and (= held 2) (= (narrow-answer) 42) (= (pointer-answer) 42)
-                        (= (builder-answer) 42) (= (packed-builder-answer) 42))
+                        (= (builder-answer) 42) (= (packed-builder-answer) 42)
+                        (= (list-answer) 42))
                       (do
                         ; And unsigned text, which is the one thing `D-107`
                         ; added to the library.
