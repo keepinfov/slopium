@@ -1,0 +1,60 @@
+(take std:io println-i64 println)
+(take std:panic assert)
+(take std:list map fold)
+
+(fn mark ((value i64)) -> unit
+  (println-i64 value))
+(fn keep (T) ((value T)) -> T
+  (let held value)
+  held)
+(fn wrap (T) ((value T)) -> (List T)
+  (list (keep value)))
+(fn middle (T) ((left i64) (value T) (right i64)) -> i64
+  (+ (* left 10) right))
+(fn replace-value (T) ((value T) (f (Fn () T))) -> (List T)
+  (let mut held value)
+  (set held (f))
+  (list held))
+(fn empty-result () -> unit
+  (mark 4))
+(fn visit ((value unit)) -> unit
+  (mark 6)
+  value)
+(fn step ((total i64) (value unit)) -> i64
+  (mark 7)
+  (+ total 1))
+
+(fn from-control (T) ((value T) (choose bool)) -> (List T)
+  (list
+    (if choose
+      (do
+        (mark 8)
+        value)
+      (loop
+        (break (clone &value|)
+
+(fn early () -> unit
+  (return ())
+  (mark 99))
+
+(fn main () -> i32
+  (let one (wrap (mark 1)))
+  (assert (= (len &one) 1) &"generic unit local")
+  (assert (= (middle 2 (mark 2) 3) 23) &"direct argument slots")
+  (let indirect middle : (Fn (i64 unit i64) i64))
+  (assert (= (indirect 4 (mark 3) 5) 45) &"indirect argument slots")
+  (let changed (replace-value () empty-result))
+  (assert (= (len &changed) 1) &"generic unit assignment")
+  (let flag 5)
+  (let make (lambda (flag) () -> unit (mark flag)))
+  (let captured (wrap (make)))
+  (assert (= (len &captured) 1) &"captured void call")
+  (let output (map (list () () ()) visit))
+  (assert (= (len &output) 3) &"unit remove and map output")
+  (assert (= (fold output 0 step) 3) &"fold unit input")
+  (let branch (from-control () true))
+  (let looped (from-control () false))
+  (assert (and (= (len &branch) 1) (= (len &looped) 1)) &"unit control values")
+  (early)
+  (println &"unit slots ok")
+  0)

@@ -24,6 +24,7 @@ scripts/project-tests.sh
 | `annotations` | A declaration's annotation slot, `deprecated` warning at a use across a module boundary, and an `inline` hint that reaches the optimizer |
 | `generics-std` | Generic functions/structs/enums, bundled `Option`/`Result`, successful and propagated `try` |
 | `generic-try` | Generic result propagation across differing success types, owned payloads, nested lambda return types and defer-before-drop order |
+| `unit-value-slots` | Unit-producing argument order and arity, generic locals/assignment, captured calls and consuming unit lists |
 | `modules` | Nested path modules, exports, `take` aliases, re-exports, qualified calls, separate objects |
 | `module-tests` | A `(test ...)` in a module that is not the entry module and in one nested below it, with checked arithmetic, a string literal and a `lambda` in the test bodies |
 | `path-dependencies` | Direct and transitive path dependencies, each under its package name |

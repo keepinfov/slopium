@@ -37,6 +37,7 @@ programs=(
   "tests/projects/pass/value-order/src/main.slp"
   "tests/projects/pass/aggregates-patterns/src/main.slp"
   "tests/projects/pass/generic-try/src/main.slp"
+  "tests/projects/pass/unit-value-slots/src/main.slp"
   "tests/projects/pass/process-io/src/main.slp"
   "tests/projects/pass/ownership-borrows/src/main.slp"
   "tests/projects/pass/function-values/src/main.slp"
