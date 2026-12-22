@@ -78,7 +78,12 @@ checkout. Native ARM64-host and musl support are not implied by cross tools.
    representation question is answered with the module's enum layouts in hand,
    never from `Named` alone (`D-140`).
 6. Reachability-driven monomorphization materializes concrete generic
-   functions and aggregate layouts.
+   functions and aggregate layouts. Generic `try` reads the configured result's
+   arguments while they are unresolved applications; its typed node carries the
+   enclosing return type through substitution and materialization (`D-180`).
+   MIR therefore rebuilds an error using the concrete return instance even when
+   the operand's success type differs. Nested lambdas retain their own return
+   types, and ordinary scope cleanup is unchanged.
 7. Lowering produces whole-package target-independent MIR with locals, basic
    blocks, explicit moves, borrows, loops, calls, and structural drops.
    A `loop` that produces a value writes into one local on every break edge and

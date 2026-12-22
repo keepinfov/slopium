@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use slopic_core::codegen::X86_64_LINUX_GNU;
-use slopic_core::{compile_to_hir, CompileOptions};
+use slopic_core::{compile_to_hir, CompileOptions, LanguageItems};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +38,18 @@ fn compile_fail_fixtures_match_codes_spans_and_rendering() {
         // declaration for another target keeps its meaning on every host.
         let options = CompileOptions {
             target: X86_64_LINUX_GNU.triple.into(),
+            language_items: if name.starts_with("generic-try-")
+                && !name.starts_with("generic-try-missing-items.")
+            {
+                LanguageItems {
+                    result: Some("Result".into()),
+                    result_ok: Some("Result:Ok".into()),
+                    result_err: Some("Result:Err".into()),
+                    ..LanguageItems::default()
+                }
+            } else {
+                LanguageItems::default()
+            },
             ..CompileOptions::default()
         };
         let diagnostics =

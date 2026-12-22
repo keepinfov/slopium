@@ -1,0 +1,4 @@
+generic-try-return-type.slp:3:3: error[SL0200]: `try` can only be used in a function returning Result
+  |
+ 3 |   (try value)
+  |   ^^^^^^^^^^^

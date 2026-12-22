@@ -1,0 +1,4 @@
+generic-try-error-type.slp:3:14: error[SL0200]: `try` error type `E` is incompatible with function return type `(Result T i64)`
+  |
+ 3 |   (Result:Ok (try value)))
+  |              ^^^^^^^^^^^

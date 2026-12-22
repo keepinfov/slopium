@@ -4464,3 +4464,25 @@ All module interfaces already enter object keys, covering transitive helpers and
 constants. Serialize without source spans. Unrelated ordinary function bodies
 remain outside interface identity; runtime metadata, generators and macros are
 separate changes, not additional effects granted by this annotation.
+
+
+## D-180 — generic try carries a return type until specialization
+
+Status: approved · 2026-12-21
+
+The outstanding implementation limit in `D-095` is removed: `try` reads the
+configured result's two arguments from either a concrete instance or an
+unresolved application in a generic body. Both the operand and the enclosing
+function must use that configured result identity, and their error arguments
+must match exactly. Their success arguments need not match. This does not add
+error conversion, borrowed propagation, implicit cloning or another spelling.
+Generic bodies are checked at definition, including bodies never instantiated.
+
+The typed node keeps the enclosing function's return as a `Type`, not an
+already encoded instance name. Substitution and materialization settle it
+alongside the payload types before MIR rebuilds the configured error variant.
+A lambda uses its own return type, not the function it was written inside.
+The existing `D-133` unwind order and concrete error reconstruction remain the
+same: preserve the payload, run defers before drops, release the input aggregate
+and return an error of the enclosing function's concrete result instance.
+Replaceable result and variant names and variant ordering remain supported.

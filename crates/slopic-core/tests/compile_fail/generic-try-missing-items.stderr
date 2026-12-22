@@ -1,0 +1,4 @@
+generic-try-missing-items.slp:3:3: error[SL0453]: `try` requires a `result` language item
+  |
+ 3 |   (try value)
+  |   ^^^^^^^^^^^

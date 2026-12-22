@@ -1,0 +1,5 @@
+(enum Result (T E) (Ok ((value T))) (Err ((error E))))
+(fn chain (T E) ((value (List T))) -> (Result unit E)
+  (try value)
+  (Result:Ok ()))
+(fn main () -> i32 0)

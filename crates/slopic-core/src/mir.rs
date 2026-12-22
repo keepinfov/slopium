@@ -1290,18 +1290,11 @@ impl Builder {
                 value,
                 ok_type,
                 err_type,
-                return_enum_name,
+                return_type,
                 ok_tag,
                 err_tag,
                 ..
-            } => self.lower_try(
-                value,
-                ok_type,
-                err_type,
-                return_enum_name,
-                *ok_tag,
-                *err_tag,
-            ),
+            } => self.lower_try(value, ok_type, err_type, return_type, *ok_tag, *err_tag),
             // The only pair `D-090` allows is `i32` to `i64`, and an `i32` is
             // kept sign-extended in its full word everywhere (`D-074`), so the
             // widening is already done and the move is the whole conversion.
@@ -1799,7 +1792,7 @@ impl Builder {
         value: &TExpr,
         ok_type: &Type,
         err_type: &Type,
-        return_enum_name: &str,
+        return_type: &Type,
         ok_tag: usize,
         err_tag: usize,
     ) -> Option<Value> {
@@ -1854,7 +1847,7 @@ impl Builder {
         let rebuilt = self.temp(self.return_type.clone());
         self.emit(Instruction::EnumNew {
             dst: rebuilt,
-            enum_name: return_enum_name.to_owned(),
+            enum_name: return_type.to_string(),
             tag: err_tag,
             fields: vec![payload],
         });
