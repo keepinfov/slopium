@@ -26,6 +26,7 @@ scripts/project-tests.sh
 | `generic-try` | Generic result propagation across differing success types, owned payloads, nested lambda return types and defer-before-drop order |
 | `unit-value-slots` | Unit-producing argument order and arity, generic locals/assignment, captured calls and consuming unit lists |
 | `linear-list` | Consuming map/fold callback order, empty and singleton inputs, owned captures/accumulators, nested lists, unit elements and eager Result values |
+| `static-traits` | Required methods and conjunctive bounds across modules, primitive and nominal implementations, mutable receiver, concrete method function value and separate-object linking |
 | `modules` | Nested path modules, exports, `take` aliases, re-exports, qualified calls, separate objects |
 | `module-tests` | A `(test ...)` in a module that is not the entry module and in one nested below it, with checked arithmetic, a string literal and a `lambda` in the test bodies |
 | `path-dependencies` | Direct and transitive path dependencies, each under its package name |
@@ -74,7 +75,10 @@ The project-manager runner still requires passing projects' `run` to succeed;
 arithmetic failure cases require both status 101 and the runtime diagnostic.
 The runner additionally checks `new`, `targets`, `compiler`, and `clean`, plus
 body-only versus public-interface cache invalidation for separate module
-objects. The low-level compiler is exercised in `check`, HIR, MIR, assembly,
+objects. `scripts/trait-cache-check.sh` additionally changes and removes an
+implementation, adds a private duplicate after a successful cached build, and
+executes target-selected implementations in both profiles on each available
+target. The low-level compiler is exercised in `check`, HIR, MIR, assembly,
 object, executable, release, test-harness, and JSON-diagnostic modes.
 
 ## Expected failures

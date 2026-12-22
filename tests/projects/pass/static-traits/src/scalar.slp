@@ -1,0 +1,5 @@
+(take protocol Value)
+
+(impl Value i64
+  (fn value ((receiver &Self)) -> i64
+    (clone receiver)))

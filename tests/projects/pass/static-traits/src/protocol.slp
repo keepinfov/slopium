@@ -1,0 +1,13 @@
+(export Value Bump read tick)
+
+(trait Value
+  (fn value ((receiver &Self)) -> i64))
+
+(trait Bump
+  (fn bump ((receiver &mut Self)) -> unit))
+
+(fn read ((T : Value)) ((receiver &T)) -> i64
+  (Value:value receiver))
+
+(fn tick ((T : Value Bump)) ((receiver &mut T)) -> unit
+  (Bump:bump receiver))

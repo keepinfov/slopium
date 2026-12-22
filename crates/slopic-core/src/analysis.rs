@@ -15,6 +15,7 @@ pub enum AnalysisSymbolKind {
     Parameter,
     Variable,
     Struct,
+    Trait,
     Enum,
     Constructor,
     Field,
@@ -76,6 +77,7 @@ impl Analysis {
                             symbol.kind,
                             AnalysisSymbolKind::Function
                                 | AnalysisSymbolKind::Struct
+                                | AnalysisSymbolKind::Trait
                                 | AnalysisSymbolKind::Enum
                                 | AnalysisSymbolKind::Constructor
                                 | AnalysisSymbolKind::Constant
@@ -221,6 +223,83 @@ impl<'a> SymbolIndexBuilder<'a> {
                 function.span,
                 file_scope,
             );
+        }
+        for declaration in &self.ast.traits {
+            self.define_top_level(
+                &declaration.name,
+                AnalysisSymbolKind::Trait,
+                format!("trait {}", declaration.name),
+                declaration.span,
+                file_scope,
+            );
+            for method in &declaration.methods {
+                let path = format!("{}:{}", declaration.name, method.name);
+                let definition = self
+                    .atom_span(method.span, &method.name)
+                    .unwrap_or(method.span);
+                let params = method
+                    .params
+                    .iter()
+                    .map(|p| p.ty.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let id = self.define(
+                    &path,
+                    AnalysisSymbolKind::Function,
+                    format!("fn {path}({params}) -> {}", method.return_type),
+                    definition,
+                    file_scope,
+                );
+                self.top_level.insert(path, id);
+            }
+        }
+        for implementation in &self.ast.impls {
+            self.top_level_reference(&implementation.trait_name, implementation.span);
+            for method in &implementation.methods {
+                let path = format!("{}:{}", implementation.trait_name, method.name);
+                if let Some(symbol) = self.top_level.get(&path).copied() {
+                    if let Some(span) = self.atom_span(method.span, &method.name) {
+                        self.occurrences.push(SymbolOccurrence {
+                            symbol,
+                            span,
+                            is_definition: false,
+                        });
+                    }
+                }
+            }
+        }
+        for function in &self.ast.functions {
+            for bound in &function.bounds {
+                self.top_level_reference(&bound.trait_name, bound.span);
+            }
+        }
+        // Static method selection intentionally removes the source member name
+        // from HIR. Its written qualified references still identify that member,
+        // including inside generic bodies which are never instantiated.
+        for token in self.syntax {
+            if token.kind == SyntaxKind::Atom && token.text.contains(':') {
+                if let Some(symbol) = self.top_level.get(&token.text).copied() {
+                    let mut span = token.span;
+                    if let Some((prefix, member)) = token.text.rsplit_once(':') {
+                        if let Some(trait_symbol) = self.top_level.get(prefix).copied() {
+                            let mut trait_span = span;
+                            trait_span.end = trait_span.start + prefix.len();
+                            self.occurrences.push(SymbolOccurrence {
+                                symbol: trait_symbol,
+                                span: trait_span,
+                                is_definition: false,
+                            });
+                            span.start = span.end - member.len();
+                            span.column += prefix.chars().count() + 1;
+                        }
+                    }
+                    self.occurrences.push(SymbolOccurrence {
+                        symbol,
+                        span,
+                        is_definition: false,
+                    });
+                }
+            }
         }
         for structure in &self.ast.structs {
             self.define_top_level(

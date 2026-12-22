@@ -149,11 +149,17 @@ cat > "$work/program.slp" <<'SLP'
   (let mapped (list-map (list 1 2 3) twice))
   (if (= (list-fold mapped 0 digit) 246) 42 0))
 
+(trait Value (fn value ((receiver &Self)) -> i64))
+(impl Value i64 (fn value ((receiver &Self)) -> i64 (clone receiver)))
+(fn trait-answer ((T : Value)) ((receiver &T)) -> i64
+  (Value:value receiver))
+
 (fn main () -> i64
   ; `core:panic` is `core` because the failure path is (`D-080`), and the way
   ; to prove that here is to link it: the assertion holds, so nothing fires,
   ; and `nm -u` above still sees no fifth undefined symbol (`D-130`).
   (assert (> (len (& "check")) 0) (& "a literal has bytes"))
+  (assert (= (trait-answer &42) 42) &"static dispatch needs no hosted runtime")
   (let mut values (list 3 4))
   (push (&mut values) 35)
   (let total (+ (get (& values) 0) (+ (get (& values) 1) (get (& values) 2))))

@@ -1,0 +1,4 @@
+static-trait-method-annotation.slp:2:21: error[SL0100]: an implementation method currently accepts only the `inline` annotation; target selection belongs to its module
+  |
+ 2 | (impl Value i64 (fn (target "aarch64-unknown-linux-gnu") value ((receiver &Self)) -> i64 0))
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

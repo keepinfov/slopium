@@ -1,0 +1,9 @@
+static-trait-ambiguous-value.slp:2:32: error[SL0452]: cannot infer receiver type for trait method `Value:value`; write an expected `Fn` type
+  |
+ 2 | (fn main () -> i64 (let reader Value:value) 0)
+  |                                ^^^^^^^^^^^
+
+static-trait-ambiguous-value.slp:2:20: error[SL0200]: cannot bind a value of type `unit`
+  |
+ 2 | (fn main () -> i64 (let reader Value:value) 0)
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^

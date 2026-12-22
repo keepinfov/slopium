@@ -1,0 +1,11 @@
+(take std:io println-i64)
+(take protocol Value read tick)
+(take counter Counter)
+
+(fn main () -> i32
+  (let mut counter (Counter :number 41))
+  (tick &mut counter)
+  (let reader Value:value : (Fn ((& Counter)) i64))
+  (let scalar 42)
+  (println-i64 (+ (reader &counter) (read &scalar)))
+  0)

@@ -188,6 +188,8 @@ compiler="$workspace_dir/target/debug/slopic"
   fail "missing operand evaluation-order fixture"
 [[ -f "$projects_dir/pass/concrete-generic-fields/src/main.slp" ]] ||
   fail 'concrete generic field regression fixture is missing'
+[[ -f "$projects_dir/pass/static-traits/src/main.slp" ]] ||
+  fail "the static trait fixture is missing"
 [[ -f "$projects_dir/pass/generic-try/src/main.slp" ]] ||
   fail 'generic try regression fixture is missing'
 [[ -f "$projects_dir/pass/unit-value-slots/src/main.slp" ]] ||
@@ -235,6 +237,8 @@ for profile in dev release; do
         fail "concrete generic fields must compile in $profile"
       [[ "$name" != generic-try ]] ||
         fail "generic try must compile in $profile"
+      [[ "$name" != static-traits ]] ||
+        fail "static traits must compile in $profile"
       [[ "$name" != unit-value-slots ]] ||
         fail "unit value slots must compile in $profile"
       [[ "$name" != linear-list ]] ||

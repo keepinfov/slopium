@@ -683,13 +683,17 @@ fi
 # Generic `try` checks payload/unwind order; unit slots check effect order and
 # generic unit list ownership in both profiles under the real memory tools.
 # List traversal additionally moves nested/string/captured owners in order.
-for fixture in generic-try unit-value-slots linear-list; do
+for fixture in generic-try unit-value-slots linear-list static-traits; do
+  modules=()
+  [[ "$fixture" != static-traits ]] || modules=(
+    --source-root "$workspace_dir/tests/projects/pass/$fixture/src"
+    --toolchain-dependency std)
   for profile in dev release; do
     optimize=()
     [[ "$profile" != release ]] || optimize=(--optimize)
     cargo run --quiet --manifest-path "$workspace_dir/Cargo.toml" -p slopic -- \
       "$workspace_dir/tests/projects/pass/$fixture/src/main.slp" \
-      --emit asm "${optimize[@]}" --output "$check_dir/$fixture-$profile.s"
+      "${modules[@]}" --emit asm "${optimize[@]}" --output "$check_dir/$fixture-$profile.s"
     cc -g -fsanitize=address -fno-omit-frame-pointer \
       -o "$check_dir/$fixture-$profile-asan" \
       "$check_dir/$fixture-$profile.s" "$workspace_dir/runtime/slop_rt_core.c" \

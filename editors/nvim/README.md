@@ -54,3 +54,9 @@ vim.g.slopium_lsp = "/path/to/slopium-lsp"
 не спорят за один buffer. Изменённый, переименованный или закрытый buffer
 не получает запоздавший результат проверки старой версии. Fallback не
 проверяет несохранённые изменения — для этого нужен LSP.
+
+Static `trait` and `impl` forms use declaration highlighting and body
+indentation. Snippets include both forms. LSP completes qualified methods,
+including trait aliases, and tracks separate qualifier/member ranges for
+navigation and rename. The fallback scanner does not replace semantic
+resolution of implementations across modules.

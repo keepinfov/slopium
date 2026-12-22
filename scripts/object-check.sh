@@ -37,6 +37,7 @@ programs=(
   "tests/projects/pass/value-order/src/main.slp"
   "tests/projects/pass/aggregates-patterns/src/main.slp"
   "tests/projects/pass/generic-try/src/main.slp"
+  "tests/projects/pass/static-traits/src/main.slp"
   "tests/projects/pass/unit-value-slots/src/main.slp"
   "tests/projects/pass/linear-list/src/main.slp"
   "tests/projects/pass/process-io/src/main.slp"
@@ -176,15 +177,18 @@ check_target() {
   local checked=0
 
   for source in "${programs[@]}"; do
+    local modules=()
+    [[ "$source" != tests/projects/pass/static-traits/src/main.slp ]] || modules=(
+      --source-root "$(dirname "$source")" --toolchain-dependency std)
     for profile in dev release; do
       local stem opt
       stem="$scratch/$(echo "$source" | tr '/' '_').$target.$profile"
       opt=()
       [ "$profile" = release ] && opt=(--optimize)
 
-      "$slopic" --emit asm --target "$target" "${opt[@]}" \
+      "$slopic" --emit asm --target "$target" "${modules[@]}" "${opt[@]}" \
         -o "$stem.s" "$source" >/dev/null
-      "$slopic" --emit obj --target "$target" "${opt[@]}" \
+      "$slopic" --emit obj --target "$target" "${modules[@]}" "${opt[@]}" \
         -o "$stem.ours.o" "$source" >/dev/null
       "$assembler" -o "$stem.gas.o" "$stem.s"
 
@@ -262,8 +266,11 @@ echo "object-check: $host_checked x86-64 objects match the assembler ... ok"
 # Behaviour, which is the only claim that ultimately matters.
 host_run=0
 for source in "${programs[@]}"; do
-  "$slopic" --emit exe -o "$scratch/ours.out" "$source" >/dev/null
-  SLOPIUM_OBJECT_WRITER=external "$slopic" --emit exe -o "$scratch/gas.out" "$source" >/dev/null
+  modules=()
+  [[ "$source" != tests/projects/pass/static-traits/src/main.slp ]] || modules=(
+    --source-root "$(dirname "$source")" --toolchain-dependency std)
+  "$slopic" --emit exe "${modules[@]}" -o "$scratch/ours.out" "$source" >/dev/null
+  SLOPIUM_OBJECT_WRITER=external "$slopic" --emit exe "${modules[@]}" -o "$scratch/gas.out" "$source" >/dev/null
   # Through files rather than `$(...)`: a program is allowed to print a NUL
   # (`D-079`), and command substitution drops one — quietly weakening the
   # comparison for exactly the byte a payload is most likely to carry.
@@ -301,9 +308,12 @@ fi
 
 cross_run=0
 for source in "${programs[@]}"; do
-  "$slopic" --emit exe --cc "$cross_cc" --target "$cross_target" \
+  modules=()
+  [[ "$source" != tests/projects/pass/static-traits/src/main.slp ]] || modules=(
+    --source-root "$(dirname "$source")" --toolchain-dependency std)
+  "$slopic" --emit exe "${modules[@]}" --cc "$cross_cc" --target "$cross_target" \
     -o "$scratch/ours.out" "$source" >/dev/null
-  SLOPIUM_OBJECT_WRITER=external "$slopic" --emit exe --cc "$cross_cc" \
+  SLOPIUM_OBJECT_WRITER=external "$slopic" --emit exe "${modules[@]}" --cc "$cross_cc" \
     --target "$cross_target" -o "$scratch/gas.out" "$source" >/dev/null
   "$qemu" "$scratch/ours.out" </dev/null >"$scratch/ours.run" 2>&1
   echo "exit=$?" >>"$scratch/ours.run"

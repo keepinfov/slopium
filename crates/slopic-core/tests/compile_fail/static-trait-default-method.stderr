@@ -1,0 +1,4 @@
+static-trait-default-method.slp:1:14: error[SL0100]: a required method is `(fn name ((value &Self) ...) -> Type)`, without a body or type parameters
+  |
+ 1 | (trait Value (fn value ((receiver &Self)) -> i64 42))
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

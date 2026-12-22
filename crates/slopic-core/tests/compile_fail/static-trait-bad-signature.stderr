@@ -1,0 +1,5 @@
+static-trait-bad-signature.slp:2:17: error[SL0200]: implementation of `Value:value` does not match the required signature
+  |
+ 2 | (impl Value i64 (fn value ((receiver &Self)) -> bool true))
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = label 1:14: required method declared here

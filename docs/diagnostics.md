@@ -107,6 +107,16 @@ The compiler's codes, complete:
 - `SL0700`: an internal compiler error;
 - `SL0800`: a use of a deprecated declaration.
 
+Static traits use the existing code meanings (`D-184`). Malformed declaration,
+prototype, bound or unsupported method annotation shapes are `SL0100`.
+Required receiver, method-set and exact signature mismatches are `SL0200`;
+existing borrow escape/conflict rules remain `SL0300`. Canonical ownership,
+privacy and exposing private required types use `SL0450`. Unknown bounds,
+unsatisfied declared capabilities, ambiguous method function values and
+duplicate concrete implementations use `SL0452`. Duplicate/signature failures
+label the previous implementation or required method, and obligation failures
+label the bound; source spans survive specialization and package remapping.
+
 `SL10xx` belongs to the project manager rather than the compiler, and is plain
 text rather than JSON — `slopium` reports one error and exits. `SL12xx` is the
 manager's **warning** family, which renders as `warning[SL12xx]` on standard

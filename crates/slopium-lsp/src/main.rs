@@ -47,6 +47,8 @@ const KEYWORDS: &[&str] = &[
     "fn",
     "test",
     "struct",
+    "trait",
+    "impl",
     "enum",
     "const", // Literal or checked integer/bool initializer (D-178).
     "let",
@@ -525,7 +527,9 @@ impl Server {
                 AnalysisSymbolKind::Variable => 2,
                 AnalysisSymbolKind::Parameter => 3,
                 AnalysisSymbolKind::Field => 4,
-                AnalysisSymbolKind::Struct | AnalysisSymbolKind::Enum => 5,
+                AnalysisSymbolKind::Struct
+                | AnalysisSymbolKind::Trait
+                | AnalysisSymbolKind::Enum => 5,
                 AnalysisSymbolKind::Constructor => 6,
                 // A `const` is a compile-time value, and the editor already
                 // has a colour for a name that never changes.
@@ -804,13 +808,29 @@ impl Server {
                     .as_ref()
                     .and_then(|workspace| workspace.files.get(&location.uri))
                     .map_or("", |file| file.text.as_str());
+                let mut span = location.span;
+                if symbol.kind == AnalysisSymbolKind::Trait {
+                    let Some(written) = text.get(span.start..span.end) else {
+                        continue;
+                    };
+                    // An explicit import alias is a local spelling, not the
+                    // declaration's name. Renaming the trait updates its import
+                    // path while leaving that alias and its uses intact.
+                    let last = written.rsplit(':').next().unwrap_or(written);
+                    if last != symbol.name {
+                        continue;
+                    }
+                    let prefix = written.len() - last.len();
+                    span.start += prefix;
+                    span.column += written[..prefix].chars().count();
+                }
                 changes
                     .entry(location.uri.clone())
                     .or_insert_with(|| Value::Array(Vec::new()))
                     .as_array_mut()
                     .expect("workspace edit array")
                     .push(json!({
-                        "range": span_range(text, location.span),
+                        "range": span_range(text, span),
                         "newText": new_name
                     }));
             }
@@ -1119,6 +1139,7 @@ fn index_workspace_symbols(
             let kind = match declaration.kind {
                 DeclarationKind::Function | DeclarationKind::Extern => AnalysisSymbolKind::Function,
                 DeclarationKind::Struct => AnalysisSymbolKind::Struct,
+                DeclarationKind::Trait => AnalysisSymbolKind::Trait,
                 DeclarationKind::Enum => AnalysisSymbolKind::Enum,
                 DeclarationKind::Const => AnalysisSymbolKind::Constant,
             };
@@ -1140,6 +1161,44 @@ fn index_workspace_symbols(
                     occurrences: vec![location],
                 },
             );
+        }
+        for trait_decl in &file.program.traits {
+            let Some(declaration) = module
+                .declarations
+                .iter()
+                .find(|d| d.name == trait_decl.name)
+            else {
+                continue;
+            };
+            for method in &trait_decl.methods {
+                let canonical = format!("{}:{}", declaration.canonical, method.name);
+                let definition =
+                    atom_span(&file.tokens, method.span, &method.name).unwrap_or(method.span);
+                let params = method
+                    .params
+                    .iter()
+                    .map(|p| p.ty.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let location = WorkspaceLocation {
+                    uri: uri.clone(),
+                    span: definition,
+                };
+                workspace.symbols.insert(
+                    canonical,
+                    WorkspaceSymbol {
+                        name: method.name.clone(),
+                        kind: AnalysisSymbolKind::Function,
+                        detail: format!(
+                            "fn {}:{}({params}) -> {}",
+                            trait_decl.name, method.name, method.return_type
+                        ),
+                        doc: doc_comment(&file.trivia, method.span),
+                        definition: location.clone(),
+                        occurrences: vec![location],
+                    },
+                );
+            }
         }
         for enumeration in &file.program.enums {
             let Some(declaration) = module
@@ -1192,6 +1251,18 @@ fn index_workspace_symbols(
                 ));
             }
         }
+        let members = visible
+            .iter()
+            .flat_map(|(alias, canonical)| {
+                let prefix = format!("{canonical}:");
+                workspace.symbols.keys().filter_map(move |member| {
+                    member
+                        .strip_prefix(&prefix)
+                        .map(|name| (format!("{alias}:{name}"), member.clone()))
+                })
+            })
+            .collect::<Vec<_>>();
+        visible.extend(members);
         visible.sort();
         visible.dedup();
 
@@ -1237,6 +1308,7 @@ fn declaration_detail(program: &Program, name: &str, kind: AnalysisSymbolKind) -
             })
             .unwrap_or_else(|| format!("fn {name}")),
         AnalysisSymbolKind::Struct => format!("struct {name}"),
+        AnalysisSymbolKind::Trait => format!("trait {name}"),
         AnalysisSymbolKind::Enum => format!("enum {name}"),
         AnalysisSymbolKind::Constant => program
             .consts
@@ -1278,7 +1350,84 @@ fn scan_program_occurrences(
             }
         }
     }
+    for implementation in &file.program.impls {
+        add_workspace_reference(
+            workspace,
+            modules,
+            summary,
+            file,
+            &implementation.trait_name,
+            implementation.span,
+        );
+        scan_type_occurrences(
+            workspace,
+            modules,
+            summary,
+            file,
+            &implementation.receiver,
+            implementation.span,
+        );
+        for method in &implementation.methods {
+            let path = format!("{}:{}", implementation.trait_name, method.name);
+            if let Some(canonical) = resolve_workspace_name(modules, summary, &path) {
+                if let Some(span) = atom_span(&file.tokens, method.span, &method.name) {
+                    add_workspace_occurrence(workspace, &canonical, &file.uri, span);
+                }
+            }
+            for parameter in &method.params {
+                scan_type_occurrences(
+                    workspace,
+                    modules,
+                    summary,
+                    file,
+                    &parameter.ty,
+                    parameter.span,
+                );
+            }
+            scan_type_occurrences(
+                workspace,
+                modules,
+                summary,
+                file,
+                &method.return_type,
+                method.span,
+            );
+            scan_expr_occurrences(workspace, modules, summary, file, &method.body);
+        }
+    }
+    for declaration in &file.program.traits {
+        for method in &declaration.methods {
+            for parameter in &method.params {
+                scan_type_occurrences(
+                    workspace,
+                    modules,
+                    summary,
+                    file,
+                    &parameter.ty,
+                    parameter.span,
+                );
+            }
+            scan_type_occurrences(
+                workspace,
+                modules,
+                summary,
+                file,
+                &method.return_type,
+                method.span,
+            );
+        }
+    }
     for function in &file.program.functions {
+        for bound in &function.bounds {
+            add_workspace_reference(
+                workspace,
+                modules,
+                summary,
+                file,
+                &bound.trait_name,
+                bound.span,
+            );
+        }
         for parameter in &function.params {
             scan_type_occurrences(
                 workspace,
@@ -1446,6 +1595,9 @@ fn scan_expr_occurrences(
         ExprKind::Return(value) => {
             scan_expr_occurrences(workspace, modules, summary, file, value);
         }
+        ExprKind::Var { name, .. } if name.contains(':') => {
+            add_workspace_reference(workspace, modules, summary, file, name, expression.span);
+        }
         ExprKind::Unit
         | ExprKind::Bool(_)
         | ExprKind::Int(_)
@@ -1525,7 +1677,22 @@ fn add_workspace_reference(
     let Some(canonical) = resolve_workspace_name(modules, summary, name) else {
         return;
     };
-    let span = atom_span(&file.tokens, outer, name).unwrap_or(outer);
+    let mut span = atom_span(&file.tokens, outer, name).unwrap_or(outer);
+    if let Some((parent, _)) = canonical.rsplit_once(':') {
+        if workspace
+            .symbols
+            .get(parent)
+            .is_some_and(|symbol| symbol.kind == AnalysisSymbolKind::Trait)
+        {
+            if let Some((prefix, member)) = name.rsplit_once(':') {
+                let mut trait_span = span;
+                trait_span.end = trait_span.start + prefix.len();
+                add_workspace_occurrence(workspace, parent, &file.uri, trait_span);
+                span.start = span.end - member.len();
+                span.column += prefix.chars().count() + 1;
+            }
+        }
+    }
     add_workspace_occurrence(workspace, &canonical, &file.uri, span);
 }
 
@@ -1771,6 +1938,7 @@ fn symbol_kind(kind: AnalysisSymbolKind) -> u32 {
         AnalysisSymbolKind::Function | AnalysisSymbolKind::Builtin => 12,
         AnalysisSymbolKind::Parameter | AnalysisSymbolKind::Variable => 13,
         AnalysisSymbolKind::Struct => 23,
+        AnalysisSymbolKind::Trait => 8,
         AnalysisSymbolKind::Enum => 10,
         AnalysisSymbolKind::Constructor => 22,
         AnalysisSymbolKind::Field => 8,
@@ -1782,7 +1950,7 @@ fn completion_kind(kind: AnalysisSymbolKind) -> u32 {
     match kind {
         AnalysisSymbolKind::Function | AnalysisSymbolKind::Builtin => 3,
         AnalysisSymbolKind::Parameter | AnalysisSymbolKind::Variable => 6,
-        AnalysisSymbolKind::Struct | AnalysisSymbolKind::Enum => 7,
+        AnalysisSymbolKind::Struct | AnalysisSymbolKind::Trait | AnalysisSymbolKind::Enum => 7,
         AnalysisSymbolKind::Constructor => 4,
         AnalysisSymbolKind::Field => 5,
         AnalysisSymbolKind::Constant => 21,
@@ -1795,6 +1963,73 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT_WORKSPACE: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn trait_alias_members_complete_navigate_and_rename_without_losing_qualification() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("slopium-trait-lsp-{}-{id}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("Slopium.toml"), "[package]\nname = \"trait-editor\"\nversion = \"0.1.0\"\nsource = \"src\"\nentry = \"src/main.slp\"\n").unwrap();
+        let library = "(export Value)\n(trait Value (fn value ((receiver &Self)) -> i64))\n(impl Value i64 (fn value ((receiver &Self)) -> i64 (clone receiver)))\n";
+        let main = "(take lib (Value :as Read))\n(fn read ((T : Read)) ((receiver &T)) -> i64 (Read:value receiver))\n(fn main () -> i64 (let n 42) (read &n))\n";
+        fs::write(root.join("src/lib.slp"), library).unwrap();
+        fs::write(root.join("src/main.slp"), main).unwrap();
+        let main_uri = path_file_uri(&root.join("src/main.slp").canonicalize().unwrap());
+        let library_uri = path_file_uri(&root.join("src/lib.slp").canonicalize().unwrap());
+        let mut server = Server::default();
+        server.update(library_uri.clone(), 1, library.into());
+        server.update(main_uri.clone(), 1, main.into());
+        let workspace = server.workspace.as_ref().unwrap();
+        assert!(
+            workspace
+                .diagnostics
+                .values()
+                .flatten()
+                .all(|d| d.severity != slopic_core::diagnostic::Severity::Error),
+            "{:?}",
+            workspace.diagnostics
+        );
+        let position = offset_position(main, main.find("Read:value").unwrap() + 5);
+        let params = json!({ "textDocument": { "uri": main_uri }, "position": position });
+        let completion = server.completion(&params).unwrap();
+        assert!(completion["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["label"] == "Read:value"));
+        let definition = server.definition(&params).unwrap();
+        assert_eq!(definition["uri"], library_uri);
+        let mut rename = params.clone();
+        rename["newName"] = json!("measure");
+        let edits = server.rename(&rename).unwrap();
+        for (uri, edits) in edits["changes"].as_object().unwrap() {
+            let text = &server.workspace.as_ref().unwrap().files[uri].text;
+            for edit in edits.as_array().unwrap() {
+                let start = position_offset(
+                    text,
+                    edit["range"]["start"]["line"].as_u64().unwrap() as u32,
+                    edit["range"]["start"]["character"].as_u64().unwrap() as u32,
+                )
+                .unwrap();
+                let end = position_offset(
+                    text,
+                    edit["range"]["end"]["line"].as_u64().unwrap() as u32,
+                    edit["range"]["end"]["character"].as_u64().unwrap() as u32,
+                )
+                .unwrap();
+                assert_eq!(&text[start..end], "value");
+                assert_eq!(edit["newText"], "measure");
+            }
+        }
+        let trait_rename = server.rename(&json!({ "textDocument": { "uri": library_uri }, "position": offset_position(library, library.find("trait Value").unwrap() + 6), "newName": "Readable" })).unwrap();
+        assert_eq!(
+            trait_rename["changes"][&main_uri].as_array().unwrap().len(),
+            1,
+            "aliases must stay Read"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn related_diagnostics_use_their_own_uri_and_current_utf16_text() {

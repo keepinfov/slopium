@@ -503,6 +503,31 @@ and lowers the package as one semantic unit, then emits only the selected
 owner module for each object invocation. Generated function/type/drop/clone
 symbols use deterministic global names so objects link independently.
 
+Static traits (`D-184`) are collected with module headers. Resolution preserves
+canonical trait/member names through imports and re-exports, records each
+nominal declaration's canonical package owner, and keeps contextual `Self`
+inside signatures and implementation bodies. Coherence includes private
+implementations in all selected modules; import order cannot select a winner.
+Exported required signatures cannot expose private nominal types. The compiler
+uses the supplied graph namespaces, never manifest discovery or network access.
+
+Semantic analysis checks exact method sets/signatures, borrowed receivers,
+package ownership and uniqueness of each concrete trait/type pair. Generic
+bodies carry only their declared capabilities, including when unused. Trait
+member calls and function references retain a receiver type until ordinary
+specialization chooses the concrete method. Ground applications are compared
+through canonical type-instance identities, not encoded-name parsing. Methods
+become ordinary functions owned by their implementation module before MIR;
+there is no runtime dictionary, vtable, new instruction or ABI. Both encoders,
+module-by-object links and freestanding builds therefore use existing call,
+borrow and function-value paths. Traits do not change clone/drop policy.
+
+Source indexing retains the source member's canonical identity even after its
+call becomes an implementation function. Trait qualifiers and member names
+have separate source ranges for navigation and rename; aliases keep their local
+qualifier. Formatter body grouping and Neovim syntax/indent/snippets recognize
+both declarations, and LSP lists and member completion use the same identities.
+
 Object cache keys include the selected module body plus every module
 interface. A body-only change keeps independent objects fresh; an interface
 change invalidates consumers. Generic owner modules additionally include
@@ -516,7 +541,12 @@ including constant references, import bindings and untaken branches (`D-178`).
 Every module's interface contributes to the object key, covering transitive
 constant changes. A `comptime` function's body and lexical imports are also
 interface (`D-179`), covering transitive required calls at unchanged signatures.
-Unrelated ordinary bodies remain excluded. A `deprecated` annotation is interface
+Trait signatures, function bounds, implementation bodies and their lexical
+imports are interface too (`D-184`): changing any can alter a consumer's method
+selection or specialization. These structures exclude source spans. Module
+selection occurs first, so an excluded target implementation contributes neither
+coherence nor cache interface. Unrelated ordinary bodies remain excluded.
+A `deprecated` annotation is interface
 too, because the caller
 is what warns. An `inline` annotation is not, because nothing inlines
 across a module boundary (`D-122`).

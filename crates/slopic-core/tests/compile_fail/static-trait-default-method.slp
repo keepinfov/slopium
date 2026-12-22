@@ -1,0 +1,2 @@
+(trait Value (fn value ((receiver &Self)) -> i64 42))
+(fn main () -> i64 0)

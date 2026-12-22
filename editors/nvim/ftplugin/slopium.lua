@@ -16,7 +16,7 @@ vim.bo.iskeyword = vim.bo.iskeyword .. ",-"
 -- rather than in the indent module because one list is the point: the language
 -- server checks this one against the words the language has.
 vim.bo.lispwords =
-  "fn,test,struct,enum,const,export,take,extern,lambda,let,set,+=,-=,*=,/=,%=,++,--,do,defer,if,match,when,loop,while,unsafe,list,array,push"
+  "fn,test,struct,enum,trait,impl,const,export,take,extern,lambda,let,set,+=,-=,*=,/=,%=,++,--,do,defer,if,match,when,loop,while,unsafe,list,array,push"
 vim.bo.omnifunc = "v:lua.slopium_omnifunc"
 
 vim.b.undo_ftplugin =

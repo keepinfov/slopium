@@ -1,0 +1,14 @@
+(take protocol Value Bump)
+(export Counter)
+
+(struct Counter ((number i64)))
+
+(impl Value Counter
+  (fn value ((receiver &Self)) -> i64
+    (match receiver
+      ((Counter :number number) (clone number|)
+
+(impl Bump Counter
+  (fn bump ((receiver &mut Self)) -> unit
+    (match receiver
+      ((Counter :number number) (set number (+ (clone number) 1|)

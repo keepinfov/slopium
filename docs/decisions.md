@@ -4560,3 +4560,50 @@ precedence over the workspace snapshot. If neither source is available, omit
 that related location rather than publish an invented UTF-16 range; the primary
 message still reports the error. This metadata describes existing compiler
 locations and adds no source-file discovery or network behavior to the compiler.
+
+
+## D-184 — static capabilities select ordinary concrete methods before MIR
+
+Status: approved · 2026-12-22
+
+Supersede `D-088`'s refusal of traits and bounds, not its equality finding.
+The earlier prerequisite debts now have explicit conversions, restricted
+scalar equality and first-class functions. The current library still exposes
+eight printing functions in `std:io` and two in `std:float`, plus four text
+appenders across `core:builder` and `core:float`. Function values can select a
+callback but cannot express a capability implemented once for a user type and
+required by any generic consumer. Add static traits before a separate library
+formatting protocol; the inventory is a surface-area gate, not a performance
+measurement. `D-125`'s format reservation, `D-109`'s future macros, structural
+clone, operator semantics and resource ownership remain unchanged.
+
+A trait contains required prototypes with an explicit first `&Self` or
+`&mut Self` parameter. A concrete `impl` supplies exactly that method set and
+signatures. `Self` is contextual rather than a globally reserved type name.
+Function type parameters may declare conjunctive bounds as `(T : Value Other)`;
+unbounded parameters retain their prior meaning. Check every generic body
+against its declared capabilities, including unused bodies and forwarded calls.
+Calls use the canonical qualified member, with aliases and re-exports preserving
+identity. Expected ordinary `Fn` types may settle a concrete method value;
+no erased generic pointer or implicit conversion/borrow is added.
+
+The implementing package must own the trait or the nominal receiver. A
+primitive or other structural built-in receiver therefore needs the trait's
+owner. Canonical graph namespaces, not import aliases, establish ownership.
+There is one implementation per canonical trait/type pair across all selected
+headers, including private modules; target selection precedes this check.
+Public required signatures cannot expose private nominal types. Ground generic
+applications are concrete receivers; generic implementation parameters, generic
+traits/methods, inheritance, defaults, associated types, overlap, specialization
+and `dyn` remain outside this first scope, not permanent prohibitions. Trait and
+implementation annotation slots are not introduced yet; implementation methods
+accept only `inline`, with target choice belonging to the selected module.
+
+Specialization replaces a trait member by an ordinary function owned by its
+implementation module before MIR. No runtime dictionary, vtable, tags or new
+calling convention is needed on either backend or without a hosted runtime.
+Retain source member identities separately for tooling. Bounds, required
+signatures, implementation bodies and their import bindings enter existing
+module interfaces without spans, so cached objects cannot keep a stale choice.
+Library formatting, generic `std:io` printing and literal formatting are separate
+units; a trait is not serialization or permission to duplicate a resource.

@@ -1,0 +1,3 @@
+(trait Value (fn value ((receiver &Self)) -> i64))
+(fn unused (T) ((receiver &T)) -> i64 (Value:value receiver))
+(fn main () -> i64 0)

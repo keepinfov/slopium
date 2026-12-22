@@ -27,7 +27,7 @@ syntax match slopiumCall "\%((\s*\)\@<=[A-Za-z_.+*/<>=-][A-Za-z0-9_:!.+*/<>=-]*"
 syntax keyword slopiumFunctionKeyword fn nextgroup=slopiumFunction,slopiumReservedWord skipwhite
 syntax keyword slopiumLambdaKeyword lambda
 syntax match slopiumFunction "[A-Za-z_][A-Za-z0-9_-]*" contained
-syntax keyword slopiumTypeKeyword struct enum nextgroup=slopiumTypeName skipwhite
+syntax keyword slopiumTypeKeyword struct enum trait impl nextgroup=slopiumTypeName skipwhite
 syntax match slopiumTypeName "[A-Z][A-Za-z0-9_-]*" contained
 syntax keyword slopiumTestKeyword test
 " An annotation is a list written between a declaration's keyword and its name.

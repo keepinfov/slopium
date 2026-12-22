@@ -1,0 +1,4 @@
+static-trait-bad-receiver.slp:1:14: error[SL0200]: a required method's first parameter must be `&Self` or `&mut Self`
+  |
+ 1 | (trait Value (fn value ((receiver Self)) -> i64))
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

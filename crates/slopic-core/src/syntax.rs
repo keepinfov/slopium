@@ -614,7 +614,8 @@ fn head_line_groups(head: &str, groups: &[Group]) -> Option<usize> {
         .position(|group| matches!(&group.lead().item, Item::Atom(text) if text == "->"));
     match head {
         "fn" | "lambda" => Some(arrow.map_or(groups.len().min(2), |index| index + 1)),
-        "extern" => Some(1),
+        "extern" | "trait" => Some(1),
+        "impl" => Some(2),
         "let" | "set" | "const" | "+=" | "-=" | "*=" | "/=" | "%=" => Some(
             groups
                 .iter()
@@ -739,7 +740,7 @@ fn must_break(entries: &[Entry]) -> bool {
     }
     if !matches!(
         name.as_str(),
-        "fn" | "test" | "when" | "while" | "loop" | "do" | "match" | "enum"
+        "fn" | "test" | "when" | "while" | "loop" | "do" | "match" | "enum" | "trait" | "impl"
     ) {
         return false;
     }
