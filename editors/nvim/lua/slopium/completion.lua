@@ -12,6 +12,8 @@ local kinds = {
 }
 
 local static_items = {
+  { label = "trait", kind = kinds.Snippet, detail = "static capability declaration", insertText = "trait ${1:Name}\n  (fn ${2:method} ((value &Self)) -> ${0:unit})", insertTextFormat = 2 },
+  { label = "impl", kind = kinds.Snippet, detail = "concrete trait implementation", insertText = "impl ${1:Trait} ${2:Type}\n  (fn ${3:method} ((value &Self)) -> ${4:unit}\n    ${0:body})", insertTextFormat = 2 },
   { label = "fn", kind = kinds.Snippet, detail = "function declaration", insertText = "fn ${1:name} ((${2:arg} ${3:i64})) -> ${4:i64}\n  ${0:body}", insertTextFormat = 2 },
   { label = "test", kind = kinds.Snippet, detail = "test declaration", insertText = 'test "${1:name}"\n  ${0:true}', insertTextFormat = 2 },
   { label = "struct", kind = kinds.Snippet, detail = "struct declaration", insertText = "struct ${1:Name} ((${2:field} ${3:i64}))", insertTextFormat = 2 },

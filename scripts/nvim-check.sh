@@ -121,6 +121,42 @@ diff -u "$check_dir/cases.expected" "$check_dir/cases.slp.indented" >/dev/null |
   fail "the indenter disagrees with the layout on a case it is written for"
 echo "nvim-check: the closer, a body and an aligned call indent as written ... ok"
 
+# Trait declarations and concrete implementations are body forms too; treating
+# them as calls aligns every required method under the trait's name instead.
+cat >"$check_dir/traits.slp" <<'SLOPIUM'
+(trait Value
+  (fn value ((receiver &Self)) -> i64))
+
+(impl Value i64
+  (fn value ((receiver &Self)) -> i64
+    (clone receiver)))
+
+(fn read ((T : Value)) ((receiver &T)) -> i64
+  (Value:value receiver))
+SLOPIUM
+cp "$check_dir/traits.slp" "$check_dir/traits.expected"
+reindent "$check_dir/traits.slp"
+diff -u "$check_dir/traits.expected" "$check_dir/traits.slp.indented" >/dev/null ||
+  fail "trait/impl methods do not retain their body indentation"
+cat >"$check_dir/trait-syntax.lua" <<'LUA'
+local ok, err = pcall(function()
+  vim.cmd("syntax on")
+  for _, line in ipairs({ 1, 4 }) do
+    local group = vim.fn.synIDattr(vim.fn.synID(line, 2, 1), "name")
+    assert(group == "slopiumTypeKeyword", "trait/impl lost its syntax group: " .. group)
+  end
+end)
+if not ok then
+  io.stderr:write(tostring(err) .. "\n")
+  vim.cmd("cquit 1")
+end
+vim.cmd("qa!")
+LUA
+timeout 30 nvim --headless -u "$check_dir/init.lua" -S "$check_dir/trait-syntax.lua" \
+  "$check_dir/traits.slp" >"$check_dir/trait-syntax.stdout" 2>"$check_dir/trait-syntax.stderr" ||
+  { cat "$check_dir/trait-syntax.stderr" >&2; fail "trait/impl syntax checks failed"; }
+echo "nvim-check: trait/impl syntax and bounded-function indentation ... ok"
+
 # Completing a documented function has to reach the popup with what hover
 # already shows: the full signature and the `;;` block above the declaration.
 # Both roads there are held against one fixture — the reply a language server

@@ -456,6 +456,10 @@ pub struct Program {
     pub exports: Vec<ExportDecl>,
     pub takes: Vec<TakeDecl>,
     pub functions: Vec<Function>,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<ImplDecl>,
+    /// Canonical declaration owners supplied by package analysis, not import aliases.
+    pub packages: std::collections::HashMap<String, String>,
     pub externs: Vec<ExternDecl>,
     pub tests: Vec<Test>,
     pub structs: Vec<StructDecl>,
@@ -737,9 +741,44 @@ pub struct Function {
     pub name: String,
     pub annotations: Vec<Annotation>,
     pub type_params: Vec<String>,
+    pub bounds: Vec<TypeBound>,
     pub params: Vec<Param>,
     pub return_type: Type,
     pub body: Expr,
+    pub span: Span,
+}
+
+/// One declared capability of a generic parameter.
+#[derive(Clone, Debug, Serialize)]
+pub struct TypeBound {
+    pub parameter: String,
+    pub trait_name: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TraitDecl {
+    pub name: String,
+    pub methods: Vec<MethodDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MethodDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_type: Type,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ImplDecl {
+    pub trait_name: String,
+    pub receiver: Type,
+    pub methods: Vec<Function>,
+    /// Filled by the package resolver; empty for a standalone source.
+    pub package: String,
+    pub module: String,
     pub span: Span,
 }
 
@@ -1075,6 +1114,9 @@ pub fn build_program(file: &str, forms: &[SExpr]) -> CompileResult<Program> {
         exports: Vec::new(),
         takes: Vec::new(),
         functions: Vec::new(),
+        traits: Vec::new(),
+        impls: Vec::new(),
+        packages: std::collections::HashMap::new(),
         externs: Vec::new(),
         tests: Vec::new(),
         structs: Vec::new(),
@@ -1105,6 +1147,16 @@ pub fn build_program(file: &str, forms: &[SExpr]) -> CompileResult<Program> {
             "fn" => {
                 if let Some(function) = builder.function(form.span, items) {
                     program.functions.push(function);
+                }
+            }
+            "trait" => {
+                if let Some(declaration) = builder.trait_decl(form.span, items) {
+                    program.traits.push(declaration);
+                }
+            }
+            "impl" => {
+                if let Some(declaration) = builder.impl_decl(form.span, items) {
+                    program.impls.push(declaration);
                 }
             }
             "extern" => {
@@ -1370,13 +1422,12 @@ impl AstBuilder<'_> {
         let name = self.required_atom(&items[0], "function name")?.to_owned();
         self.check_reserved(&name, items[0].span);
         self.check_form_head(&name, items[0].span);
-        let has_generics = items.len() >= 6
-            && self.type_params_if_present(&items[1]).is_some()
-            && matches!(items[2].kind, SExprKind::List(_));
-        let (type_params, params_index) = if has_generics {
-            (self.type_params(&items[1])?, 2)
+        let has_generics = items.len() >= 6 && matches!(items[2].kind, SExprKind::List(_));
+        let (type_params, bounds, params_index) = if has_generics {
+            let (parameters, bounds) = self.function_type_params(&items[1])?;
+            (parameters, bounds, 2)
         } else {
-            (Vec::new(), 1)
+            (Vec::new(), Vec::new(), 1)
         };
         let params = self.params(&items[params_index])?;
         if atom(&items[params_index + 1]) != Some("->") {
@@ -1392,9 +1443,136 @@ impl AstBuilder<'_> {
             name,
             annotations,
             type_params,
+            bounds,
             params,
             return_type,
             body,
+            span,
+        })
+    }
+
+    fn function_type_params(&mut self, form: &SExpr) -> Option<(Vec<String>, Vec<TypeBound>)> {
+        let items = self.list(form, "generic parameters")?;
+        let mut parameters = Vec::new();
+        let mut bounds = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for item in items {
+            let (name, capabilities) = match &item.kind {
+                SExprKind::Atom(name) => (name.as_str(), &[][..]),
+                SExprKind::List(parts) if parts.len() >= 3 && atom(&parts[1]) == Some(":") => (
+                    self.required_atom(&parts[0], "generic parameter")?,
+                    &parts[2..],
+                ),
+                _ => {
+                    self.error(item.span, "expected a generic name or `(T : Trait ...)`");
+                    return None;
+                }
+            };
+            let name = name.to_owned();
+            self.check_reserved(&name, item.span);
+            if !seen.insert(name.clone()) {
+                self.error(
+                    item.span,
+                    format!("generic parameter `{name}` is declared more than once"),
+                );
+            }
+            parameters.push(name.clone());
+            let mut required = std::collections::HashSet::new();
+            for capability in capabilities {
+                let trait_name = self.required_atom(capability, "trait bound")?.to_owned();
+                if !required.insert(trait_name.clone()) {
+                    self.error(
+                        capability.span,
+                        format!("bound `{trait_name}` is declared more than once"),
+                    );
+                }
+                bounds.push(TypeBound {
+                    parameter: name.clone(),
+                    trait_name,
+                    span: capability.span,
+                });
+            }
+        }
+        Some((parameters, bounds))
+    }
+
+    fn trait_decl(&mut self, span: Span, items: &[SExpr]) -> Option<TraitDecl> {
+        if items.len() < 3 {
+            self.error(
+                span,
+                "trait syntax is `(trait Name (fn method ((value &Self) ...) -> Type) ...)`",
+            );
+            return None;
+        }
+        let name = self.required_atom(&items[1], "trait name")?.to_owned();
+        self.check_reserved(&name, items[1].span);
+        let mut methods = Vec::new();
+        for form in &items[2..] {
+            let signature = self.list(form, "required method")?;
+            if signature.len() != 5 || atom(&signature[0]) != Some("fn") {
+                self.error(form.span, "a required method is `(fn name ((value &Self) ...) -> Type)`, without a body or type parameters");
+                return None;
+            }
+            let mut function = signature.to_vec();
+            function.push(SExpr {
+                kind: SExprKind::List(Vec::new()),
+                span: form.span,
+            });
+            let function = self.function(form.span, &function)?;
+            methods.push(MethodDecl {
+                name: function.name,
+                params: function.params,
+                return_type: function.return_type,
+                span: form.span,
+            });
+        }
+        Some(TraitDecl {
+            name,
+            methods,
+            span,
+        })
+    }
+
+    fn impl_decl(&mut self, span: Span, items: &[SExpr]) -> Option<ImplDecl> {
+        if items.len() < 4 {
+            self.error(
+                span,
+                "implementation syntax is `(impl Trait Type (fn method ... body...) ...)`",
+            );
+            return None;
+        }
+        let trait_name = self
+            .required_atom(&items[1], "implemented trait")?
+            .to_owned();
+        let receiver = self.ty(&items[2])?;
+        let mut methods = Vec::new();
+        for form in &items[3..] {
+            let definition = self.list(form, "method implementation")?;
+            if definition.first().and_then(atom) != Some("fn") {
+                self.error(form.span, "an implementation contains method definitions");
+                return None;
+            }
+            let method = self.function(form.span, definition)?;
+            for annotation in &method.annotations {
+                if annotation.name != "inline" {
+                    self.error(annotation.span, "an implementation method currently accepts only the `inline` annotation; target selection belongs to its module");
+                }
+            }
+            if !method.type_params.is_empty() {
+                self.error(
+                    form.span,
+                    "implementation methods do not have type parameters",
+                );
+                return None;
+            }
+            methods.push(method);
+        }
+        Some(ImplDecl {
+            trait_name,
+            receiver,
+            methods,
+            package: String::new(),
+            module: String::new(),
             span,
         })
     }

@@ -1,0 +1,5 @@
+static-trait-duplicate-impl.slp:3:1: error[SL0452]: trait `Value` is implemented more than once for `i64`
+  |
+ 3 | (impl Value i64 (fn value ((receiver &Self)) -> i64 2))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = label 2:1: previous implementation is here

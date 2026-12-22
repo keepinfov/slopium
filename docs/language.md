@@ -423,14 +423,71 @@ which `match`, constructors and `try` understand before specialization
 typed against the parameter it is passed to, so a value that says nothing about
 a parameter on its own — an empty
 `(list)`, an `(Option:None)` — needs an earlier argument or the expected type
-to have settled it. The language has
-no traits and no bounds, and none are planned for 1.0 (`D-088`). A bound can be
-added later to a parameter that is unconstrained today without invalidating a
-program that already satisfies it, which is why refusing them now costs a
-future version nothing. A type-parameter list may likewise later hold a value
-parameter: every list written today holds only type names, so const generics —
-an `(Array T N)` whose `N` a caller chooses — stay a change no existing
-declaration can collide with.
+to have settled it. A parameter can instead declare the capabilities its body
+needs through static trait bounds (`D-184`), described below. An unbounded
+parameter keeps its existing parametric behavior. Value parameters such as an
+`N` chosen by a caller of `(Array T N)` are not generic parameters yet.
+
+### Static traits and bounds
+
+A trait declares required method signatures; a concrete implementation supplies
+exactly those methods. `Self` means the receiver type inside these declarations,
+not a globally reserved type name. Each required method starts with a borrowed
+receiver, `&Self` or `&mut Self`; the rest of its parameters and its result are
+ordinary types. The usual restrictions on returning or storing borrows remain.
+
+```lisp
+(trait Value
+  (fn value ((receiver &Self)) -> i64))
+
+(impl Value i64
+  (fn value ((receiver &Self)) -> i64
+    (clone receiver)))
+
+(fn read ((T : Value)) ((receiver &T)) -> i64
+  (Value:value receiver))
+
+(fn main () -> i32
+  (let number 42)
+  (as i32 (read &number)))
+```
+
+`(T : Value Other)` requires both traits; `((T : Value Other) U)` mixes a
+bounded parameter with an ordinary one. Bounds belong to functions, not to
+struct or enum parameter lists. Every generic body is checked against its
+written bounds, even if never called. Calling another bounded function needs
+its capabilities too: a later concrete caller cannot supply a capability the
+body did not declare. No implementation is inferred from matching method names.
+
+Methods are qualified, as in `Value:value`; there is no unqualified overload
+search or dot syntax. Export and import the trait itself. For example,
+`(take protocol (Value :as Read))` makes `Read:value` name the same member, and
+a re-export preserves that identity. Implementations need no import of their
+own: selected module headers determine one implementation per canonical
+trait/type pair across the graph, including private modules. An alias cannot
+hide a duplicate or change ownership. The implementing package must own the
+trait or the nominal receiver type; only the trait's package can implement it
+for a primitive or other non-nominal built-in type. A public trait cannot expose
+a private nominal type in its required signatures. Manifest-selected target
+modules participate only when selected, not as alternative implementations
+picked by import order.
+
+Dispatch is static. Specialization selects an ordinary concrete function before
+MIR, on either backend, without dictionaries, vtables, runtime type tags or
+implicit cloning. A method can be an ordinary function value once its receiver
+is inferred, for example
+`(let reader Value:value : (Fn ((& i64)) i64))`. Without an argument or expected
+function type to determine that receiver, the compiler refuses the ambiguity.
+Calls still spell their borrows explicitly; traits add no automatic borrowing,
+conversion or resource duplication and do not change structural `clone` or `=`.
+
+This first scope supports concrete receivers, including ground generic
+applications such as `(Box i64)`. It does not yet support generic implementation
+parameters, generic traits or methods, default methods, inheritance, associated
+types, overlapping implementations or `dyn`. `trait` and `impl` have no
+annotation slot yet; an implementation method accepts `inline`, while target
+selection belongs to its module. Formatting protocols and generic printing are
+separate library additions, not builtins introduced by this mechanism.
 
 Scalar types are `unit`, `bool`, `f64`, and the eight integers `i8`, `i16`,
 `i32`, `i64`, `u8`, `u16`, `u32` and `u64` (`D-107`). Other built-in types are
@@ -465,11 +522,10 @@ integer, or `f64` operands, **or two values of an enum no variant of which
 carries anything** (`D-089`, `D-140`): comparing two `String`s, two structs, two
 enums that carry something, two borrows, or two values of an unconstrained type
 parameter is an error. Text is compared with `core:string:equals`, which
-`std:string` re-exports. Without traits there is no way to give `=` a meaning
-for a type the compiler did not define, and comparing such values by the machine
-word that holds them would answer about identity while looking like it answered
-about contents — which is exactly why a fieldless enum is the exception, since
-its machine word holds the value itself rather than a handle to it.
+`std:string` re-exports. Traits do not overload `=`: comparing an arbitrary
+aggregate by its machine word would answer about identity while looking like
+contents. A fieldless enum is the exception because its word holds the value
+itself rather than a handle to it. A user protocol uses its qualified method.
 
 `(- x)` with one operand is negation, and it traps on the smallest integer for
 the reason `(- 0 x)` does. It is refused outright on an unsigned type, where
@@ -1331,8 +1387,8 @@ it.
 
 `map-fold` is the only way to walk a map, and its accumulator comes from the
 caller — `(map-fold m start step)` with `step` a `(Fn (A &K &V) A)`.
-There is no `keys` and no iterator: an iterator is a lazy sequence, which is a
-closure plus a protocol, and the protocol is a trait (`D-088`).
+There is no `keys` or iterator API yet. Static traits (`D-184`) supply explicit
+capabilities, not an iterator protocol or a new borrowing/resource model.
 
 `std:set` is the same machine with the value left out: `set-of`, `set-add`,
 `set-holds`, `set-discard`, `set-count` and `set-each`, with `set-add` and
@@ -1393,13 +1449,11 @@ Slopium over `print-i64` and `println-i64`, with `(if flag 1 0)` the whole of
 what either adds, so a bool's printed form is an integer's printed form, and
 a program that wants the word on the page writes the string:
 `(println &"true")`.
-There are no traits and none are planned (`D-088`), so one name cannot print
-every printable type (`D-078`); the widths are separate functions, and their
-bodies are Slopium over `from-i64`. There is no `println-i32` and there will
-not be one: an `i32` reaches `println-i64` as `(println-i64 (as i64 value))`,
-which is the debt `D-086` named and `D-090` paid. `println-f64` is in
-`std:float` for the size reason above, not because it is a different kind of
-thing.
+These library functions are still concrete (`D-078`): the static trait
+mechanism (`D-184`) does not itself change their signatures or add a formatting
+protocol. An `i32` reaches `println-i64` as `(println-i64 (as i64 value))`.
+`println-f64` remains in `std:float` for the size reason above, not because it
+is a different kind of thing.
 
 `std:fs` reads and writes whole files: `read`, `write`, `exists` and `delete`,
 each taking a path, returning `(Result T Error)` where `Error` carries an

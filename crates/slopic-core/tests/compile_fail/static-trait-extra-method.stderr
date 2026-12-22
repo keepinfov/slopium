@@ -1,0 +1,4 @@
+static-trait-extra-method.slp:2:57: error[SL0200]: trait `Value` has no method `extra`
+  |
+ 2 | (impl Value i64 (fn value ((receiver &Self)) -> i64 42) (fn extra ((receiver &Self)) -> i64 0))
+  |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

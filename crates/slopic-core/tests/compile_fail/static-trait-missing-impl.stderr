@@ -1,0 +1,5 @@
+static-trait-missing-impl.slp:2:20: error[SL0452]: type `i64` does not satisfy trait `Value`
+  |
+ 2 | (fn main () -> i64 (Value:value &42))
+  |                    ^^^^^^^^^^^^^^^^^
+  = label 1:14: required capability declared here

@@ -1602,6 +1602,8 @@ fn module_interface(file: &str, source: &str) -> Result<(String, bool), String> 
         interface.push_str(&interface_annotations(&function.annotations));
         interface.push('|');
         interface.push_str(&function.type_params.join(","));
+        interface.push_str("|bounds|");
+        interface.push_str(&interface_json(&function.bounds));
         for parameter in &function.params {
             interface.push('|');
             interface.push_str(&parameter.name);
@@ -1624,6 +1626,24 @@ fn module_interface(file: &str, source: &str) -> Result<(String, bool), String> 
     // An extern is callable from another module, so its signature is interface
     // in exactly the way a `fn`'s is — and the C symbol belongs here too, since
     // changing it changes what every caller's object asks the linker for.
+    if !program.traits.is_empty()
+        || !program.impls.is_empty()
+        || program
+            .functions
+            .iter()
+            .any(|function| !function.bounds.is_empty())
+    {
+        // Implementation selection is graph-wide, even when its module has no
+        // imported values. Preserve imports and selected method bodies in the
+        // interface so a consumer never reuses a stale specialization.
+        interface.push_str("traits|");
+        interface.push_str(&interface_json(&program.traits));
+        interface.push_str("|impls|");
+        interface.push_str(&interface_json(&program.impls));
+        interface.push_str("|imports|");
+        interface.push_str(&interface_json(&program.takes));
+        interface.push('\n');
+    }
     for declaration in &program.externs {
         interface.push_str("extern|");
         interface.push_str(&declaration.name);
@@ -3765,6 +3785,41 @@ mod tests {
         assert_eq!(fs::read_to_string(&source_path).unwrap(), orphan);
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn trait_interfaces_track_bounds_implementations_and_imports_not_positions() {
+        let interface = |source: &str| module_interface("traits.slp", source).unwrap().0;
+        let protocol = "(trait Read (fn read ((value &Self)) -> i64))";
+        assert_eq!(
+            interface(protocol),
+            interface(&format!("; moved\n{protocol}"))
+        );
+        assert_ne!(
+            interface(protocol),
+            interface("(trait Read (fn read ((value &mut Self)) -> i64))")
+        );
+        assert_ne!(
+            interface("(fn f (T) ((value &T)) -> i64 0)"),
+            interface("(fn f ((T : Read)) ((value &T)) -> i64 0)")
+        );
+        let implementation = "(impl Read i64 (fn read ((value &Self)) -> i64 1))";
+        assert_eq!(
+            interface(implementation),
+            interface(&format!("; moved\n{implementation}"))
+        );
+        assert_ne!(
+            interface(implementation),
+            interface("(impl Read i64 (fn read ((value &Self)) -> i64 2))")
+        );
+        assert_ne!(
+            interface(implementation),
+            interface("(impl Read u64 (fn read ((value &Self)) -> i64 1))")
+        );
+        assert_ne!(
+            interface(&format!("(take first Read) {implementation}")),
+            interface(&format!("(take second Read) {implementation}"))
+        );
     }
 
     #[test]

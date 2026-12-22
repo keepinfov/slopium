@@ -149,11 +149,17 @@ cat > "$work/program.slp" <<'SLP'
   (let mapped (list-map (list 1 2 3) twice))
   (if (= (list-fold mapped 0 digit) 246) 42 0))
 
+(trait Value (fn value ((receiver &Self)) -> i64))
+(impl Value i64 (fn value ((receiver &Self)) -> i64 (clone receiver)))
+(fn trait-answer ((T : Value)) ((receiver &T)) -> i64
+  (Value:value receiver))
+
 (fn main () -> i64
   ; `core:panic` is `core` because the failure path is (`D-080`), and the way
   ; to prove that here is to link it: the assertion holds, so nothing fires,
   ; and `nm -u` above still sees no fifth undefined symbol (`D-130`).
   (assert (> (len (& "check")) 0) (& "a literal has bytes"))
+  (assert (= (trait-answer &42) 42) &"static dispatch needs no hosted runtime")
   (let mut values (list 3 4))
   (push (&mut values) 35)
   (let total (+ (get (& values) 0) (+ (get (& values) 1) (get (& values) 2))))
@@ -258,7 +264,15 @@ _Noreturn void sl_rt_panic(const char *message) {
     sys_exit(101);
 }
 
+#if defined(__x86_64__)
+/* The kernel enters with a 16-byte aligned stack, not a C call's return
+ * address. Align before the first call instead of trusting a C prologue. */
+__asm__(".text\n.globl _start\n_start:\n"
+        "andq $-16, %rsp\ncall sl_test_entry\nud2\n");
+_Noreturn __attribute__((used)) static void sl_test_entry(void) {
+#else
 _Noreturn void _start(void) {
+#endif
     sys_exit(ANSWER_SYMBOL() == 42 ? 0 : 1);
 }
 FREESTANDING

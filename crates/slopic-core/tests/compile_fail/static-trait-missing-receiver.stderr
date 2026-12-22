@@ -1,0 +1,15 @@
+static-trait-missing-receiver.slp:2:20: error[SL0200]: `Value:value` expects 1 arguments, found 0
+  |
+ 2 | (fn main () -> i64 (Value:value) 0)
+  |                    ^^^^^^^^^^^^^
+
+static-trait-missing-receiver.slp:2:20: error[SL0200]: `Value:value` expects 1 arguments, found 0
+  |
+ 2 | (fn main () -> i64 (Value:value) 0)
+  |                    ^^^^^^^^^^^^^
+
+static-trait-missing-receiver.slp:2:20: error[SL0452]: cannot infer receiver type for trait method `Value:value`
+  |
+ 2 | (fn main () -> i64 (Value:value) 0)
+  |                    ^^^^^^^^^^^^^
+  = help: write the type after the value — `(let name value : Type)` — or pass an argument that mentions it

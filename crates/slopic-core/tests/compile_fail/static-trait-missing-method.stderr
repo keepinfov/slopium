@@ -1,0 +1,5 @@
+static-trait-missing-method.slp:2:1: error[SL0200]: implementation of `Value` is missing method `other`
+  |
+ 2 | (impl Value i64 (fn value ((receiver &Self)) -> i64 42))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = label 1:51: required method declared here

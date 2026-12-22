@@ -1,0 +1,6 @@
+static-trait-unbounded.slp:2:39: error[SL0452]: type `T` does not satisfy trait `Value`
+  |
+ 2 | (fn unused (T) ((receiver &T)) -> i64 (Value:value receiver))
+  |                                       ^^^^^^^^^^^^^^^^^^^^^^
+  = label 1:14: required capability declared here
+  = help: declare the required trait bound on the generic parameter; concrete callers cannot supply an undeclared capability

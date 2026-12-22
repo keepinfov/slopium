@@ -59,6 +59,7 @@ pub enum DeclarationKind {
     Enum,
     Extern,
     Const,
+    Trait,
 }
 
 #[derive(Clone, Debug)]
@@ -222,11 +223,21 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
             unit,
             module_indices: &module_indices,
             exports: &exports,
+            contextual_self: false,
         };
         let mut program = unit.program.clone();
         resolver.rewrite_program(&mut program, &mut diagnostics);
         unit.program = program;
     }
+    if !diagnostics.is_empty() {
+        return PackageAnalysis {
+            diagnostics,
+            program: None,
+            modules: summaries(&units, &exports),
+        };
+    }
+
+    validate_trait_visibility(&units, &exports, &mut diagnostics);
     if !diagnostics.is_empty() {
         return PackageAnalysis {
             diagnostics,
@@ -245,6 +256,9 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
         exports: Vec::new(),
         takes: Vec::new(),
         functions: Vec::new(),
+        traits: Vec::new(),
+        impls: Vec::new(),
+        packages: HashMap::new(),
         externs: Vec::new(),
         tests: Vec::new(),
         structs: Vec::new(),
@@ -255,6 +269,14 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
     for (unit, source) in units.iter_mut().zip(&input.files) {
         merged.omitted.append(&mut unit.program.omitted);
         merged.functions.append(&mut unit.program.functions);
+        merged.traits.append(&mut unit.program.traits);
+        merged.impls.append(&mut unit.program.impls);
+        for declaration in unit.declarations.values() {
+            merged.packages.insert(
+                declaration.canonical.clone(),
+                unit.namespace.clone().unwrap_or_default(),
+            );
+        }
         merged.externs.append(&mut unit.program.externs);
         // A dependency's tests belong to the dependency. Collecting them here
         // would run another package's suite from this one's binary, and — since
@@ -305,6 +327,88 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
             program: None,
             modules: summaries(&units, &exports),
         },
+    }
+}
+
+fn validate_trait_visibility(
+    units: &[ModuleUnit],
+    exports: &[HashMap<String, String>],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    fn named_types<'a>(ty: &'a Type, output: &mut Vec<&'a str>) {
+        match ty {
+            Type::Named(name) => output.push(name),
+            Type::Apply { name, args } => {
+                output.push(name);
+                for argument in args {
+                    named_types(argument, output);
+                }
+            }
+            Type::List(inner) | Type::Slice(inner) | Type::Ptr(inner) | Type::Ref { inner, .. } => {
+                named_types(inner, output)
+            }
+            Type::Array { element, .. } => named_types(element, output),
+            Type::Fn { params, result } => {
+                for param in params {
+                    named_types(param, output);
+                }
+                named_types(result, output);
+            }
+            _ => {}
+        }
+    }
+    let public = exports
+        .iter()
+        .flat_map(|exports| exports.values())
+        .collect::<HashSet<_>>();
+    let nominal = units
+        .iter()
+        .flat_map(|unit| unit.declarations.values())
+        .filter(|declaration| {
+            matches!(
+                declaration.kind,
+                DeclarationKind::Struct | DeclarationKind::Enum
+            )
+        })
+        .map(|declaration| declaration.canonical.as_str())
+        .collect::<HashSet<_>>();
+    for unit in units {
+        for declaration in &unit.program.traits {
+            if !public.contains(&declaration.name) {
+                continue;
+            }
+            for method in &declaration.methods {
+                for (ty, span) in method
+                    .params
+                    .iter()
+                    .map(|param| (&param.ty, param.span))
+                    .chain([(&method.return_type, method.span)])
+                {
+                    let mut referenced = Vec::new();
+                    named_types(ty, &mut referenced);
+                    referenced.sort_unstable();
+                    referenced.dedup();
+                    for name in referenced {
+                        if nominal.contains(name)
+                            && !public.iter().any(|canonical| canonical.as_str() == name)
+                        {
+                            diagnostics.push(
+                                Diagnostic::error(
+                                    codes::MODULE,
+                                    &unit.path,
+                                    span,
+                                    format!(
+                                        "public trait `{}` exposes private type `{name}`",
+                                        declaration.name
+                                    ),
+                                )
+                                .with_help("export the required type or keep the trait private"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -431,6 +535,12 @@ fn collect_declarations(
                     .consts
                     .iter()
                     .map(|item| (&item.name, DeclarationKind::Const, item.span)),
+            )
+            .chain(
+                unit.program
+                    .traits
+                    .iter()
+                    .map(|item| (&item.name, DeclarationKind::Trait, item.span)),
             )
         {
             // A builtin name is never rewritten to a canonical one, so a call
@@ -723,6 +833,7 @@ struct Resolver<'a> {
     unit: &'a ModuleUnit,
     module_indices: &'a HashMap<String, usize>,
     exports: &'a [HashMap<String, String>],
+    contextual_self: bool,
 }
 
 impl Resolver<'_> {
@@ -730,11 +841,47 @@ impl Resolver<'_> {
         for function in &mut program.functions {
             let original = function.name.clone();
             function.name = self.unit.declarations[&original].canonical.clone();
+            for bound in &mut function.bounds {
+                bound.trait_name = self.resolve(&bound.trait_name, bound.span, diagnostics);
+            }
             for parameter in &mut function.params {
                 self.rewrite_type(&mut parameter.ty, parameter.span, diagnostics);
             }
             self.rewrite_type(&mut function.return_type, function.span, diagnostics);
             self.rewrite_expr(&mut function.body, diagnostics);
+        }
+        let context = Resolver {
+            unit: self.unit,
+            module_indices: self.module_indices,
+            exports: self.exports,
+            contextual_self: true,
+        };
+        for declaration in &mut program.traits {
+            declaration.name = self.unit.declarations[&declaration.name].canonical.clone();
+            for method in &mut declaration.methods {
+                for parameter in &mut method.params {
+                    context.rewrite_type(&mut parameter.ty, parameter.span, diagnostics);
+                }
+                context.rewrite_type(&mut method.return_type, method.span, diagnostics);
+            }
+        }
+        for implementation in &mut program.impls {
+            implementation.package = self.unit.namespace.clone().unwrap_or_default();
+            implementation.module = self.unit.module.clone();
+            implementation.trait_name =
+                self.resolve(&implementation.trait_name, implementation.span, diagnostics);
+            self.rewrite_type(
+                &mut implementation.receiver,
+                implementation.span,
+                diagnostics,
+            );
+            for method in &mut implementation.methods {
+                for parameter in &mut method.params {
+                    context.rewrite_type(&mut parameter.ty, parameter.span, diagnostics);
+                }
+                context.rewrite_type(&mut method.return_type, method.span, diagnostics);
+                context.rewrite_expr(&mut method.body, diagnostics);
+            }
         }
         for declaration in &mut program.externs {
             let original = declaration.name.clone();
@@ -951,6 +1098,9 @@ impl Resolver<'_> {
     }
 
     fn resolve(&self, name: &str, span: Span, diagnostics: &mut Vec<Diagnostic>) -> String {
+        if self.contextual_self && (name == "Self" || name.starts_with("Self:")) {
+            return name.to_owned();
+        }
         if name.contains("::") {
             diagnostics.push(
                 Diagnostic::error(
@@ -1170,6 +1320,25 @@ fn collect_qualified_names<'a>(program: &'a Program, output: &mut Vec<&'a str>) 
                 expr(body, output);
             }
             _ => {}
+        }
+    }
+    for declaration in &program.traits {
+        for method in &declaration.methods {
+            for parameter in &method.params {
+                ty(&parameter.ty, output);
+            }
+            ty(&method.return_type, output);
+        }
+    }
+    for implementation in &program.impls {
+        output.push(&implementation.trait_name);
+        ty(&implementation.receiver, output);
+        for method in &implementation.methods {
+            for parameter in &method.params {
+                ty(&parameter.ty, output);
+            }
+            ty(&method.return_type, output);
+            expr(&method.body, output);
         }
     }
     for function in &program.functions {
@@ -1398,7 +1567,35 @@ fn shift_program(program: &mut Program, base: usize) {
             _ => {}
         }
     }
+    fn shift_function(function: &mut ast::Function, base: usize) {
+        shift_span(&mut function.span, base);
+        for bound in &mut function.bounds {
+            shift_span(&mut bound.span, base);
+        }
+        for parameter in &mut function.params {
+            shift_span(&mut parameter.span, base);
+        }
+        shift_expr(&mut function.body, base);
+    }
+    for declaration in &mut program.traits {
+        shift_span(&mut declaration.span, base);
+        for method in &mut declaration.methods {
+            shift_span(&mut method.span, base);
+            for parameter in &mut method.params {
+                shift_span(&mut parameter.span, base);
+            }
+        }
+    }
+    for implementation in &mut program.impls {
+        shift_span(&mut implementation.span, base);
+        for method in &mut implementation.methods {
+            shift_function(method, base);
+        }
+    }
     for function in &mut program.functions {
+        for bound in &mut function.bounds {
+            shift_span(&mut bound.span, base);
+        }
         shift_span(&mut function.span, base);
         for parameter in &mut function.params {
             shift_span(&mut parameter.span, base);

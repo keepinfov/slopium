@@ -1,0 +1,4 @@
+static-trait-unknown-bound.slp:1:18: error[SL0452]: unknown trait `Missing`
+  |
+ 1 | (fn unused ((T : Missing)) ((receiver &T)) -> i64 0)
+  |                  ^^^^^^^

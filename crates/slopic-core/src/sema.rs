@@ -7,6 +7,9 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 
+#[path = "sema_traits.rs"]
+mod traits;
+
 pub type BindingId = u32;
 
 #[derive(Clone, Debug, Serialize)]
@@ -320,6 +323,7 @@ pub struct TPatternBinding {
 #[derive(Clone, Debug)]
 struct Signature {
     type_params: Vec<String>,
+    bounds: Vec<crate::ast::TypeBound>,
     params: Vec<Type>,
     result: Type,
     /// Whether this name is an `extern` rather than a `fn`.
@@ -660,14 +664,15 @@ pub fn analyze_with_options(
     module_functions: &ModuleFunctions,
     warnings: &mut Vec<Diagnostic>,
 ) -> CompileResult<TypedProgram> {
-    Analyzer::new(
+    let mut analyzer = Analyzer::new(
         file,
         program,
         language_items,
         validate_entry_point,
         module_functions,
-    )
-    .analyze(program, warnings)
+    );
+    let implementations = analyzer.prepare_traits(program);
+    analyzer.analyze(program, &implementations, warnings)
 }
 
 struct Analyzer<'a> {
@@ -693,6 +698,10 @@ struct Analyzer<'a> {
     declared_types: HashSet<String>,
     type_arities: HashMap<String, usize>,
     active_type_params: HashSet<String>,
+    active_bounds: HashSet<(String, String)>,
+    trait_names: HashSet<String>,
+    trait_impls: HashMap<(String, Type), Span>,
+    trait_dispatch: HashMap<(String, Type), String>,
     /// How many argument lists are being typed around the expression in hand.
     ///
     /// A temporary may be borrowed where a call takes it and nowhere else
@@ -923,6 +932,14 @@ impl<'a> Analyzer<'a> {
             declared_types,
             type_arities,
             active_type_params: HashSet::new(),
+            active_bounds: HashSet::new(),
+            trait_names: program
+                .traits
+                .iter()
+                .map(|item| item.name.clone())
+                .collect(),
+            trait_impls: HashMap::new(),
+            trait_dispatch: HashMap::new(),
             argument_depth: 0,
             statement: false,
             constant_context: false,
@@ -1077,13 +1094,14 @@ impl<'a> Analyzer<'a> {
     fn analyze(
         mut self,
         program: &Program,
+        implementations: &[Function],
         warnings: &mut Vec<Diagnostic>,
     ) -> CompileResult<TypedProgram> {
-        self.collect_signatures(program);
+        self.collect_signatures(program, implementations);
         let Some(mut required_functions) = self.collect_consts(program) else {
             return Err(self.diagnostics);
         };
-        self.validate_declarations(program);
+        self.validate_declarations(program, implementations);
         // Ordinary aggregates need the same concrete field identities as
         // function signatures before constructors and patterns compare them.
         for declaration in &program.structs {
@@ -1122,7 +1140,7 @@ impl<'a> Analyzer<'a> {
             }
         }
         let mut functions = Vec::new();
-        for function in &program.functions {
+        for function in program.functions.iter().chain(implementations) {
             if let Some(typed) = required_functions
                 .remove(&function.name)
                 .or_else(|| self.function(function))
@@ -1131,6 +1149,8 @@ impl<'a> Analyzer<'a> {
             }
         }
         let mut tests = Vec::new();
+        self.active_type_params.clear();
+        self.active_bounds.clear();
         for test in &program.tests {
             self.current_module = module_of(&test.name);
             self.env = Environment::default();
@@ -1150,7 +1170,12 @@ impl<'a> Analyzer<'a> {
             });
         }
 
-        let mut functions = match monomorphize_functions(functions, &mut tests) {
+        let mut functions = match monomorphize_functions(
+            functions,
+            &mut tests,
+            &self.trait_dispatch,
+            self.instances(),
+        ) {
             Ok(functions) => functions,
             Err(message) => {
                 self.error_with_code(codes::GENERIC, Span::default(), message);
@@ -1247,8 +1272,8 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    fn collect_signatures(&mut self, program: &Program) {
-        for function in &program.functions {
+    fn collect_signatures(&mut self, program: &Program, implementations: &[Function]) {
+        for function in program.functions.iter().chain(implementations) {
             if self.signatures.contains_key(&function.name) {
                 self.error(
                     function.span,
@@ -1267,6 +1292,7 @@ impl<'a> Analyzer<'a> {
                 function.name.clone(),
                 Signature {
                     type_params: function.type_params.clone(),
+                    bounds: function.bounds.clone(),
                     params,
                     result,
                     is_extern: false,
@@ -1298,6 +1324,7 @@ impl<'a> Analyzer<'a> {
                 declaration.name.clone(),
                 Signature {
                     type_params: Vec::new(),
+                    bounds: Vec::new(),
                     params,
                     result,
                     is_extern: true,
@@ -1326,7 +1353,7 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    fn validate_declarations(&mut self, program: &Program) {
+    fn validate_declarations(&mut self, program: &Program, implementations: &[Function]) {
         let mut names = HashSet::new();
         for decl in &program.structs {
             self.active_type_params = decl.type_params.iter().cloned().collect();
@@ -1357,8 +1384,17 @@ impl<'a> Analyzer<'a> {
                 self.validate_fields(&variant.fields);
             }
         }
-        for function in &program.functions {
+        for function in program.functions.iter().chain(implementations) {
             self.active_type_params = function.type_params.iter().cloned().collect();
+            for bound in &function.bounds {
+                if !self.trait_names.contains(&bound.trait_name) {
+                    self.error_with_code(
+                        codes::GENERIC,
+                        bound.span,
+                        format!("unknown trait `{}`", bound.trait_name),
+                    );
+                }
+            }
             for param in &function.params {
                 self.validate_type(&param.ty, param.span);
             }
@@ -1651,6 +1687,11 @@ impl<'a> Analyzer<'a> {
     fn function(&mut self, function: &Function) -> Option<TypedFunction> {
         self.current_module = module_of(&function.name);
         self.active_type_params = function.type_params.iter().cloned().collect();
+        self.active_bounds = function
+            .bounds
+            .iter()
+            .map(|bound| (bound.parameter.clone(), bound.trait_name.clone()))
+            .collect();
         self.env = Environment::default();
         self.env.push();
         let mut params = Vec::new();
@@ -2204,12 +2245,17 @@ impl<'a> Analyzer<'a> {
                     self.error_with_code(
                         codes::GENERIC,
                         expr.span,
-                        format!("cannot infer generic parameter `{parameter}` for `{written}`"),
+                        if parameter == traits::SELF_PARAMETER {
+                            format!("cannot infer receiver type for trait method `{written}`; write an expected `Fn` type")
+                        } else {
+                            format!("cannot infer generic parameter `{parameter}` for `{written}`")
+                        },
                     );
                     return self.typed(expr, Type::Unit, TExprKind::Unit);
                 }
             }
         }
+        let bounds_hold = self.check_bounds(&signature, &substitutions, expr.span);
         let ty = Type::Fn {
             params: signature
                 .params
@@ -2219,6 +2265,9 @@ impl<'a> Analyzer<'a> {
             result: Box::new(substitute_type(&signature.result, &substitutions)),
         };
         let ty = self.normalize_type(&ty, expr.span);
+        if !bounds_hold {
+            return self.typed(expr, ty, TExprKind::Unit);
+        }
         self.typed(
             expr,
             ty,
@@ -4230,7 +4279,11 @@ impl<'a> Analyzer<'a> {
                         codes::GENERIC,
                         self.file,
                         expr.span,
-                        format!("cannot infer generic parameter `{parameter}` for `{callee}`"),
+                        if parameter == traits::SELF_PARAMETER {
+                            format!("cannot infer receiver type for trait method `{callee}`")
+                        } else {
+                            format!("cannot infer generic parameter `{parameter}` for `{callee}`")
+                        },
                     )
                     .with_help(
                         "write the type after the value — `(let name value : Type)` — or pass \
@@ -4240,6 +4293,7 @@ impl<'a> Analyzer<'a> {
                 type_args.push(Type::Unit);
             }
         }
+        let bounds_hold = self.check_bounds(signature, &substitutions, expr.span);
         // Substitution answers what the result is; normalization answers what
         // it is *called*. A generic function returning `(Box T)` substitutes to
         // `(Box i64)`, and every type written down at a concrete call site has
@@ -4250,6 +4304,11 @@ impl<'a> Analyzer<'a> {
         // `specialize_expr` needs it to do.
         let result = substitute_type(&signature.result, &substitutions);
         let result = self.normalize_type(&result, expr.span);
+        // Failed obligations must not enqueue a non-existent method template
+        // and turn an actionable source error into a spanless internal one.
+        if !bounds_hold {
+            return self.typed(expr, result, TExprKind::Unit);
+        }
         self.typed(
             expr,
             result,
@@ -6499,6 +6558,8 @@ pub(crate) fn generic_instance_name(callee: &str, arguments: &[Type]) -> String 
 fn monomorphize_functions(
     functions: Vec<TypedFunction>,
     tests: &mut [TypedTest],
+    dispatch: &HashMap<(String, Type), String>,
+    instances: Instances<'_>,
 ) -> Result<Vec<TypedFunction>, String> {
     let templates = functions
         .iter()
@@ -6511,10 +6572,22 @@ fn monomorphize_functions(
         .collect::<Vec<_>>();
     let mut queue = VecDeque::<(String, Vec<Type>)>::new();
     for function in &mut output {
-        specialize_expr(&mut function.body, &HashMap::new(), &mut queue);
+        specialize_expr(
+            &mut function.body,
+            &HashMap::new(),
+            &mut queue,
+            dispatch,
+            instances,
+        );
     }
     for test in tests {
-        specialize_expr(&mut test.body, &HashMap::new(), &mut queue);
+        specialize_expr(
+            &mut test.body,
+            &HashMap::new(),
+            &mut queue,
+            dispatch,
+            instances,
+        );
     }
 
     let mut generated = HashSet::<(String, Vec<Type>)>::new();
@@ -6550,7 +6623,13 @@ fn monomorphize_functions(
             parameter.ty = substitute_type(&parameter.ty, &substitutions);
         }
         instance.return_type = substitute_type(&instance.return_type, &substitutions);
-        specialize_expr(&mut instance.body, &substitutions, &mut queue);
+        specialize_expr(
+            &mut instance.body,
+            &substitutions,
+            &mut queue,
+            dispatch,
+            instances,
+        );
         output.push(instance);
     }
     Ok(output)
@@ -6560,40 +6639,44 @@ fn specialize_expr(
     expression: &mut TExpr,
     substitutions: &HashMap<String, Type>,
     queue: &mut VecDeque<(String, Vec<Type>)>,
+    dispatch: &HashMap<(String, Type), String>,
+    instances: Instances<'_>,
 ) {
     expression.ty = substitute_type(&expression.ty, substitutions);
     match &mut expression.kind {
         TExprKind::Let { value, .. } | TExprKind::Set { value, .. } => {
-            specialize_expr(value, substitutions, queue);
+            specialize_expr(value, substitutions, queue, dispatch, instances);
         }
         TExprKind::Do(items) => {
             for item in items {
-                specialize_expr(item, substitutions, queue);
+                specialize_expr(item, substitutions, queue, dispatch, instances);
             }
         }
-        TExprKind::Defer(body) => specialize_expr(body, substitutions, queue),
+        TExprKind::Defer(body) => specialize_expr(body, substitutions, queue, dispatch, instances),
         TExprKind::If {
             condition,
             then_expr,
             else_expr,
         } => {
-            specialize_expr(condition, substitutions, queue);
-            specialize_expr(then_expr, substitutions, queue);
-            specialize_expr(else_expr, substitutions, queue);
+            specialize_expr(condition, substitutions, queue, dispatch, instances);
+            specialize_expr(then_expr, substitutions, queue, dispatch, instances);
+            specialize_expr(else_expr, substitutions, queue, dispatch, instances);
         }
-        TExprKind::Loop { body } => specialize_expr(body, substitutions, queue),
+        TExprKind::Loop { body } => {
+            specialize_expr(body, substitutions, queue, dispatch, instances)
+        }
         TExprKind::While { condition, body } => {
-            specialize_expr(condition, substitutions, queue);
-            specialize_expr(body, substitutions, queue);
+            specialize_expr(condition, substitutions, queue, dispatch, instances);
+            specialize_expr(body, substitutions, queue, dispatch, instances);
         }
         TExprKind::Match { value, arms } => {
-            specialize_expr(value, substitutions, queue);
+            specialize_expr(value, substitutions, queue, dispatch, instances);
             for arm in arms {
                 specialize_pattern(&mut arm.pattern, substitutions);
                 if let Some(guard) = &mut arm.guard {
-                    specialize_expr(guard, substitutions, queue);
+                    specialize_expr(guard, substitutions, queue, dispatch, instances);
                 }
-                specialize_expr(&mut arm.body, substitutions, queue);
+                specialize_expr(&mut arm.body, substitutions, queue, dispatch, instances);
             }
         }
         TExprKind::Call { args, .. }
@@ -6601,7 +6684,7 @@ fn specialize_expr(
         | TExprKind::StructInit { fields: args, .. }
         | TExprKind::EnumInit { fields: args, .. } => {
             for argument in args {
-                specialize_expr(argument, substitutions, queue);
+                specialize_expr(argument, substitutions, queue, dispatch, instances);
             }
         }
         // A generic function taken as a value: this is the only path to the
@@ -6622,19 +6705,27 @@ fn specialize_expr(
                 param.ty = substitute_type(&param.ty, substitutions);
             }
             *result = substitute_type(result, substitutions);
-            specialize_expr(body, substitutions, queue);
+            specialize_expr(body, substitutions, queue, dispatch, instances);
         }
         // Nothing to specialize: the node exists only for a concrete function.
         TExprKind::FnPointer { .. } => {}
-        TExprKind::BorrowTemporary { value } => specialize_expr(value, substitutions, queue),
+        TExprKind::BorrowTemporary { value } => {
+            specialize_expr(value, substitutions, queue, dispatch, instances)
+        }
         TExprKind::FnRef { name, type_args } => {
             if !type_args.is_empty() {
                 let concrete = type_args
                     .iter()
                     .map(|argument| substitute_type(argument, substitutions))
                     .collect::<Vec<_>>();
-                queue.push_back((name.clone(), concrete.clone()));
-                *name = generic_instance_name(name, &concrete);
+                if let Some(selected) =
+                    traits::selected_method(name, &concrete, dispatch, instances)
+                {
+                    *name = selected.to_owned();
+                } else {
+                    queue.push_back((name.clone(), concrete.clone()));
+                    *name = generic_instance_name(name, &concrete);
+                }
                 type_args.clear();
             }
         }
@@ -6644,20 +6735,28 @@ fn specialize_expr(
             args,
         } => {
             for argument in args.iter_mut() {
-                specialize_expr(argument, substitutions, queue);
+                specialize_expr(argument, substitutions, queue, dispatch, instances);
             }
             let concrete = type_args
                 .iter()
                 .map(|argument| substitute_type(argument, substitutions))
                 .collect::<Vec<_>>();
-            queue.push_back((callee.clone(), concrete.clone()));
+            let selected = match traits::selected_method(callee, &concrete, dispatch, instances) {
+                Some(selected) => selected.to_owned(),
+                None => {
+                    queue.push_back((callee.clone(), concrete.clone()));
+                    generic_instance_name(callee, &concrete)
+                }
+            };
             let ordinary_args = std::mem::take(args);
             expression.kind = TExprKind::Call {
-                callee: generic_instance_name(callee, &concrete),
+                callee: selected,
                 args: ordinary_args,
             };
         }
-        TExprKind::Convert { value } => specialize_expr(value, substitutions, queue),
+        TExprKind::Convert { value } => {
+            specialize_expr(value, substitutions, queue, dispatch, instances)
+        }
         TExprKind::Try {
             value,
             ok_type,
@@ -6665,18 +6764,22 @@ fn specialize_expr(
             return_type,
             ..
         } => {
-            specialize_expr(value, substitutions, queue);
+            specialize_expr(value, substitutions, queue, dispatch, instances);
             *ok_type = substitute_type(ok_type, substitutions);
             *err_type = substitute_type(err_type, substitutions);
             *return_type = substitute_type(return_type, substitutions);
         }
         TExprKind::Break(value) => {
             if let Some(value) = value {
-                specialize_expr(value, substitutions, queue);
+                specialize_expr(value, substitutions, queue, dispatch, instances);
             }
         }
-        TExprKind::Return(value) => specialize_expr(value, substitutions, queue),
-        TExprKind::Const { value, .. } => specialize_expr(value, substitutions, queue),
+        TExprKind::Return(value) => {
+            specialize_expr(value, substitutions, queue, dispatch, instances)
+        }
+        TExprKind::Const { value, .. } => {
+            specialize_expr(value, substitutions, queue, dispatch, instances)
+        }
         TExprKind::Unit
         | TExprKind::Bool(_)
         | TExprKind::Int(_)
