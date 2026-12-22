@@ -42,9 +42,8 @@ function M.setup(opts)
       group = group,
       pattern = "slopium",
       callback = function(event)
-        if not require("slopium.lsp").attach(event.buf) then
-          require("slopium.diagnostics").attach(event.buf)
-        end
+        require("slopium.diagnostics").attach(event.buf)
+        require("slopium.lsp").attach(event.buf)
         setup_cmp()
       end,
     })
@@ -57,9 +56,8 @@ function M.setup(opts)
 
   setup_cmp()
   if vim.bo.filetype == "slopium" then
-    if not require("slopium.lsp").attach(0) then
-      require("slopium.diagnostics").attach(0)
-    end
+    require("slopium.diagnostics").attach(0)
+    require("slopium.lsp").attach(0)
   end
 end
 

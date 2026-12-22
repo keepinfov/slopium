@@ -360,4 +360,15 @@ timeout 30 nvim --headless -u "$check_dir/init.lua" -S "$check_dir/numeric-updat
   }
 echo "nvim-check: numeric update forms highlight and complete ... ok"
 
+# The compiler fallback must follow a server that disappears or returns. Real
+# clients cover lifecycle events; controlled exits cover stale-result races.
+SLOPIUM_LSP_SERVER="$server" SLOPIUM_COMPLETION_PROJECT="$check_dir/completion" \
+  timeout 90 nvim --headless -u "$check_dir/init.lua" \
+  -S "$workspace_dir/scripts/nvim-diagnostics-check.lua" \
+  >"$check_dir/diagnostics.stdout" 2>"$check_dir/diagnostics.stderr" || {
+    cat "$check_dir/diagnostics.stdout" "$check_dir/diagnostics.stderr" >&2
+    fail "the diagnostic fallback lifecycle check failed"
+  }
+cat "$check_dir/diagnostics.stdout"
+
 echo "nvim-check: all editor plugin checks passed"

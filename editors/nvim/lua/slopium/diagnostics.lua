@@ -1,7 +1,8 @@
 local M = {}
 
 local namespace = vim.api.nvim_create_namespace("slopium")
-local jobs = {}
+local checks = {}
+local group = vim.api.nvim_create_augroup("slopium_diagnostics", { clear = false })
 local options = {}
 
 local function plugin_repo()
@@ -82,9 +83,31 @@ local function parse(lines)
   return diagnostics
 end
 
+local function buffer_number(bufnr)
+  return bufnr and bufnr ~= 0 and bufnr or vim.api.nvim_get_current_buf()
+end
+
+function M.clear(bufnr)
+  bufnr = buffer_number(bufnr)
+  local previous = checks[bufnr]
+  -- Invalidate before stopping: an exit callback may already be queued.
+  checks[bufnr] = nil
+  if previous and previous.job then
+    vim.fn.jobstop(previous.job)
+  end
+  if vim.api.nvim_buf_is_valid(bufnr) then
+    vim.diagnostic.reset(namespace, bufnr)
+  end
+end
+
 function M.check(bufnr, notify_missing)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-  if not vim.api.nvim_buf_is_valid(bufnr) or vim.bo[bufnr].filetype ~= "slopium" then
+  bufnr = buffer_number(bufnr)
+  if not vim.api.nvim_buf_is_valid(bufnr) or not vim.api.nvim_buf_is_loaded(bufnr)
+      or vim.bo[bufnr].filetype ~= "slopium" then
+    return
+  end
+  M.clear(bufnr)
+  if require("slopium.lsp").ready(bufnr) then
     return
   end
   local path = vim.api.nvim_buf_get_name(bufnr)
@@ -102,11 +125,10 @@ function M.check(bufnr, notify_missing)
     return
   end
 
-  if jobs[bufnr] then
-    vim.fn.jobstop(jobs[bufnr])
-  end
+  local current = { tick = vim.api.nvim_buf_get_changedtick(bufnr), path = path }
+  checks[bufnr] = current
   local stderr = {}
-  jobs[bufnr] = vim.fn.jobstart({
+  current.job = vim.fn.jobstart({
     executable,
     path,
     "--emit",
@@ -118,36 +140,88 @@ function M.check(bufnr, notify_missing)
     on_stderr = function(_, data)
       vim.list_extend(stderr, data or {})
     end,
-    on_exit = function(job_id)
-      if jobs[bufnr] ~= job_id then
+    on_exit = function()
+      if checks[bufnr] ~= current then
         return
       end
-      jobs[bufnr] = nil
+      current.job = nil
       vim.schedule(function()
-        if vim.api.nvim_buf_is_valid(bufnr) then
-          vim.diagnostic.set(namespace, bufnr, parse(stderr), {})
+        if checks[bufnr] ~= current then
+          return
         end
+        if not vim.api.nvim_buf_is_valid(bufnr) or not vim.api.nvim_buf_is_loaded(bufnr)
+            or vim.bo[bufnr].filetype ~= "slopium" or vim.bo[bufnr].modified
+            or vim.api.nvim_buf_get_changedtick(bufnr) ~= current.tick
+            or vim.api.nvim_buf_get_name(bufnr) ~= current.path
+            or require("slopium.lsp").ready(bufnr) then
+          M.clear(bufnr)
+          return
+        end
+        vim.diagnostic.set(namespace, bufnr, parse(stderr), {})
       end)
     end,
   })
+  if current.job <= 0 then
+    checks[bufnr] = nil
+  end
 end
 
 function M.attach(bufnr)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-  if vim.b[bufnr].slopium_diagnostics_attached then
-    return
+  bufnr = buffer_number(bufnr)
+  if not vim.b[bufnr].slopium_diagnostics_attached then
+    vim.b[bufnr].slopium_diagnostics_attached = true
+    vim.api.nvim_buf_create_user_command(bufnr, "SlopiumCheck", function()
+      M.check(bufnr, true)
+    end, { desc = "Refresh Slopium diagnostics, using slopic when no server is ready" })
+    vim.api.nvim_create_autocmd("BufWritePost", {
+      group = group,
+      buffer = bufnr,
+      callback = function()
+        M.check(bufnr, false)
+      end,
+      desc = "Refresh Slopium diagnostics",
+    })
+    vim.api.nvim_create_autocmd({ "LspAttach", "LspDetach" }, {
+      group = group,
+      buffer = bufnr,
+      callback = function()
+        -- LspDetach fires before the departing client leaves the buffer list.
+        vim.schedule(function()
+          M.check(bufnr, false)
+        end)
+      end,
+      desc = "Hand Slopium diagnostics between the server and compiler",
+    })
+    vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+      group = group,
+      buffer = bufnr,
+      callback = function()
+        local current = checks[bufnr]
+        if current and vim.api.nvim_buf_get_changedtick(bufnr) ~= current.tick then
+          M.clear(bufnr)
+        end
+      end,
+      desc = "Discard Slopium diagnostics for an older saved buffer",
+    })
+    vim.api.nvim_create_autocmd({ "BufUnload", "BufWipeout", "BufFilePost" }, {
+      group = group,
+      buffer = bufnr,
+      callback = function()
+        M.clear(bufnr)
+      end,
+      desc = "Retire Slopium compiler work for a closed or renamed buffer",
+    })
+    vim.api.nvim_create_autocmd("FileType", {
+      group = group,
+      buffer = bufnr,
+      callback = function()
+        if vim.bo[bufnr].filetype ~= "slopium" then
+          M.clear(bufnr)
+        end
+      end,
+      desc = "Retire compiler diagnostics when a buffer stops being Slopium",
+    })
   end
-  vim.b[bufnr].slopium_diagnostics_attached = true
-  vim.api.nvim_buf_create_user_command(bufnr, "SlopiumCheck", function()
-    M.check(bufnr, true)
-  end, { desc = "Check this file with slopic" })
-  vim.api.nvim_create_autocmd("BufWritePost", {
-    buffer = bufnr,
-    callback = function()
-      M.check(bufnr, false)
-    end,
-    desc = "Refresh Slopium diagnostics",
-  })
   vim.schedule(function()
     M.check(bufnr, false)
   end)
