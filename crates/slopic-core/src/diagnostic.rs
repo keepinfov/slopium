@@ -164,6 +164,9 @@ impl SourceMap {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DiagnosticLabel {
+    /// Absent when the label belongs to the primary diagnostic's source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     pub span: Span,
     pub message: String,
 }
@@ -250,6 +253,7 @@ impl Diagnostic {
 
     pub fn with_label(mut self, span: Span, message: impl Into<String>) -> Self {
         self.labels.push(DiagnosticLabel {
+            file: None,
             span,
             message: message.into(),
         });
@@ -304,8 +308,13 @@ impl Diagnostic {
             marker
         );
         for label in &self.labels {
+            let file = label
+                .file
+                .as_ref()
+                .map(|file| format!("{file}:"))
+                .unwrap_or_default();
             rendered.push_str(&format!(
-                "\n  = label {}:{}: {}",
+                "\n  = label {file}{}:{}: {}",
                 label.span.line, label.span.column, label.message
             ));
         }

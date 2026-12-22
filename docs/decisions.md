@@ -187,6 +187,7 @@ of what was believed at the time is the part worth keeping.
 - [D-173 — codec consumers pin source bytes without freezing the tested toolchain](#d-173--codec-consumers-pin-source-bytes-without-freezing-the-tested-toolchain)
 
 - [D-177 — numeric updates read a value and write an existing place](#d-177--numeric-updates-read-a-value-and-write-an-existing-place)
+- [D-183 — related diagnostic labels retain their own source](#d-183--related-diagnostic-labels-retain-their-own-source)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4537,3 +4538,25 @@ a ready server also revokes the queued result. A delayed change notification for
 the snapshot already being checked does not revoke that same snapshot. The
 fallback remains a saved-file check, not an unsaved overlay implementation, and
 `D-161`'s completion routing remains independent of this diagnostic handoff.
+
+
+## D-183 — related diagnostic labels retain their own source
+
+Status: approved · 2026-12-22
+
+A package's virtual concatenation gives the primary diagnostic and every related
+label independent source ranges. Remapping all labels with the primary file's
+base loses both the initializer's location and cross-module evaluation traces.
+Resolve each label against its own source before removing offsets. Add optional
+`file` metadata to a related label only when it names another source; absent
+metadata continues to mean the primary file. Existing codes, same-file JSON and
+same-file text rendering remain unchanged. A foreign text label includes its
+path, line and column without pretending its excerpt belongs to the primary
+source supplied to the renderer.
+
+The language server translates a label's byte range using that source's text
+and URI, not the document receiving the diagnostic. An open document takes
+precedence over the workspace snapshot. If neither source is available, omit
+that related location rather than publish an invented UTF-16 range; the primary
+message still reports the error. This metadata describes existing compiler
+locations and adds no source-file discovery or network behavior to the compiler.
