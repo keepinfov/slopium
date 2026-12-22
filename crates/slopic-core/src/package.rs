@@ -1487,8 +1487,21 @@ fn remap_diagnostic(mut diagnostic: Diagnostic, units: &[ModuleUnit]) -> Diagnos
     diagnostic.span.start = diagnostic.span.start.saturating_sub(unit.base);
     diagnostic.span.end = diagnostic.span.end.saturating_sub(unit.base);
     for label in &mut diagnostic.labels {
-        label.span.start = label.span.start.saturating_sub(unit.base);
-        label.span.end = label.span.end.saturating_sub(unit.base);
+        // A call trace or required initializer can belong to another module.
+        // Its offset and source must travel together, independently of the
+        // operation which supplied the primary diagnostic.
+        let owner = units
+            .iter()
+            .find(|candidate| {
+                candidate.base <= label.span.start
+                    && label.span.start <= candidate.base + candidate.source_len
+            })
+            .unwrap_or(unit);
+        if owner.path != unit.path {
+            label.file = Some(owner.path.clone());
+        }
+        label.span.start = label.span.start.saturating_sub(owner.base);
+        label.span.end = label.span.end.saturating_sub(owner.base);
     }
     for suggestion in &mut diagnostic.suggestions {
         suggestion.span.start = suggestion.span.start.saturating_sub(unit.base);

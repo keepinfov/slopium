@@ -12,6 +12,19 @@ and `suggestions` enrich newer consumers without breaking clients that ignore
 unknown fields. Suggestions carry a byte span, replacement text, explanation,
 and applicability.
 
+A related label carries its own local byte span and message. Its optional
+`file` names another source; when absent, the primary diagnostic's `file`
+applies. Package analysis resolves each label against its own source before
+removing virtual concatenation offsets. Text diagnostics include a foreign
+label's path before its line and column; same-file labels retain their old
+shape. No diagnostic code changes with this additional location metadata.
+
+The language server publishes each related location under that file's URI and
+converts its byte offsets using that source's text, preferring an open document
+over the workspace snapshot. Without foreign source text it omits that related
+location rather than inventing a range in the primary document. The compiler
+message and primary diagnostic remain available.
+
 Every code below is **frozen**: a code never changes its meaning, a new check
 gets a new code, and a retired check's code is not reused, so what a reader
 once learned a code meant stays true. The freeze binds codes rather than

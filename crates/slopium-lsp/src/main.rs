@@ -388,6 +388,42 @@ impl Server {
         self.workspace = build_workspace(&manifest, &self.documents).ok();
     }
 
+    fn diagnostic_related_information(
+        &self,
+        uri: &str,
+        document: &Document,
+        diagnostic: &slopic_core::diagnostic::Diagnostic,
+    ) -> Vec<Value> {
+        diagnostic
+            .labels
+            .iter()
+            .filter_map(|label| {
+                let related_uri = label
+                    .file
+                    .as_ref()
+                    .map_or_else(|| uri.to_owned(), |file| path_file_uri(Path::new(file)));
+                let text = if related_uri == uri {
+                    Some(document.text.as_str())
+                } else {
+                    self.documents
+                        .get(&related_uri)
+                        .map(|document| document.text.as_str())
+                        .or_else(|| {
+                            self.workspace
+                                .as_ref()?
+                                .files
+                                .get(&related_uri)
+                                .map(|file| file.text.as_str())
+                        })
+                }?;
+                Some(json!({
+                    "location": { "uri": related_uri, "range": span_range(text, label.span) },
+                    "message": label.message,
+                }))
+            })
+            .collect()
+    }
+
     fn publish(
         &self,
         sender: &Sender<Message>,
@@ -423,10 +459,7 @@ impl Server {
                     "code": diagnostic.code,
                     "source": "slopic",
                     "message": message,
-                    "relatedInformation": diagnostic.labels.iter().map(|label| json!({
-                        "location": { "uri": uri, "range": span_range(&document.text, label.span) },
-                        "message": label.message
-                    })).collect::<Vec<_>>(),
+                    "relatedInformation": self.diagnostic_related_information(uri, document, diagnostic),
                     "data": { "suggestions": diagnostic.suggestions }
                 })
             })
@@ -1762,6 +1795,96 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT_WORKSPACE: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn related_diagnostics_use_their_own_uri_and_current_utf16_text() {
+        let uri = "file:///primary.slp";
+        let related_uri = "file:///peer.slp";
+        let mut server = Server::default();
+        server.update(uri.into(), 1, "(fn main () -> i32 0)".into());
+        server.update(related_uri.into(), 2, "💡éx".into());
+        let mut workspace = Workspace::default();
+        workspace.files.insert(
+            related_uri.into(),
+            WorkspaceFile {
+                text: "outdated file".into(),
+            },
+        );
+        server.workspace = Some(workspace);
+        let mut diagnostic = slopic_core::diagnostic::Diagnostic::error(
+            "SL0201",
+            "/primary.slp",
+            Span::default(),
+            "failed",
+        )
+        .with_label(
+            Span {
+                start: 6,
+                end: 7,
+                line: 1,
+                column: 3,
+            },
+            "initializer",
+        );
+        diagnostic.labels[0].file = Some("/peer.slp".into());
+        let related =
+            server.diagnostic_related_information(uri, &server.documents[uri], &diagnostic);
+        assert_eq!(
+            related,
+            vec![json!({
+                "location": { "uri": related_uri, "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 4 } } },
+                "message": "initializer"
+            })]
+        );
+        // Closed source uses the exact workspace snapshot, not the primary file.
+        server.documents.remove(related_uri);
+        server
+            .workspace
+            .as_mut()
+            .unwrap()
+            .files
+            .get_mut(related_uri)
+            .unwrap()
+            .text = "💡éx".into();
+        assert_eq!(
+            server.diagnostic_related_information(uri, &server.documents[uri], &diagnostic),
+            related
+        );
+        // Missing foreign source must not manufacture a range in another file.
+        server.workspace = None;
+        assert!(server
+            .diagnostic_related_information(uri, &server.documents[uri], &diagnostic)
+            .is_empty());
+    }
+
+    #[test]
+    fn same_file_related_diagnostics_still_use_the_primary_document() {
+        let uri = "file:///primary.slp";
+        let mut server = Server::default();
+        server.update(uri.into(), 1, "(fn main () -> i32 0)".into());
+        let diagnostic = slopic_core::diagnostic::Diagnostic::error(
+            "SL0201",
+            "/primary.slp",
+            Span::default(),
+            "failed",
+        )
+        .with_label(
+            Span {
+                start: 4,
+                end: 8,
+                line: 1,
+                column: 5,
+            },
+            "declaration",
+        );
+        let related =
+            server.diagnostic_related_information(uri, &server.documents[uri], &diagnostic);
+        assert_eq!(related[0]["location"]["uri"], uri);
+        assert_eq!(
+            related[0]["location"]["range"],
+            json!({ "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 8 } })
+        );
+    }
 
     fn editor_file(relative: &str) -> String {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

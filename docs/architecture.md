@@ -73,6 +73,10 @@ checkout. Native ARM64-host and musl support are not implied by cross tools.
    locals in the same evaluator; runtime calls keep ordinary MIR lowering.
    Work, total expression depth and active calls are bounded independently.
    Operation diagnostics retain bounded call-site labels and constant origins.
+   During package remapping, every related label resolves its own source and
+   local offset independently of the primary operation. A foreign label carries
+   an optional file identity through JSON and text diagnostics into LSP related
+   information; UTF-16 conversion uses the corresponding document snapshot.
    A fieldless enum is its tag word, so borrowing one takes its slot's address
    and matching or cloning it through that borrow loads the tag; the
    representation question is answered with the module's enum layouts in hand,
