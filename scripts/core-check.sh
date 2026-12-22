@@ -258,7 +258,15 @@ _Noreturn void sl_rt_panic(const char *message) {
     sys_exit(101);
 }
 
+#if defined(__x86_64__)
+/* The kernel enters with a 16-byte aligned stack, not a C call's return
+ * address. Align before the first call instead of trusting a C prologue. */
+__asm__(".text\n.globl _start\n_start:\n"
+        "andq $-16, %rsp\ncall sl_test_entry\nud2\n");
+_Noreturn __attribute__((used)) static void sl_test_entry(void) {
+#else
 _Noreturn void _start(void) {
+#endif
     sys_exit(ANSWER_SYMBOL() == 42 ? 0 : 1);
 }
 FREESTANDING
