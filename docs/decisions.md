@@ -4515,3 +4515,25 @@ drain must report `n(n-1)/2`, so a disconnected counter cannot pass the test.
 Native owned/capture/nested/unit and callback traces, both-target encodings,
 freestanding linking and sanitizer/leak gates accompany the library change;
 wall-clock or CPU ratios are observations, never a timing-dependent test gate.
+
+## D-182 — editor diagnostics follow the ready server, not its first launch
+
+Status: approved · 2026-12-22
+
+The compiler fallback used to be attached only when starting the language server
+failed immediately. A server that initialized and later disconnected therefore
+returned completion to the scanner without restoring saved-file diagnostics.
+Every Slopium buffer now owns its diagnostic lifecycle and check command,
+regardless of which backend was available when the buffer opened. An initialized,
+live server is authoritative; its arrival cancels compiler work and clears that
+fallback namespace, and its departure resumes checking saved files. A process
+that has merely started is not yet a ready language server.
+
+Cancellation is not enough: a compiler may have exited while its publication
+callback is still queued. Each check therefore owns a per-buffer snapshot whose
+identity must remain current through publication, including the changed tick,
+filename and filetype. Editing, renaming or unloading a buffer retires its work;
+a ready server also revokes the queued result. A delayed change notification for
+the snapshot already being checked does not revoke that same snapshot. The
+fallback remains a saved-file check, not an unsaved overlay implementation, and
+`D-161`'s completion routing remains independent of this diagnostic handoff.

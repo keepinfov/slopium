@@ -75,6 +75,16 @@ function M.attached(bufnr)
   return #vim.lsp.get_clients({ bufnr = bufnr, name = "slopium-lsp" }) > 0
 end
 
+function M.ready(bufnr)
+  bufnr = bufnr and bufnr ~= 0 and bufnr or vim.api.nvim_get_current_buf()
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr, name = "slopium-lsp" })) do
+    if client.initialized and not client:is_stopped() then
+      return true
+    end
+  end
+  return false
+end
+
 function M.setup(opts)
   options = opts or {}
 end
