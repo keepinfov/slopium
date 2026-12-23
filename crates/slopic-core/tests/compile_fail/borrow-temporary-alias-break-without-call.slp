@@ -1,0 +1,13 @@
+; The named reference alias carries the owners of the conditional borrow that
+; made it out of the abandoned call into a loop with no receiving call.
+(fn sink ((text &String)) -> unit
+  ())
+
+(fn main () -> i32
+  (loop
+    (sink
+      (do
+        (let alias (if true &"A" &"B"))
+        (break alias)
+        &"unused")))
+  0)

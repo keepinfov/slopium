@@ -186,6 +186,8 @@ compiler="$workspace_dir/target/debug/slopic"
 
 [[ -f "$projects_dir/pass/value-order/src/main.slp" ]] ||
   fail "missing operand evaluation-order fixture"
+[[ -f "$projects_dir/pass/conditional-temporaries/src/main.slp" ]] ||
+  fail "missing conditional borrowed temporary fixture"
 [[ -f "$projects_dir/pass/concrete-generic-fields/src/main.slp" ]] ||
   fail 'concrete generic field regression fixture is missing'
 [[ -f "$projects_dir/pass/static-traits/src/main.slp" ]] ||
@@ -245,6 +247,8 @@ for profile in dev release; do
         fail "linear consuming lists must compile in $profile"
       [[ "$name" != value-order ]] ||
         fail "operand evaluation-order fixture must compile in $profile"
+      [[ "$name" != conditional-temporaries ]] ||
+        fail "conditional borrowed temporaries must compile in $profile"
       [[ "$name" != numeric-updates ]] ||
         fail "numeric update fixture must compile in $profile"
       [[ "$name" != derived-constants ]] ||

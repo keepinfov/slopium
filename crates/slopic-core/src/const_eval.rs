@@ -369,6 +369,7 @@ impl Evaluator<'_> {
             kind,
             ty: expr.ty.clone(),
             span: expr.span,
+            temporary_owners: Vec::new(),
         })
     }
 }
@@ -649,6 +650,7 @@ mod tests {
             },
             ty: Type::I64,
             span: Span::default(),
+            temporary_owners: Vec::new(),
         };
         let mut budget = MAX_STEPS;
         let Err(error) = evaluate(&expr, &functions, &mut budget) else {

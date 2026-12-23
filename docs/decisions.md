@@ -188,6 +188,7 @@ of what was believed at the time is the part worth keeping.
 
 - [D-177 — numeric updates read a value and write an existing place](#d-177--numeric-updates-read-a-value-and-write-an-existing-place)
 - [D-183 — related diagnostic labels retain their own source](#d-183--related-diagnostic-labels-retain-their-own-source)
+- [D-185 — pending argument owners are active on runtime paths, not traversal paths](#d-185--pending-argument-owners-are-active-on-runtime-paths-not-traversal-paths)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4607,3 +4608,41 @@ signatures, implementation bodies and their import bindings enter existing
 module interfaces without spans, so cached objects cannot keep a stale choice.
 Library formatting, generic `std:io` printing and literal formatting are separate
 units; a trait is not serialization or permission to duplicate a resource.
+
+
+## D-185 — pending argument owners are active on runtime paths, not traversal paths
+
+Status: approved · 2026-12-23
+
+`D-126` keeps a borrowed owned temporary alive through the call receiving it.
+The linear lowering stack visited both branches of a conditional argument and
+then dropped both owners after the call, although only one had been created.
+Keep the call stack but give every pending site a stable owner slot and a
+runtime activation flag, initialized before evaluating that call's arguments.
+Activate after construction, guard cleanup and clear after release. Dormant
+owner slots are zero-defined for the non-relational initialization verifier;
+a zero word is not an owned value and its inactive flag prevents a drop.
+Ordinary branches, assignments and drops express this on both backends.
+
+Nested calls release only their own pending suffix. An error propagated by
+`try` releases all pending calls after scope defers; `break` and `continue`
+release calls entered inside the loop they leave, preserving an outer call
+whose argument that loop produces. Typed provenance identifies candidate
+owners through aliases, borrowed pattern fields, conditionals and loop
+results. An internal shadow tag follows the actual reference word at runtime,
+so a `break` transfers only the selected owner to the surviving receiving
+call. Its old activation flag is cleared only on that edge. Answering paths
+still end at their original call; unrelated abandoned owners die on the exit.
+A static union of possible owners is not enough: several candidates can be
+live at once, and a branch that does not break must keep its normal cleanup.
+
+When the loop has no enclosing call, there is no receiving call for the
+borrowed value, so `sema` refuses it with `SL0300`. `D-126` rejected extension
+to the enclosing scope and this change does not reinstate it. Construction
+and transfer sites reached again in an argument loop release their previous
+active instance before replacement. That instance cannot remain accessible
+across iterations: references cannot be reassigned, stored in aggregates or
+captured, and a valued break ends the loop. The selected final instance lives
+through its receiving call. No hidden clone, additional heap allocation,
+reference ABI change or trap unwinding is introduced; `D-163` still refuses
+`return` inside arguments.

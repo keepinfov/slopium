@@ -90,7 +90,8 @@ The compiler's codes, complete:
   expression/signature, a constant/function dependency cycle, exceeds evaluation
   bounds, or an evaluated integer operation would trap (`D-178`, `D-179`);
   required-call failures label the originating constant and bounded call sites;
-- `SL0300`: an ownership or borrowing error;
+- `SL0300`: an ownership or borrowing error, including a borrowed temporary
+  that would leave a loop with no receiving call (`D-126`, `D-185`);
 - `SL0301`: a raw-pointer operation outside an `unsafe` block;
 - `SL0400`: a pattern matching error;
 - `SL0401`: an invalid program entry point;
