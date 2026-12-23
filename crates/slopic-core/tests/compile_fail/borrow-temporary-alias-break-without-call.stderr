@@ -1,0 +1,6 @@
+borrow-temporary-alias-break-without-call.slp:11:9: error[SL0300]: a borrowed temporary cannot leave a loop without a call to receive it
+  |
+11 |         (break alias)
+  |         ^^^^^^^^^^^^^
+  = help: pass the loop's value directly to its receiving call, or bind the owned value before breaking
+  = note: a borrowed temporary dies when the call it was passed to returns; this `break` abandons that call and has no other receiver

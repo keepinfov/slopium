@@ -227,6 +227,36 @@ maps and inserts drops at merges, so ownership correctness lives in the
 lowering code rather than in a later pass. `--emit mir-text` renders the whole
 module for reading.
 
+Borrowed owned temporaries have a separate call-scoped cleanup stack (`D-126`,
+`D-185`). Each site has a stable owner slot and an activation flag. Lowering
+initializes both before that call's argument evaluation, then activates a site
+only after its owner exists. Cleanup branches on the flag and clears it after
+the drop, so merging an `if` or `match` cannot drop an owner from an untaken
+path. Initial zero words are dormant storage, never owned values; they also
+let the non-relational MIR initialization verifier check every cleanup edge
+without treating a flag as proof about another local.
+
+Typed provenance identifies candidate owners through aliases, borrowed pattern
+fields, conditionals and loop results. Shadow owner tags in MIR locals then
+follow the actual reference selected at runtime. A `break` transfers only that
+owner on the exit edge, deactivating its old cleanup and activating storage in
+the receiving call around the loop. Normal paths still release the owner at
+the original call, and unrelated abandoned arguments die on the exit. A loop
+with no enclosing call has no receiving call; `sema` refuses an escaping
+borrowed temporary with `SL0300` rather than extending its lifetime. Both
+construction and transfer sites release a previous iteration's active owner
+before replacing the slot, so repeating an argument loop cannot lose it.
+References cannot be reassigned, stored in aggregates or captured across
+iterations, so the prior instance cannot remain accessible in the next one.
+
+Nested calls drain only their own suffix. The error edge of `try` releases
+pending calls after scope defers have run; a loop exit releases calls entered
+inside that loop, not an enclosing call whose argument the loop is producing.
+Ordinary MIR locals, branches, assignments and drops express all of this; no
+new instruction, heap allocation, reference ABI or backend special case is
+introduced. There is no new permission for `return` inside arguments and no
+trap unwinding.
+
 `--debug` costs more than the line tables it buys, and the cost is worth
 knowing (`D-142`). `Item::File` and `Item::Loc` are rendered into assembly text
 and discarded by the object layout, and the internal ELF writer emits no

@@ -1,0 +1,12 @@
+; A break value that borrows a temporary inside a call the break abandons
+; has no receiving call when the loop itself is not an argument (`D-126`).
+(fn sink ((text &String)) -> unit
+  ())
+
+(fn main () -> i32
+  (loop
+    (sink
+      (do
+        (break (if true &"A" &"B"))
+        &"unused")))
+  0)

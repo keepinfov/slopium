@@ -683,7 +683,8 @@ fi
 # Generic `try` checks payload/unwind order; unit slots check effect order and
 # generic unit list ownership in both profiles under the real memory tools.
 # List traversal additionally moves nested/string/captured owners in order.
-for fixture in generic-try unit-value-slots linear-list static-traits; do
+# Conditional temporaries cover selected owners and abandoned receiving calls.
+for fixture in generic-try unit-value-slots linear-list static-traits conditional-temporaries; do
   modules=()
   [[ "$fixture" != static-traits ]] || modules=(
     --source-root "$workspace_dir/tests/projects/pass/$fixture/src"

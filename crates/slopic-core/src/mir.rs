@@ -1,8 +1,8 @@
 use crate::ast::Type;
 use crate::diagnostic::Span;
 use crate::sema::{
-    BindingId, TCapture, TExpr, TExprKind, TMatchArm, TPattern, TypedFunction, TypedParam,
-    TypedProgram, TypedTest,
+    BindingId, TCapture, TExpr, TExprKind, TMatchArm, TPattern, TemporaryOwner, TypedFunction,
+    TypedParam, TypedProgram, TypedTest,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -696,19 +696,28 @@ struct Builder {
     /// exactly as it does for the function itself.
     lifted: Vec<MirFunction>,
     layouts: Vec<MirStruct>,
-    /// What a borrowed temporary owns, until the call it was passed to returns
-    /// (`D-126`).
-    ///
-    /// A stack rather than a field, because a call inside an argument list is
-    /// ordinary — `(println (& (concat (& a) (& b))))` opens three — and each
-    /// one releases exactly what was borrowed inside it.
-    temporaries: Vec<Value>,
+    /// Pending owners, grouped by the call that keeps their borrows alive
+    /// (`D-126`). An activation flag belongs to each site: visiting both arms
+    /// while lowering does not mean both owners exist at runtime.
+    temporaries: Vec<BorrowedTemporary>,
+    temporary_call_depth: usize,
+    /// Shadow owner tags follow reference words through aliases and merges.
+    /// They stay in MIR locals and never change the reference ABI.
+    reference_owners: HashMap<LocalId, LocalId>,
     /// The enums that are a tag and nothing else (`D-140`).
     ///
     /// A copy per function rather than a borrow: the set is one entry per
     /// fieldless enum in the program, and threading a lifetime through the
     /// builder to save that is a worse trade than the clone.
     fieldless: HashSet<String>,
+}
+
+#[derive(Clone)]
+struct BorrowedTemporary {
+    value: Value,
+    initialized: LocalId,
+    call_depth: usize,
+    owner: TemporaryOwner,
 }
 
 /// One open scope: what it owns, and what it deferred (`D-133`).
@@ -741,6 +750,7 @@ struct LoopTarget {
     continue_block: BlockId,
     break_block: BlockId,
     scope_depth: usize,
+    temporary_call_depth: usize,
     /// Where a `(break value)` writes what the loop produces (`D-121`).
     ///
     /// `None` for a `while` and for a `loop` of type `unit`, which is every
@@ -773,6 +783,8 @@ impl Builder {
             lifted: Vec::new(),
             layouts: Vec::new(),
             temporaries: Vec::new(),
+            temporary_call_depth: 0,
+            reference_owners: HashMap::new(),
             fieldless,
         }
     }
@@ -1029,9 +1041,38 @@ impl Builder {
     /// that retroactively drop a binding on the branch that still owns it.
     fn emit_in(&mut self, block: BlockId, instruction: Instruction) {
         let span = self.current_span;
+        let reference = match &instruction {
+            Instruction::Assign { dst, src } => Some((*dst, *src)),
+            Instruction::FieldLoad { dst, base, .. }
+            | Instruction::EnumFieldLoad { dst, base, .. }
+            | Instruction::FieldAddr { dst, base, .. }
+            | Instruction::EnumFieldAddr { dst, base, .. } => Some((*dst, *base)),
+            _ => None,
+        }
+        .filter(|(dst, _)| matches!(self.locals[*dst].ty, Type::Ref { .. }));
         self.blocks[block]
             .statements
             .push(Statement { instruction, span });
+        if let Some((dst, src)) = reference {
+            let source = self.reference_owners.get(&src).copied();
+            let tag = self.reference_owner_tag(dst);
+            let instruction = match source {
+                Some(src) => Instruction::Assign { dst: tag, src },
+                None => Instruction::ConstInt { dst: tag, value: 0 },
+            };
+            self.blocks[block]
+                .statements
+                .push(Statement { instruction, span });
+        }
+    }
+
+    fn reference_owner_tag(&mut self, local: LocalId) -> LocalId {
+        if let Some(tag) = self.reference_owners.get(&local) {
+            return *tag;
+        }
+        let tag = self.temp(Type::I64);
+        self.reference_owners.insert(local, tag);
+        tag
     }
 
     fn block(&mut self) -> BlockId {
@@ -1052,19 +1093,34 @@ impl Builder {
     /// them to the wrong line.
     fn expr(&mut self, expr: &TExpr) -> Option<Value> {
         let enclosing = std::mem::replace(&mut self.current_span, expr.span);
-        let temporaries = self.temporaries.len();
-        let value = self.expr_kind(expr);
-        // A temporary borrowed in an argument list dies when the call it was
-        // passed to returns (`D-126`), and this is that point: every path out
-        // of a call's lowering has been taken by now, and the drops land after
-        // the call instruction in the order a scope would have released them.
-        if matches!(
+        let call = matches!(
             expr.kind,
-            TExprKind::Call { .. } | TExprKind::CallValue { .. }
-        ) {
-            for temporary in self.temporaries.split_off(temporaries).into_iter().rev() {
-                self.drop_temporary(Some(temporary));
-            }
+            TExprKind::Call { .. } | TExprKind::CallValue { .. } | TExprKind::GenericCall { .. }
+        );
+        let temporaries = self.temporaries.len();
+        let entry = self.current;
+        let entry_statement = self.blocks[entry].statements.len();
+        if call {
+            self.temporary_call_depth += 1;
+        }
+        let value = self.expr_kind(expr);
+        if call {
+            let depth = self.temporary_call_depth;
+            let pending = self.temporaries.split_off(temporaries);
+            // A break value can carry a borrowed temporary out of a call the
+            // break abandons and into the surviving call around the loop. That
+            // site belongs to the outer call, not to this one.
+            let (escaped, pending): (Vec<_>, Vec<_>) = pending
+                .into_iter()
+                .partition(|temporary| temporary.call_depth < depth);
+            self.temporaries.extend(escaped);
+            // Flags start before argument evaluation, not where their owner is
+            // built: that site may be in an arm the program never takes. Insert
+            // only after lowering has discovered this call's sites. Nested
+            // calls insert at or after this position, so it remains stable.
+            self.initialize_borrowed_temporaries(entry, entry_statement, &pending, expr.span);
+            self.drop_borrowed_temporaries(&pending);
+            self.temporary_call_depth -= 1;
         }
         self.current_span = enclosing;
         value
@@ -1253,7 +1309,25 @@ impl Builder {
                 self.lower_loop(Some(condition), body, &Type::Unit)
             }
             TExprKind::Break(value) => {
+                let owners = value
+                    .as_ref()
+                    .map(|value| value.temporary_owners.clone())
+                    .unwrap_or_default();
                 let value = value.as_ref().and_then(|value| self.expr(value));
+                // A borrowed value in `(break alias)` can be written inside a
+                // call whose argument the break abandons. Follow the owners the
+                // value actually carries, not every pending argument of that
+                // call, and move them to the call around the loop (`D-126`).
+                if let Some(depth) = self
+                    .loop_targets
+                    .last()
+                    .map(|target| target.temporary_call_depth)
+                    .filter(|depth| *depth > 0)
+                {
+                    if let Some(value) = &value {
+                        self.promote_break_temporaries(value, &owners, depth);
+                    }
+                }
                 self.lower_loop_jump(false, value);
                 None
             }
@@ -1271,6 +1345,7 @@ impl Builder {
             TExprKind::Return(value) => {
                 let value = self.expr(value);
                 self.unwind_scopes(0, value.as_ref().map(|value| value.local));
+                self.drop_abandoned_call_temporaries(0);
                 self.blocks[self.current].terminator =
                     Some(Terminator::Return(value.as_ref().map(|value| value.local)));
                 self.left = true;
@@ -1283,14 +1358,49 @@ impl Builder {
             // is what the call receives. What it owns is remembered rather than
             // dropped: this expression does not know where the enclosing call
             // ends, and `expr` does (`D-126`).
-            TExprKind::BorrowTemporary { value } => {
-                let inner = self.expr(value)?;
-                let src = inner.local;
-                if inner.owned_temporary && !self.is_copy(&inner.ty) {
-                    self.temporaries.push(inner);
+            TExprKind::BorrowTemporary { value, owner } => {
+                // Register before evaluating the owner: a `try` in its value
+                // can leave while earlier argument owners are still pending.
+                let pending = (!self.is_copy(&value.ty)).then(|| BorrowedTemporary {
+                    value: Value {
+                        local: self.temp(value.ty.clone()),
+                        ty: value.ty.clone(),
+                        owned_temporary: true,
+                    },
+                    initialized: self.temp(Type::Bool),
+                    call_depth: self.temporary_call_depth,
+                    owner: *owner,
+                });
+                if let Some(pending) = &pending {
+                    self.temporaries.push(pending.clone());
                 }
+                let inner = self.expr(value)?;
+                let src = if let Some(pending) = pending {
+                    // A site inside a loop can be reached again before its
+                    // outer call runs. References cannot be reassigned, stored
+                    // in aggregates or captured, so an earlier iteration's
+                    // borrow cannot survive into this one. Release its owner
+                    // before replacing the separate, stable owner slot.
+                    self.drop_borrowed_temporaries(std::slice::from_ref(&pending));
+                    self.emit(Instruction::Assign {
+                        dst: pending.value.local,
+                        src: inner.local,
+                    });
+                    self.emit(Instruction::ConstBool {
+                        dst: pending.initialized,
+                        value: true,
+                    });
+                    pending.value.local
+                } else {
+                    inner.local
+                };
                 let dst = self.temp(expr.ty.clone());
                 self.emit(Instruction::AddressOf { dst, src });
+                let tag = self.reference_owner_tag(dst);
+                self.emit(Instruction::ConstInt {
+                    dst: tag,
+                    value: i64::from(owner.0) + 1,
+                });
                 Some(Value {
                     local: dst,
                     ty: expr.ty.clone(),
@@ -1757,6 +1867,7 @@ impl Builder {
             continue_block: condition_block,
             break_block: exit_block,
             scope_depth: self.scopes.len(),
+            temporary_call_depth: self.temporary_call_depth,
             result,
         });
         self.current = body_block;
@@ -1799,6 +1910,7 @@ impl Builder {
             }
         };
         self.unwind_scopes(target.scope_depth, escaping);
+        self.drop_abandoned_call_temporaries(target.temporary_call_depth);
         self.blocks[self.current].terminator = Some(Terminator::Goto(if continuing {
             target.continue_block
         } else {
@@ -1862,6 +1974,7 @@ impl Builder {
         // reverse order by hand: the same answer for drops, and nowhere to put
         // what a scope deferred (`D-133`).
         self.unwind_scopes(0, Some(value.local));
+        self.drop_abandoned_call_temporaries(0);
         // The input instance is spent either way, like the one the `Ok` arm
         // takes its payload out of.
         self.emit(Instruction::Free { local: value.local });
@@ -2422,6 +2535,156 @@ impl Builder {
             ty: expr.ty.clone(),
             owned_temporary: !self.is_copy(&expr.ty),
         })
+    }
+
+    /// Transfer only the runtime-selected owner on the edge that abandons its
+    /// call. The original slot remains call-owned on every answering path.
+    fn promote_break_temporaries(
+        &mut self,
+        value: &Value,
+        owners: &[TemporaryOwner],
+        depth: usize,
+    ) {
+        if owners.is_empty() {
+            return;
+        }
+        let tag = self.reference_owners[&value.local];
+        let candidates = self
+            .temporaries
+            .iter()
+            .filter(|temporary| temporary.call_depth > depth && owners.contains(&temporary.owner))
+            .cloned()
+            .collect::<Vec<_>>();
+        for original in candidates {
+            let promoted = BorrowedTemporary {
+                value: Value {
+                    local: self.temp(original.value.ty.clone()),
+                    ty: original.value.ty.clone(),
+                    owned_temporary: true,
+                },
+                initialized: self.temp(Type::Bool),
+                call_depth: depth,
+                owner: original.owner,
+            };
+            let expected = self.temp(Type::I64);
+            self.emit(Instruction::ConstInt {
+                dst: expected,
+                value: i64::from(original.owner.0) + 1,
+            });
+            let selected = self.temp(Type::Bool);
+            self.emit(Instruction::Binary {
+                dst: selected,
+                op: BinaryOp::Equal,
+                lhs: tag,
+                rhs: expected,
+                ty: Type::I64,
+            });
+            let check_active = self.block();
+            let transfer = self.block();
+            let next = self.block();
+            self.blocks[self.current].terminator = Some(Terminator::Branch {
+                condition: selected,
+                then_block: check_active,
+                else_block: next,
+            });
+            self.current = check_active;
+            self.blocks[self.current].terminator = Some(Terminator::Branch {
+                condition: original.initialized,
+                then_block: transfer,
+                else_block: next,
+            });
+            self.current = transfer;
+            // An enclosing argument loop can revisit this transfer site before
+            // its receiving call. The preceding iteration's borrow is dead,
+            // but its promoted owner still needs releasing before replacement.
+            self.drop_borrowed_temporaries(std::slice::from_ref(&promoted));
+            self.emit(Instruction::Assign {
+                dst: promoted.value.local,
+                src: original.value.local,
+            });
+            self.emit(Instruction::ConstBool {
+                dst: promoted.initialized,
+                value: true,
+            });
+            self.emit(Instruction::ConstBool {
+                dst: original.initialized,
+                value: false,
+            });
+            self.blocks[self.current].terminator = Some(Terminator::Goto(next));
+            self.current = next;
+            self.temporaries.push(promoted);
+        }
+    }
+
+    /// Define every pending site's dormant slot and false activation flag at
+    /// the point before its receiving call evaluates arguments.
+    fn initialize_borrowed_temporaries(
+        &mut self,
+        block: BlockId,
+        position: usize,
+        temporaries: &[BorrowedTemporary],
+        span: Span,
+    ) {
+        // The verifier deliberately does not correlate a flag with its owner.
+        // Define a dormant slot as well; only the flag permits reading it as
+        // an owned value.
+        self.blocks[block].statements.splice(
+            position..position,
+            temporaries.iter().flat_map(|temporary| {
+                [
+                    Statement {
+                        instruction: Instruction::ConstInt {
+                            dst: temporary.value.local,
+                            value: 0,
+                        },
+                        span,
+                    },
+                    Statement {
+                        instruction: Instruction::ConstBool {
+                            dst: temporary.initialized,
+                            value: false,
+                        },
+                        span,
+                    },
+                ]
+            }),
+        );
+    }
+
+    /// These flags describe runtime ownership, not the builder's traversal.
+    /// Clear them after a drop so an exit can release a pending call without
+    /// making another cleanup edge release the same owner again.
+    fn drop_borrowed_temporaries(&mut self, temporaries: &[BorrowedTemporary]) {
+        for temporary in temporaries.iter().rev() {
+            let drop_block = self.block();
+            let next_block = self.block();
+            self.blocks[self.current].terminator = Some(Terminator::Branch {
+                condition: temporary.initialized,
+                then_block: drop_block,
+                else_block: next_block,
+            });
+            self.current = drop_block;
+            self.drop_temporary(Some(temporary.value.clone()));
+            self.emit(Instruction::ConstBool {
+                dst: temporary.initialized,
+                value: false,
+            });
+            self.blocks[self.current].terminator = Some(Terminator::Goto(next_block));
+            self.current = next_block;
+        }
+    }
+
+    /// A loop exit abandons calls entered inside the loop, not an outer call
+    /// whose argument the loop is producing. A `try` abandons every call.
+    /// Keep the compile-time stack: another branch still needs its own edge.
+    fn drop_abandoned_call_temporaries(&mut self, surviving_depth: usize) {
+        let pending = self
+            .temporaries
+            .iter()
+            .filter(|temporary| temporary.call_depth > surviving_depth)
+            .cloned()
+            .collect::<Vec<_>>();
+        self.drop_borrowed_temporaries(&pending);
     }
 
     fn drop_temporary(&mut self, value: Option<Value>) {

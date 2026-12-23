@@ -12,6 +12,22 @@ mod traits;
 
 pub type BindingId = u32;
 
+/// One borrowed-temporary owner site introduced by `D-126`.
+///
+/// The id is copied through typed expressions and reference aliases so lowering
+/// can follow the actual borrowed value rather than guessing from traversal
+/// order. It is local to one analyzed program's typed expressions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct TemporaryOwner(pub u32);
+
+fn extend_temporary_owners(target: &mut Vec<TemporaryOwner>, source: &[TemporaryOwner]) {
+    for owner in source {
+        if !target.contains(owner) {
+            target.push(*owner);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct TypedProgram {
     pub functions: Vec<TypedFunction>,
@@ -117,6 +133,9 @@ pub struct TExpr {
     pub kind: TExprKind,
     pub ty: Type,
     pub span: Span,
+    /// Temporary owners this expression's reference value may point at.
+    #[serde(skip)]
+    pub temporary_owners: Vec<TemporaryOwner>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -199,6 +218,8 @@ pub enum TExprKind {
     /// is where the drop goes.
     BorrowTemporary {
         value: Box<TExpr>,
+        #[serde(skip)]
+        owner: TemporaryOwner,
     },
 
     /// A top-level `fn` handed to C as a function pointer (`D-124`).
@@ -412,6 +433,12 @@ struct LoopFrame {
     /// The type every `break` in this loop agrees on, once one has been seen or
     /// the context asked for one.
     result: Option<Type>,
+    /// The argument depth when the loop began, before its body entered any
+    /// call of its own.
+    argument_depth: usize,
+    /// Temporary owners carried by this loop's `break` values, for nested
+    /// loop expressions and for deciding whether a value escapes to a call.
+    result_owners: Vec<TemporaryOwner>,
 }
 
 #[derive(Clone, Debug)]
@@ -432,6 +459,8 @@ struct Binding {
     /// A `(&mut T)` parameter is not one: the function was handed a borrow and
     /// not the aggregate it came from, so there is no field here to name.
     place: bool,
+    /// Temporary owners a reference-typed binding aliases (`D-126`).
+    temporary_owners: Vec<TemporaryOwner>,
 }
 
 /// What was already open when a `defer` body started being typed (`D-133`).
@@ -711,6 +740,8 @@ struct Analyzer<'a> {
     /// around a `lambda` body, which is a function that happens to be written
     /// inside an argument rather than part of one.
     argument_depth: usize,
+    /// Next borrowed-temporary owner id (`D-126`).
+    next_temporary_owner: u32,
     /// Whether the expression about to be typed sits where a statement goes
     /// (`D-163`). A `return` is a statement, so a branch, an arm, a loop body
     /// and the body of a function raise this for what they type; everywhere
@@ -941,6 +972,7 @@ impl<'a> Analyzer<'a> {
             trait_impls: HashMap::new(),
             trait_dispatch: HashMap::new(),
             argument_depth: 0,
+            next_temporary_owner: 0,
             statement: false,
             constant_context: false,
             language_items: language_items.clone(),
@@ -1708,6 +1740,7 @@ impl<'a> Analyzer<'a> {
                 owns_loan: false,
                 captured: false,
                 place: false,
+                temporary_owners: Vec::new(),
             };
             self.refuse_function_shadow(&param.name, &parameter_type, param.span);
             if self.env.insert(param.name.clone(), binding).is_err() {
@@ -1749,7 +1782,7 @@ impl<'a> Analyzer<'a> {
         // (`D-163`). A flag left standing would leak the position of one
         // expression into the next sibling typed after it.
         let statement = std::mem::take(&mut self.statement);
-        let typed = match &expr.kind {
+        let mut typed = match &expr.kind {
             ExprKind::Unit => self.typed(expr, Type::Unit, TExprKind::Unit),
             ExprKind::Bool(value) => self.typed(expr, Type::Bool, TExprKind::Bool(*value)),
             // A literal takes its type from what is expected of it and falls
@@ -1810,6 +1843,7 @@ impl<'a> Analyzer<'a> {
                     owns_loan,
                     captured: false,
                     place: false,
+                    temporary_owners: Vec::new(),
                 };
                 self.refuse_function_shadow(name, &value.ty, expr.span);
                 self.env.rebind(name.clone(), binding);
@@ -1932,7 +1966,57 @@ impl<'a> Analyzer<'a> {
                 }
             }
         }
+        self.propagate_temporary_owners(&mut typed);
         typed
+    }
+
+    /// Records which borrowed-temporary owners a reference value can carry.
+    ///
+    /// This follows the value through reference aliases, conditional branches
+    /// and loop results, so a `break` of a local alias has the same owners as
+    /// breaking the borrow expression directly (`D-126`, `D-185`).
+    fn propagate_temporary_owners(&mut self, typed: &mut TExpr) {
+        let owners = match &typed.kind {
+            TExprKind::BorrowTemporary { owner, .. } => vec![*owner],
+            TExprKind::Const { value, .. } => value.temporary_owners.clone(),
+            TExprKind::Var(id) => self
+                .env
+                .bindings
+                .get(id)
+                .map(|binding| binding.temporary_owners.clone())
+                .unwrap_or_default(),
+            TExprKind::If {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                let mut owners = then_expr.temporary_owners.clone();
+                extend_temporary_owners(&mut owners, &else_expr.temporary_owners);
+                owners
+            }
+            TExprKind::Match { arms, .. } => {
+                let mut owners = Vec::new();
+                for arm in arms {
+                    extend_temporary_owners(&mut owners, &arm.body.temporary_owners);
+                }
+                owners
+            }
+            TExprKind::Do(items) => items
+                .last()
+                .map(|last| last.temporary_owners.clone())
+                .unwrap_or_default(),
+            TExprKind::Let { id, value, .. } => {
+                let owners = value.temporary_owners.clone();
+                if let Some(binding) = self.env.bindings.get_mut(id) {
+                    binding.temporary_owners = owners;
+                }
+                Vec::new()
+            }
+            // Set by `loop_expr` from the break values of this loop.
+            TExprKind::Loop { .. } => typed.temporary_owners.clone(),
+            _ => Vec::new(),
+        };
+        typed.temporary_owners = owners;
     }
 
     fn reference_loan(&self, value: &TExpr) -> Option<(BindingId, bool)> {
@@ -1988,6 +2072,7 @@ impl<'a> Analyzer<'a> {
                 name: constant,
                 value: Box::new(value),
             },
+            temporary_owners: Vec::new(),
         })
     }
 
@@ -2652,6 +2737,7 @@ impl<'a> Analyzer<'a> {
             ty: Type::Bool,
             kind: TExprKind::Bool(kind),
             span: expr.span,
+            temporary_owners: Vec::new(),
         };
         let mut folded = typed.pop().expect("`and`/`or` has at least two operands");
         while let Some(condition) = typed.pop() {
@@ -2667,6 +2753,7 @@ impl<'a> Analyzer<'a> {
                     then_expr: Box::new(then_expr),
                     else_expr: Box::new(else_expr),
                 },
+                temporary_owners: Vec::new(),
             };
         }
         folded
@@ -2707,6 +2794,25 @@ impl<'a> Analyzer<'a> {
             return self.typed(expr, Type::Unit, TExprKind::Break(Some(Box::new(value))));
         }
         let value = self.expr(value, frame.result.as_ref());
+        if frame.argument_depth == 0 && !value.temporary_owners.is_empty() {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::OWNERSHIP,
+                    self.file,
+                    expr.span,
+                    "a borrowed temporary cannot leave a loop without a call to receive it",
+                )
+                .with_help(
+                    "pass the loop's value directly to its receiving call, or bind the owned value before breaking",
+                )
+                .with_note(
+                    "a borrowed temporary dies when the call it was passed to returns; this `break` abandons that call and has no other receiver",
+                ),
+            );
+        }
+        if let Some(current) = self.loops.last_mut() {
+            extend_temporary_owners(&mut current.result_owners, &value.temporary_owners);
+        }
         self.agree_on_break_type(expr.span, &value.ty);
         self.typed(expr, Type::Unit, TExprKind::Break(Some(Box::new(value))))
     }
@@ -2832,12 +2938,15 @@ impl<'a> Analyzer<'a> {
         self.loops.push(LoopFrame {
             conditional: condition.is_some(),
             result: expected.filter(|_| condition.is_none()).cloned(),
+            argument_depth: self.argument_depth,
+            result_owners: Vec::new(),
         });
         self.env.push();
         self.statement = true;
         let body = Box::new(self.expr(body, Some(&Type::Unit)));
         self.env.pop();
         let frame = self.loops.pop().expect("the frame was just pushed");
+        let result_owners = frame.result_owners.clone();
         let result = if frame.conditional {
             Type::Unit
         } else {
@@ -2881,10 +2990,14 @@ impl<'a> Analyzer<'a> {
             );
         }
 
-        match condition {
+        let mut typed = match condition {
             Some(condition) => self.typed(expr, Type::Unit, TExprKind::While { condition, body }),
             None => self.typed(expr, result, TExprKind::Loop { body }),
+        };
+        if matches!(typed.kind, TExprKind::Loop { .. }) {
+            typed.temporary_owners = result_owners;
         }
+        typed
     }
 
     fn borrow(&mut self, expr: &Expr, mutable: bool, value: &Expr) -> TExpr {
@@ -2995,6 +3108,7 @@ impl<'a> Analyzer<'a> {
         span: Span,
         inner: TExpr,
     ) -> TExpr {
+        let owner = self.fresh_temporary_owner();
         if self.argument_depth == 0 {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -3020,6 +3134,7 @@ impl<'a> Analyzer<'a> {
                 },
                 TExprKind::BorrowTemporary {
                     value: Box::new(inner),
+                    owner,
                 },
             );
         }
@@ -3038,6 +3153,7 @@ impl<'a> Analyzer<'a> {
             ty,
             TExprKind::BorrowTemporary {
                 value: Box::new(inner),
+                owner,
             },
         )
     }
@@ -3225,7 +3341,18 @@ impl<'a> Analyzer<'a> {
         for arm in arms {
             self.env = base.clone();
             self.env.push();
+            let first_pattern_binding = self.next_binding;
             let pattern = self.type_pattern(&arm.pattern, &scrutinee);
+            if borrowed {
+                // A field reference keeps the aggregate's temporary alive, not
+                // a separate owner of the field. Guards and break values must
+                // carry the same provenance as the borrowed scrutinee.
+                for (id, binding) in &mut self.env.bindings {
+                    if *id >= first_pattern_binding {
+                        binding.temporary_owners = value.temporary_owners.clone();
+                    }
+                }
+            }
             // A guarded arm proves nothing (`D-121`). It is tested last, its
             // condition can be false, and so the value it did not take is
             // still the next arm's business: it counts toward neither the
@@ -3410,6 +3537,7 @@ impl<'a> Analyzer<'a> {
                     owns_loan: false,
                     captured: false,
                     place,
+                    temporary_owners: Vec::new(),
                 };
                 self.refuse_function_shadow(name, &ty, pattern.span);
                 if self.env.insert(name.clone(), binding).is_err() {
@@ -3990,6 +4118,7 @@ impl<'a> Analyzer<'a> {
                 owns_loan: false,
                 captured: true,
                 place: false,
+                temporary_owners: Vec::new(),
             };
             if self.env.insert(capture.name.clone(), binding).is_err() {
                 self.error(
@@ -4024,6 +4153,7 @@ impl<'a> Analyzer<'a> {
                 owns_loan: false,
                 captured: false,
                 place: false,
+                temporary_owners: Vec::new(),
             };
             self.refuse_function_shadow(&param.name, &parameter_type, param.span);
             if self.env.insert(param.name.clone(), binding).is_err() {
@@ -5439,7 +5569,7 @@ impl<'a> Analyzer<'a> {
             // A function pointer names a concrete function and carries no type
             // arguments: a generic one is refused where the node is made.
             TExprKind::FnPointer { .. } => {}
-            TExprKind::BorrowTemporary { value } => self.materialize_typed_expr(value),
+            TExprKind::BorrowTemporary { value, .. } => self.materialize_typed_expr(value),
             TExprKind::Convert { value } => self.materialize_typed_expr(value),
             TExprKind::Try {
                 value,
@@ -5625,6 +5755,7 @@ impl<'a> Analyzer<'a> {
             kind,
             ty,
             span: expr.span,
+            temporary_owners: Vec::new(),
         }
     }
 
@@ -5632,6 +5763,12 @@ impl<'a> Analyzer<'a> {
         let id = self.next_binding;
         self.next_binding += 1;
         id
+    }
+
+    fn fresh_temporary_owner(&mut self) -> TemporaryOwner {
+        let owner = TemporaryOwner(self.next_temporary_owner);
+        self.next_temporary_owner += 1;
+        owner
     }
 
     fn error(&mut self, span: Span, message: impl Into<String>) {
@@ -6709,7 +6846,7 @@ fn specialize_expr(
         }
         // Nothing to specialize: the node exists only for a concrete function.
         TExprKind::FnPointer { .. } => {}
-        TExprKind::BorrowTemporary { value } => {
+        TExprKind::BorrowTemporary { value, .. } => {
             specialize_expr(value, substitutions, queue, dispatch, instances)
         }
         TExprKind::FnRef { name, type_args } => {

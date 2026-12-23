@@ -1,0 +1,171 @@
+; Branch-local owners live through their receiving call, on only selected paths.
+(take std:prelude Result)
+
+(extern "sl_rt_print_bytes" (write (text &String) (length i64)) -> unit)
+
+(fn emit ((text &String)) -> unit
+  (write text (len text)))
+
+(fn pair ((left &String) (right &String)) -> unit
+  (emit left)
+  (emit right))
+
+(fn word ((flag bool)) -> unit
+  (write (if flag &"yes" &"no") (if flag 3 2)))
+
+(fn choose ((first bool) (second bool)) -> unit
+  (pair (if first &"a" &"b") (if second &"c" &"d")))
+
+(fn nested ((flag bool)) -> unit
+  (emit &(clone (if flag &"N" &"n")))
+  (let callback pair)
+  (callback (if flag &"I" &"i") (if flag &"J" &"j")))
+
+(fn matched ((number i64)) -> unit
+  (emit
+    (match number
+      (0 when (= (len (if (= number 0) &"guard" &"")) 0) &"unused")
+      (0 &"zero")
+      (1 &"one")
+      (_ (if (= number 2) &"two" &"many"|)
+
+(fn list-length ((values &(List String))) -> unit
+  (when (!= (len values) 2)
+    (emit &"wrong list")))
+
+(struct Parcel ((name String) (values (List String|)
+
+(fn parcel ((value &Parcel)) -> unit
+  (match value
+    ((Parcel :name name :values values)
+      (emit name)
+      (list-length values|)
+
+(fn aggregates ((flag bool)) -> unit
+  (list-length (if flag &(list "a" "b") &(list "c" "d")))
+  (parcel
+    (if flag
+      &(Parcel :name "P" :values (list "a" "b"))
+      &(Parcel :name "p" :values (list "c" "d"))))
+  (let callback
+    (clone (if flag &(lambda () () -> String "F") &(lambda () () -> String "f"))))
+  (emit &(callback)))
+
+(fn checked ((ok bool)) -> (Result i64 String)
+  (if ok (Result:Ok 0) (Result:Err "error")))
+
+(fn propagates ((flag bool) (ok bool)) -> (Result i64 String)
+  (let note "defer")
+  (defer (emit &note))
+  (pair (if flag &"T" &"t")
+    &(do
+       (try (checked ok))
+       (if flag "U" "u")))
+  (Result:Ok 1))
+
+(fn show-result ((value (Result i64 String))) -> unit
+  (match value
+    ((Result:Ok _) (emit &"ok"))
+    ((Result:Err reason) (emit &reason|)
+
+(fn loops () -> unit
+  (let mut number 0)
+  (while (< number 4)
+    (do
+      (++ number)
+      (pair (if (= number 1) &"abandoned" &"also abandoned")
+        (do
+          (when (= number 1)
+            (continue))
+          (when (= number 3)
+            (break))
+          &"!"))))
+  ; The loop produces an outer call's borrow; breaking must not release it.
+  (emit
+    (loop
+      (break &"break")))
+  ; One borrow site repeats before its receiving call. Only its final value
+  ; reaches that call; previous iterations must not lose their allocations.
+  (emit
+    (loop
+      (do
+        (let text &"repeat")
+        (++ number)
+        (when (< number 6)
+          (continue))
+        (break text))))
+  ; A break value borrowed inside a call the break abandons belongs to the
+  ; call around the loop, not to the call being left.
+  (emit
+    (loop
+      (emit
+        (do
+          (emit
+            (do
+              (break (if true &"E" &"e"))
+              &"unused"))
+          &"unused2"|)
+
+(fn early ((flag bool)) -> unit
+  (if flag
+    (do
+      (emit (if flag &"return" &"unselected"))
+      (return ()))
+    (emit &"fallthrough")))
+
+; Both owners already exist: only the selected reference escapes the inner
+; call, while the other owner ends on the abandoned-call edge.
+(fn choose-existing ((flag bool)) -> unit
+  (emit
+    (loop
+      (emit
+        (do
+          (let left &"left")
+          (let right &"right")
+          (break (if flag left right))
+          &"unused"|)
+
+; An outer argument loop revisits one promoted owner slot before its receiver
+; runs. Each replacement must release the preceding iteration's instance.
+(fn repeat-promoted () -> unit
+  (let mut count 0)
+  (emit
+    (loop
+      (do
+        (let alias
+          (loop
+            (emit
+              (do
+                (break &"again")
+                &"unused"))))
+        (++ count)
+        (when (< count 3)
+          (continue))
+        (break alias|)
+
+(fn main () -> i32
+  (word true)
+  (word false)
+  (choose true true)
+  (choose true false)
+  (choose false true)
+  (choose false false)
+  (nested true)
+  (nested false)
+  (matched 0)
+  (matched 1)
+  (matched 2)
+  (matched 3)
+  (aggregates true)
+  (aggregates false)
+  (show-result (propagates true true))
+  (show-result (propagates false true))
+  (show-result (propagates true false))
+  (show-result (propagates false false))
+  (loops)
+  (early true)
+  (early false)
+  (choose-existing true)
+  (choose-existing false)
+  (repeat-promoted)
+  0)

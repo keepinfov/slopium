@@ -35,6 +35,7 @@ programs=(
   "tests/projects/pass/basics/src/main.slp"
   "tests/projects/pass/loops/src/main.slp"
   "tests/projects/pass/value-order/src/main.slp"
+  "tests/projects/pass/conditional-temporaries/src/main.slp"
   "tests/projects/pass/aggregates-patterns/src/main.slp"
   "tests/projects/pass/generic-try/src/main.slp"
   "tests/projects/pass/static-traits/src/main.slp"
