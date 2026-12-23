@@ -39,6 +39,7 @@ programs=(
   "tests/projects/pass/aggregates-patterns/src/main.slp"
   "tests/projects/pass/generic-try/src/main.slp"
   "tests/projects/pass/static-traits/src/main.slp"
+  "tests/projects/pass/display/src/main.slp"
   "tests/projects/pass/unit-value-slots/src/main.slp"
   "tests/projects/pass/linear-list/src/main.slp"
   "tests/projects/pass/process-io/src/main.slp"
@@ -179,7 +180,8 @@ check_target() {
 
   for source in "${programs[@]}"; do
     local modules=()
-    [[ "$source" != tests/projects/pass/static-traits/src/main.slp ]] || modules=(
+    [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+       "$source" != tests/projects/pass/display/src/main.slp ]] || modules=(
       --source-root "$(dirname "$source")" --toolchain-dependency std)
     for profile in dev release; do
       local stem opt
@@ -268,7 +270,8 @@ echo "object-check: $host_checked x86-64 objects match the assembler ... ok"
 host_run=0
 for source in "${programs[@]}"; do
   modules=()
-  [[ "$source" != tests/projects/pass/static-traits/src/main.slp ]] || modules=(
+  [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+       "$source" != tests/projects/pass/display/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
   "$slopic" --emit exe "${modules[@]}" -o "$scratch/ours.out" "$source" >/dev/null
   SLOPIUM_OBJECT_WRITER=external "$slopic" --emit exe "${modules[@]}" -o "$scratch/gas.out" "$source" >/dev/null
@@ -310,7 +313,8 @@ fi
 cross_run=0
 for source in "${programs[@]}"; do
   modules=()
-  [[ "$source" != tests/projects/pass/static-traits/src/main.slp ]] || modules=(
+  [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+       "$source" != tests/projects/pass/display/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
   "$slopic" --emit exe "${modules[@]}" --cc "$cross_cc" --target "$cross_target" \
     -o "$scratch/ours.out" "$source" >/dev/null

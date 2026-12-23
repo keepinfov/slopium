@@ -1,16 +1,9 @@
-; Standard input and output.
-;
-; There are no traits and none are planned (`D-088`), so one name cannot print
-; every printable type and the widths are separate functions. What changed at
-; v0.5.3 is that only the two byte-writing entry points are still C: a number
-; reaches them through `core:string:from-i64`, and `read-i64` is `read-line`
-; and `to-i64` (`D-086`, `D-087`). There is no `print-i32` and there will not
-; be one: since v0.6.1 an `i32` widens at the call, as `(print-i64 (as i64
-; value))` (`D-090`). `D-107` made that eight types rather than two and did not
-; change the rule — the only pair here is signed and unsigned, because they are
-; the two that disagree about what a full machine word means.
+; Standard input and output. Generic printing uses borrowed Display values
+; and renders into an owned String before crossing the existing byte ABI.
+; Typed helpers keep their concrete function types and historical spelling.
 
 (take core:option Option)
+(take core:fmt Display render)
 (take core:string from-i64 from-u64 to-i64 trim)
 
 (export print println print-i64 println-i64 print-u64 println-u64 print-bool
@@ -29,23 +22,29 @@
 ; (`D-085`).
 (extern "sl_rt_last_error" (last-error) -> i64)
 
-(fn print ((text &String)) -> unit
-  (write-bytes text (len text)))
+(fn print ((T : Display)) ((value &T)) -> unit
+  (let text (render value))
+  (write-bytes &text (len &text)))
 
-(fn println ((text &String)) -> unit
-  (write-line-bytes text (len text)))
+(fn println ((T : Display)) ((value &T)) -> unit
+  (let text (render value))
+  (write-line-bytes &text (len &text)))
 
 (fn print-i64 ((value i64)) -> unit
-  (print &(from-i64 value)))
+  (let text (from-i64 value))
+  (write-bytes &text (len &text)))
 
 (fn println-i64 ((value i64)) -> unit
-  (println &(from-i64 value)))
+  (let text (from-i64 value))
+  (write-line-bytes &text (len &text)))
 
 (fn print-u64 ((value u64)) -> unit
-  (print &(from-u64 value)))
+  (let text (from-u64 value))
+  (write-bytes &text (len &text)))
 
 (fn println-u64 ((value u64)) -> unit
-  (println &(from-u64 value)))
+  (let text (from-u64 value))
+  (write-line-bytes &text (len &text)))
 
 (fn print-bool ((flag bool)) -> unit
   (print-i64 (if flag 1 0)))

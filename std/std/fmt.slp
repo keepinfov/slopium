@@ -1,0 +1,3 @@
+; The same formatting protocol for hosted packages, without another printer.
+(export (core:fmt:Display :as Display) (core:fmt:write :as write)
+  (core:fmt:render :as render))

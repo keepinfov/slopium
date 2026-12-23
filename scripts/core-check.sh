@@ -59,6 +59,7 @@ cat > "$work/program.slp" <<'SLP'
 (take core:string from-i64 to-i64 from-u64 to-u64 hash equals
   hex-from-u64 hex-prefixed-from-u64 concat)
 (take core:float from-f64 to-f64 write-f64)
+(take core:fmt write render)
 (take core:map Map new insert lookup)
 (take core:builder (new :as builder-new) write-str write-byte write-i64 write-u64 size build)
 (take core:panic assert)
@@ -81,6 +82,15 @@ cat > "$work/program.slp" <<'SLP'
 ; type computes at 64 bits and is put back into its own width by a shift or a
 ; mask, and an unsigned one divides with an instruction rather than a call, so
 ; none of it can want libc — which is what `nm -u` below is asked to confirm.
+(fn display-answer () -> i64
+  (let mut out (builder-new))
+  (write &mut out &(as i32 42))
+  (write &mut out &true)
+  (write &mut out &0.1)
+  (let text (build out))
+  (if (and (equals &text &"42true0.10000000000000001")
+           (equals &(render &(as u8 255)) &"255")) 42 0))
+
 (fn narrow-answer () -> i64
   (let masked (bit-and (as u8 0xFF) 0x2A))
   (let widened (as u64 masked))
@@ -184,7 +194,7 @@ cat > "$work/program.slp" <<'SLP'
                   ((Option:Some held)
                     (if (and (= held 2) (= (narrow-answer) 42) (= (pointer-answer) 42)
                         (= (builder-answer) 42) (= (packed-builder-answer) 42)
-                        (= (list-answer) 42))
+                        (= (list-answer) 42) (= (display-answer) 42))
                       (do
                         ; And unsigned text, which is the one thing `D-107`
                         ; added to the library.

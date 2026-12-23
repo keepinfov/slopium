@@ -189,6 +189,7 @@ of what was believed at the time is the part worth keeping.
 - [D-177 — numeric updates read a value and write an existing place](#d-177--numeric-updates-read-a-value-and-write-an-existing-place)
 - [D-183 — related diagnostic labels retain their own source](#d-183--related-diagnostic-labels-retain-their-own-source)
 - [D-185 — pending argument owners are active on runtime paths, not traversal paths](#d-185--pending-argument-owners-are-active-on-runtime-paths-not-traversal-paths)
+- [D-186 — display borrows a value, and io owns generic printing](#d-186--display-borrows-a-value-and-io-owns-generic-printing)
 
 ## D-001 — a native compiler, without LLVM
 
@@ -4646,3 +4647,44 @@ captured, and a valued break ends the loop. The selected final instance lives
 through its receiving call. No hidden clone, additional heap allocation,
 reference ABI change or trap unwinding is introduced; `D-163` still refuses
 `return` inside arguments.
+
+
+## D-186 — display borrows a value, and io owns generic printing
+
+Status: approved · 2026-12-23
+
+Use `D-184`'s static capabilities for a library formatting protocol, not a
+closed compiler table of printable types. `core:fmt` exports `Display`, whose
+required method takes `&Self` and `&mut Builder`, a builder-first `write` and
+an owned-string `render`. `std:fmt` re-exports that same protocol. Implement
+`String`, `bool` and every signed/unsigned integer width in `core:fmt`; put
+`f64` beside its existing decimal formatter in `core:float`. User types opt in
+with ordinary concrete implementations. No automatic field dump, implicit
+borrow, hidden clone, generic implementation, erased dispatch or new syntax is
+introduced. Implementations remain ordinary functions with ordinary effects;
+the protocol is not a purity restriction. `D-125`'s literal-format reservation
+remains a separate unit.
+
+Keep standard input and output in `std:io`. Its `print` and `println` require
+`Display`, render one owned string and pass its bytes and length to the existing
+runtime ABI; input and output-error behavior stay unchanged. Even a borrowed
+`String` is rendered through a builder, so this is not allocation-free output.
+A generic printer used as a value needs a concrete expected `Fn` type under
+ordinary inference; a previously unconstrained `(let printer println)` must
+supply one. This source migration is explicit, not disguised as full backward
+compatibility. Existing numeric/boolean helpers retain their concrete function
+types. Boolean `Display` writes `true`/`false`; the older boolean helpers still
+write `1`/`0`. Unit has no default textual spelling.
+
+The module graph is part of the cost contract: `core:fmt` imports the builder,
+never the float formatter; `core:float` may import the protocol. Header discovery
+finds the implementation without an import-order switch, but only selected
+implementation bodies belong in linked objects. Legacy `std:float` helpers
+continue converting to strings before calling generic IO: specializing an
+unused nongeneric helper on `f64` would otherwise place float-owned work in
+integer IO's module. Check real separate-object integer-only binaries and a
+positive float control in both profiles/targets, including symbol absence and
+text size; do not infer fine-grained function elimination from module linking.
+Existing `write-f64` still allocates an intermediate string. Raw byte writes,
+serialization, resource ownership and structural clone remain separate
+contracts; implementing `Display` grants no permission to duplicate a resource.

@@ -5,10 +5,9 @@
 ; over. `map-err` is what lets a caller widen an error type without a `match`.
 ;
 ; `try` is still the shorter way to write early return, and it stays the right
-; tool for a chain inside one function. These are for the cases `try` cannot
-; reach: a `Result` handled somewhere other than the function that produced it,
-; and any generic body at all — `try` reads the error type out of the instance
-; table, which a generic body has no entry in (`D-095`).
+; tool for a chain inside one function, including generic bodies (`D-180`).
+; These combinators handle a Result somewhere other than the function that
+; produced it, without writing the same match again (`D-095`).
 
 (take core:option Option)
 

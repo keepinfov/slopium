@@ -1,0 +1,56 @@
+; Static text formatting over a caller-owned builder (`D-186`).
+; Raw bytes and serialization are separate contracts; Display borrows its input.
+(take core:builder Builder new build write-str write-i64 write-u64)
+
+(export Display write render)
+
+(trait Display
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit))
+
+(fn write ((T : Display)) ((out &mut Builder) (value &T)) -> unit
+  (Display:fmt value out))
+
+(fn render ((T : Display)) ((value &T)) -> String
+  (let mut out (new))
+  (write &mut out value)
+  (build out))
+
+(impl Display String
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-str out value)))
+
+(impl Display bool
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-str out (if (clone value) &"true" &"false"|)
+
+(impl Display i8
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-i64 out (as i64 (clone value|)
+
+(impl Display i16
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-i64 out (as i64 (clone value|)
+
+(impl Display i32
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-i64 out (as i64 (clone value|)
+
+(impl Display i64
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-i64 out (clone value|)
+
+(impl Display u8
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-u64 out (as u64 (clone value|)
+
+(impl Display u16
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-u64 out (as u64 (clone value|)
+
+(impl Display u32
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-u64 out (as u64 (clone value|)
+
+(impl Display u64
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-u64 out (clone value|)

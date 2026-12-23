@@ -2745,6 +2745,61 @@ mod tests {
     }
 
     #[test]
+    fn bundled_display_exports_resolve_through_std_and_generic_io() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("slopium-lsp-display-{}-{id}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Slopium.toml"),
+            "[package]\nname = \"display-lsp\"\nversion = \"0.1.0\"\nentry = \"src/main.slp\"\nsource = \"src\"\n\n[dependencies]\nstd = { toolchain = true }\n",
+        )
+        .unwrap();
+        let source = r#"
+(take std:builder Builder)
+(take std:fmt Display write render)
+(take std:io println)
+(struct Label ((text String)))
+(impl Display Label
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (match value
+      ((Label :text text) (write out text)))))
+(fn main () -> i32
+  (let value (Label :text "ready"))
+  (let text (render &value))
+  (let printer println : (Fn ((& String)) unit))
+  (printer &text)
+  (println &value)
+  0)
+"#;
+        let path = root.join("src/main.slp");
+        fs::write(&path, source).unwrap();
+        let uri = path_file_uri(&path.canonicalize().unwrap());
+        let mut server = Server::default();
+        assert!(server.update(uri.clone(), 1, source.into()));
+        let diagnostics = &server.workspace.as_ref().unwrap().diagnostics[&uri];
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let definition = server
+            .definition(&json!({
+                "textDocument": { "uri": uri },
+                "position": offset_position(source, source.rfind("render &value").unwrap())
+            }))
+            .unwrap();
+        assert!(definition["uri"].as_str().unwrap().contains("core/fmt.slp"));
+        let completion = server
+            .completion(&json!({
+                "textDocument": { "uri": uri },
+                "position": offset_position(source, source.rfind("0)").unwrap())
+            }))
+            .unwrap();
+        let items = completion["items"].as_array().unwrap();
+        for name in ["Display", "write", "render", "println"] {
+            assert!(items.iter().any(|item| item["label"] == name), "{name}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn custom_standard_library_does_not_require_main() {
         let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(

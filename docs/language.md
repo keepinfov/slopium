@@ -1363,6 +1363,29 @@ the builder by value, because the bytes leave with the string. `write-i64` and
 where the decimal formatter already lives (`D-097`) and the one write that
 allocates.
 
+`core:fmt` supplies static borrowed text formatting (`D-186`); `std:fmt`
+re-exports `Display`, `write` and `render` for a hosted program. `Display`
+requires `fmt ((value &Self) (out &mut Builder)) -> unit`. The generic
+`write` takes the builder first, then `&T`, and returns `unit`; `render` takes
+`&T` and returns an owned `String`. Both require `T : Display`. Calls use
+ordinary explicit references, and a user implementation composes by forwarding
+borrowed fields rather than consuming or cloning its record.
+
+Implementations cover `String`, `bool`, all eight integer widths and `f64`.
+Strings preserve their bytes, including NUL and non-UTF-8 data. Integers are
+decimal; widening narrow integers happens explicitly inside the library, not
+through a new implicit conversion rule. Boolean `Display` spells `true` and
+`false`. Unit and user aggregates have no automatic implementation. A raw
+`write-byte` still appends one byte, whereas formatting a `u8` writes decimal
+digits. Formatting is not JSON, serialization or reflection.
+
+`core:float` owns the `f64` implementation and forwards to `write-f64` without
+making `core:fmt` depend on float code. The same decimal rules below apply,
+including the existing intermediate-string allocation. `render` creates a
+builder and a result string; `write` reuses the caller's builder but does not
+promise every implementation is allocation-free. Literal formatting syntax is
+still reserved, not provided by importing this module.
+
 `std:map` and `std:set` are a hash map and a hash set, and neither knows what a
 key is. Both take the two functions that make a key a key:
 
@@ -1439,24 +1462,25 @@ exact rather than approximate: a double is `significand * 2^exponent`, and that
 product is a finite decimal, reached by multiplying an integer by two or by
 five and never by scaling the float itself.
 
-`std:io` has `print` and `println` over `&String`, `print-i64`,
-`println-i64`, `print-u64`, `println-u64`, `print-bool` and `println-bool`,
-`read-line` returning `(Option String)` without LF/CRLF, and `read-i64`
-returning `(Option i64)`.
-**A printed `bool` is a digit** — `1` for `true`, `0` for `false`, from
-`print-bool` and `println-bool` alike — so `(println-bool true)` writes `1`
-and `(println-bool false)` writes `0`, the line break being all that the
-second name of the pair adds. The words `true` and `false` are the language's
-spelling of the two values in source and they stay there: both bodies are
-Slopium over `print-i64` and `println-i64`, with `(if flag 1 0)` the whole of
-what either adds, so a bool's printed form is an integer's printed form, and
-a program that wants the word on the page writes the string:
-`(println &"true")`.
-These library functions are still concrete (`D-078`): the static trait
-mechanism (`D-184`) does not itself change their signatures or add a formatting
-protocol. An `i32` reaches `println-i64` as `(println-i64 (as i64 value))`.
-`println-f64` remains in `std:float` for the size reason above, not because it
-is a different kind of thing.
+`std:io` has generic `print` and `println` over `&T` where `T : Display`,
+plus concrete `print-i64`, `println-i64`, `print-u64`, `println-u64`,
+`print-bool` and `println-bool`. Input remains `read-line` returning
+`(Option String)` without LF/CRLF and `read-i64` returning `(Option i64)`.
+Generic output first renders an owned string and then uses the existing
+length-aware byte-output ABI, including when its input is already a string.
+Current output-error behavior is unchanged.
+
+The older boolean helpers keep their digit spelling: `(println-bool true)`
+writes `1`, while `(println &true)` writes `true`. Numeric helpers still take
+values of their stated types; an `i32` reaches `println-i64` through an
+explicit cast. Ordinary string calls remain valid, but `print` and `println`
+are now generic function values. An unconstrained `(let printer println)`
+needs a concrete expected type, for example
+`(let printer println : (Fn ((& String)) unit))`. These are still functions,
+not macros; no implicit borrow or type-erased printer is introduced.
+`println-f64` remains in `std:float`, retaining the same concrete function type
+and decimal spelling. It still converts to a string before generic output.
+
 
 `std:fs` reads and writes whole files: `read`, `write`, `exists` and `delete`,
 each taking a path, returning `(Result T Error)` where `Error` carries an

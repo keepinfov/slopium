@@ -1,0 +1,103 @@
+(take std:builder Builder new build size)
+(take std:fmt Display write render)
+(take std:io print println print-i64 println-i64 println-u64 print-bool println-bool)
+(take std:float from-f64)
+(take std:string equals)
+
+(struct User ((id i32) (name String)))
+(struct Envelope ((user User)))
+
+(impl Display User
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (match value
+      ((User :id id :name name)
+        (write out &"User(")
+        (write out id)
+        (write out &", ")
+        (write out name)
+        (write out &")"|)
+
+(impl Display Envelope
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (match value
+      ((Envelope :user user)
+        (write out &"[")
+        (write out user)
+        (write out &"]"|)
+
+(fn describe ((T : Display)) ((value &T)) -> String
+  (render value))
+
+(fn main () -> i32
+  (let user (User :id 42 :name "Ada"))
+  (let envelope (Envelope :user user))
+  (println &envelope)
+  (println &true)
+  (println &false)
+  (println &(as u8 255))
+  (println &(/ 1.0 10.0))
+  (let printer println : (Fn ((& String)) unit))
+  (printer &"function value")
+  (print-bool true)
+  (println-bool false)
+  (print-i64 -42)
+  (println-u64 18446744073709551615)
+  (let legacy println-i64)
+  (legacy 7)
+  0)
+
+(test "strings preserve NUL high bytes and UTF-8 without consuming the source"
+  (let text "a\0\xffé")
+  (let rendered (render &text))
+  (and (equals &text &rendered) (equals &text &"a\0\xffé")))
+
+(test "boolean Display spells words"
+  (and (equals &(render &true) &"true") (equals &(render &false) &"false")))
+
+(test "signed widths keep their extrema"
+  (and (equals &(render &(as i8 -128)) &"-128")
+       (equals &(render &(as i16 -32768)) &"-32768")
+       (equals &(render &(as i32 -2147483648)) &"-2147483648")
+       (equals &(render &-9223372036854775808) &"-9223372036854775808")
+       (equals &(render &(as i8 127)) &"127")
+       (equals &(render &(as i16 32767)) &"32767")
+       (equals &(render &(as i32 2147483647)) &"2147483647")
+       (equals &(render &9223372036854775807) &"9223372036854775807")))
+
+(test "unsigned widths keep their full range"
+  (and (equals &(render &(as u8 255)) &"255")
+       (equals &(render &(as u16 65535)) &"65535")
+       (equals &(render &(as u32 4294967295)) &"4294967295")
+       (equals &(render &(as u64 18446744073709551615)) &"18446744073709551615")
+       (equals &(render &(as u8 0)) &"0")
+       (equals &(render &(as u16 0)) &"0")
+       (equals &(render &(as u32 0)) &"0")
+       (equals &(render &(as u64 0)) &"0")))
+
+(test "float Display delegates the existing decimal formatter"
+  (let value (/ (- 0.0 1.0) 3.0))
+  (and (equals &(render &value) &(from-f64 value)) (equals &(render &-0.0) &"-0.0")))
+
+(test "user implementations compose through borrowed fields and generic bounds"
+  (let value (Envelope :user (User :id 42 :name "Ada")))
+  (and (equals &(describe &value) &"[User(42, Ada)]")
+       (equals &(render &value) &"[User(42, Ada)]")))
+
+(test "write appends to the caller's builder and leaves the input owned"
+  (let mut out (new))
+  (let value (User :id 7 :name "Grace"))
+  (write &mut out &"prefix ")
+  (write &mut out &value)
+  (and (= (size &out) 21)
+       (equals &(build out) &"prefix User(7, Grace)")
+       (equals &(render &value) &"User(7, Grace)")))
+
+(test "generic and trait method values specialize from an expected Fn type"
+  (let renderer render : (Fn ((& i32)) String))
+  (let writer write : (Fn (&mut Builder &i32) unit))
+  (let method Display:fmt : (Fn (&i32 &mut Builder) unit))
+  (let mut out (new))
+  (let value (as i32 42))
+  (writer &mut out &value)
+  (method &value &mut out)
+  (and (equals &(renderer &value) &"42") (equals &(build out) &"4242")))

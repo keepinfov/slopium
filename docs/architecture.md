@@ -522,8 +522,8 @@ itself lives one level lower again, in `slopium-std`: the sources are ordinary
 `.slp` files under `std/`, and the compiler hands them to name resolution while
 the manager hashes them into the lock, so those two cannot disagree about what
 the library contains (`D-076`). There are two bundled packages — `core`, which
-carries `Option`, `Result`, `string`, `float`, `map`, `set` and the language
-items, and `std`, which
+carries `Option`, `Result`, `string`, `builder`, `fmt`, `float`, `map`, `set`
+and the language items, and `std`, which
 carries `io`, `process` and `fs`, depends on `core`, and re-exports its
 language items through a `prelude` module so that exactly one direct dependency
 ever declares them (`D-082`). `std:string` re-exports `core:string` for the
@@ -532,6 +532,25 @@ analyzes an open file as the member that owns it. `slopic` still types
 and lowers the package as one semantic unit, then emits only the selected
 owner module for each object invocation. Generated function/type/drop/clone
 symbols use deterministic global names so objects link independently.
+
+Library formatting (`D-186`) uses that ordinary static dispatch. `core:fmt`
+imports `core:builder` but never `core:float`; the float module owns the `f64`
+implementation and may import `Display`. `std:fmt` re-exports the canonical
+protocol, while `std:io` specializes generic `print`/`println` over borrowed
+values. Each printer renders one owned string before the existing length-aware
+runtime call, with no new ABI or hosted dependency in `core:fmt`. This includes the
+extra render/copy for a `String`, and `write-f64` keeps its own intermediate
+string allocation. Old numeric helpers use byte output directly; old float
+helpers preserve their string boundary instead of creating unused IO-owned
+`f64` specializations. Concrete boolean helpers keep their digit spelling.
+
+`display-check.sh` inspects actual separate-module executables in both profiles
+and targets: integer-only output must omit float formatter symbols, while an
+`f64` positive control must contain them. It also checks output and records
+text sizes. This proves module-level isolation, not per-function dead-code
+elimination. The ordinary compiler/header graph also supplies formatter symbols
+to the language server; neither editor keyword tables nor compiler builtin
+lists grow just because a library exports `Display`, `write` and `render`.
 
 Static traits (`D-184`) are collected with module headers. Resolution preserves
 canonical trait/member names through imports and re-exports, records each
