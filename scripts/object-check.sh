@@ -36,6 +36,7 @@ programs=(
   "tests/projects/pass/loops/src/main.slp"
   "tests/projects/pass/value-order/src/main.slp"
   "tests/projects/pass/conditional-temporaries/src/main.slp"
+  "tests/projects/pass/call-argument-loans/src/main.slp"
   "tests/projects/pass/aggregates-patterns/src/main.slp"
   "tests/projects/pass/generic-try/src/main.slp"
   "tests/projects/pass/static-traits/src/main.slp"
@@ -181,7 +182,8 @@ check_target() {
   for source in "${programs[@]}"; do
     local modules=()
     [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
-       "$source" != tests/projects/pass/display/src/main.slp ]] || modules=(
+       "$source" != tests/projects/pass/display/src/main.slp &&
+       "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
       --source-root "$(dirname "$source")" --toolchain-dependency std)
     for profile in dev release; do
       local stem opt
@@ -271,7 +273,8 @@ host_run=0
 for source in "${programs[@]}"; do
   modules=()
   [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
-       "$source" != tests/projects/pass/display/src/main.slp ]] || modules=(
+       "$source" != tests/projects/pass/display/src/main.slp &&
+       "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
   "$slopic" --emit exe "${modules[@]}" -o "$scratch/ours.out" "$source" >/dev/null
   SLOPIUM_OBJECT_WRITER=external "$slopic" --emit exe "${modules[@]}" -o "$scratch/gas.out" "$source" >/dev/null
@@ -314,7 +317,8 @@ cross_run=0
 for source in "${programs[@]}"; do
   modules=()
   [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
-       "$source" != tests/projects/pass/display/src/main.slp ]] || modules=(
+       "$source" != tests/projects/pass/display/src/main.slp &&
+       "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
   "$slopic" --emit exe "${modules[@]}" --cc "$cross_cc" --target "$cross_target" \
     -o "$scratch/ours.out" "$source" >/dev/null

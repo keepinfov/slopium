@@ -1,0 +1,5 @@
+(fn identity (T) ((value T)) -> T value)
+(fn observe ((text &String)) -> i64 (len text))
+(fn main () -> i32
+  (observe (identity &"temporary"))
+  0)

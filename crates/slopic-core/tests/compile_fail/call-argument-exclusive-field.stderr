@@ -1,0 +1,5 @@
+call-argument-exclusive-field.slp:6:27: error[SL0300]: cannot modify, move or exclusively borrow storage held by an earlier call argument
+  |
+ 6 |       (observe number (do (set number 42) 0)))))
+  |                           ^^^^^^^^^^^^^^^
+  = label 6:16: this argument keeps its borrow until the receiving call returns

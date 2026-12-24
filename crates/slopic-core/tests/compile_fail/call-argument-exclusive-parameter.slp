@@ -1,0 +1,8 @@
+(struct Counter ((value i64)))
+(fn observe ((counter &Counter) (ignored i64)) -> i64 0)
+(fn mutate ((counter &mut Counter)) -> i64
+  (match counter ((Counter :value number) (set number 42)))
+  42)
+(fn render ((counter &mut Counter)) -> i64
+  (observe counter (mutate counter)))
+(fn main () -> i32 0)

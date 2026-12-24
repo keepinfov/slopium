@@ -4688,3 +4688,49 @@ text size; do not infer fine-grained function elimination from module linking.
 Existing `write-f64` still allocates an intermediate string. Raw byte writes,
 serialization, resource ownership and structural clone remain separate
 contracts; implementing `Display` grants no permission to duplicate a resource.
+
+
+## D-187 — an argument borrows storage through the call, not through its alias
+
+Status: approved · 2026-12-23
+
+Keep a reference or slice argument's storage borrowed until its receiving call
+returns, independently of the lexical alias that produced the argument. Each
+receiving-call frame records the effective shared or exclusive access required
+by its parameter; weakening an exclusive reference for a shared parameter lends
+shared access, not permission for a later argument to mutate it. Ordinary,
+generic, function-value and collection calls follow the same rule. Arguments
+are still evaluated once, left to right, before entering the callee.
+
+Typed provenance names the storage's root binding and field projection, and
+follows aliases, block and branch results, borrowed patterns and loop breaks.
+Whole-owner accesses overlap their fields; disjoint fields remain independent.
+An element selected at an unknown index conservatively overlaps other elements
+at that depth. Borrowing a slice descriptor protects the descriptor as well as
+its underlying storage. These are compiler metadata, not runtime pointers,
+reference representation changes, heap allocations or hidden clones.
+
+Last-use analysis of a block's remaining expressions applies to references
+bound in that block. It cannot declare enclosing references dead using only
+its own statements. Even when an alias's lexical loan ends, the receiving-call
+frame still holds the storage reached by the argument value. A reference whose
+local owner actually ends before the callee starts is refused with `SL0300`,
+not made safe by extending that owner to the function's end. Call-frame loans
+end at the call; they do not postpone otherwise valid moves or writes after it.
+
+The missing invariant was observable without new syntax: a later argument's
+block could release an earlier alias's loan and move its owner into a function
+that drops it before the receiving callee reads the reference. Copying an
+exclusive parameter for a shared argument also carried no fresh ownership
+state, so a later argument could reuse it exclusively. Storage provenance and
+pending-call loans address both cases rather than depending on the name or
+surface spelling of a borrow. Pending-call diagnostics point at the conflicting
+access and label the earlier argument; established lexical ownership diagnostics
+keep their existing wording. `D-126` and `D-185` still govern borrowed temporary
+owners and their exact path-dependent MIR cleanup; their lifetimes are not
+extended. Reference returns, aggregate storage and captures remain refused
+under their existing rules. The return prohibition is checked again after
+generic substitution: returning a parameter of type `T` must not turn into a
+borrowed return when `T` becomes a reference or slice. Otherwise a generic
+identity could return a pointer after its own receiving call released the
+temporary behind it, bypassing every later argument's storage proof.

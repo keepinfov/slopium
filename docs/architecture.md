@@ -227,6 +227,20 @@ maps and inserts drops at merges, so ownership correctness lives in the
 lowering code rather than in a later pass. `--emit mir-text` renders the whole
 module for reading.
 
+Reference and slice values carry compile-time storage provenance (`D-187`):
+a root binding and field projection, propagated through aliases, block/branch
+results, borrowed patterns and loop breaks. A receiving-call frame records the
+parameter's effective access while subsequent arguments are checked. Aliases'
+last lexical uses do not release that pending argument's storage. Shared reads
+and disjoint fields are compatible; whole-owner accesses overlap every field,
+and unknown element indices conservatively alias. Slice references protect both
+the descriptor and underlying storage. No representation or MIR opcode changes.
+Last-use release consults the defining lexical scope's remaining expressions,
+not an inner block's view of enclosing names. A scope-local owner that really
+ends before its reference is received is diagnosed rather than retained.
+Concrete generic results are checked again for forbidden borrowed returns after
+substitution, before MIR: an opaque result `T` is not an exception to that rule.
+
 Borrowed owned temporaries have a separate call-scoped cleanup stack (`D-126`,
 `D-185`). Each site has a stable owner slot and an activation flag. Lowering
 initializes both before that call's argument evaluation, then activates a site

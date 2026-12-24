@@ -1,0 +1,86 @@
+(take std:io println println-i64)
+(take std:string equals)
+
+(struct Pair ((first i64) (second i64)))
+(fn length-pair ((first &String) (second &String)) -> i64
+  (+ (len first) (len second)))
+(fn first-value ((first &i64) (ignored i64)) -> i64
+  (clone first))
+(fn read ((value &Pair)) -> i64
+  (match value
+    ((Pair :first first :second _) (clone first|)
+(fn read-twice ((first &Pair) (second &Pair)) -> i64
+  (+ (read first) (read second)))
+(fn field-update ((value &mut Pair)) -> i64
+  (match value
+    ((Pair :first first :second second)
+      (first-value first
+        (do
+          (set second 42)
+          0|)
+(fn after-shared ((value &mut Pair)) -> i64
+  (let before (read-twice value value))
+  (+ before (field-update value)))
+(fn generic (T) ((first &T) (second &T)) -> bool true)
+
+(fn main () -> i32
+  (let mut text "abc")
+  (let view &text)
+  (let reader length-pair)
+  (println-i64
+    (reader view
+      (do
+        (let other 0)
+        view)))
+  (set text "after")
+  (println &text)
+  (let mut pair (Pair :first 1 :second 2))
+  (println-i64 (after-shared &mut pair))
+  (match &pair
+    ((Pair :first _ :second second) (println-i64 (clone second))))
+  0)
+
+(test "references returned from blocks and loops retain caller storage"
+  (let text "abc")
+  (and
+    (=
+      (length-pair
+        (do
+          (let view &text)
+          view)
+        &text)
+      6)
+    (=
+      (length-pair
+        (loop
+          (let view &text)
+          (break view))
+        &text)
+      6)))
+
+(test "shared weakening permits another shared reader"
+  (let mut pair (Pair :first 3 :second 4))
+  (= (after-shared &mut pair) 9))
+
+(test "distinct mutable fields remain independent"
+  (let mut pair (Pair :first 5 :second 6))
+  (and (= (field-update &mut pair) 5)
+    (match &pair
+      ((Pair :first _ :second second) (= (clone second) 42|)
+
+(test "named and aliased loans end at the receiving call"
+  (let mut text "old")
+  (let view &text)
+  (let alias view)
+  (let used
+    (generic alias
+      (do
+        (let other 0)
+        alias)))
+  (set text "new")
+  (and used (equals &text &"new")))
+
+(test "derived collection views can be read alongside their source"
+  (let items (list 7 8 9))
+  (let view (slice &items 0 (len &items)))
+  (and (= (first-value (get-ref &items 1) (len &view)) 8) (= (len &items) 3)))

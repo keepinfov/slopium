@@ -7,8 +7,11 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 
+#[path = "sema_loans.rs"]
+mod loans;
 #[path = "sema_traits.rs"]
 mod traits;
+pub use loans::BorrowOrigin;
 
 pub type BindingId = u32;
 
@@ -136,6 +139,10 @@ pub struct TExpr {
     /// Temporary owners this expression's reference value may point at.
     #[serde(skip)]
     pub temporary_owners: Vec<TemporaryOwner>,
+    /// Named storage reached by a reference/slice, independent of temporary
+    /// ownership tags and the source alias's last lexical use (`D-187`).
+    #[serde(skip)]
+    pub borrow_origins: Vec<BorrowOrigin>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -439,6 +446,7 @@ struct LoopFrame {
     /// Temporary owners carried by this loop's `break` values, for nested
     /// loop expressions and for deciding whether a value escapes to a call.
     result_owners: Vec<TemporaryOwner>,
+    result_borrows: Vec<BorrowOrigin>,
 }
 
 #[derive(Clone, Debug)]
@@ -461,6 +469,7 @@ struct Binding {
     place: bool,
     /// Temporary owners a reference-typed binding aliases (`D-126`).
     temporary_owners: Vec<TemporaryOwner>,
+    borrow_origins: Option<Vec<BorrowOrigin>>,
 }
 
 /// What was already open when a `defer` body started being typed (`D-133`).
@@ -606,7 +615,8 @@ impl Environment {
     fn release_dead_references(&mut self, live_names: &HashSet<String>) {
         let visible = self
             .scopes
-            .iter()
+            .last()
+            .into_iter()
             .flat_map(|scope| scope.names.iter())
             .map(|(name, id)| (name.clone(), *id))
             .collect::<Vec<_>>();
@@ -740,6 +750,8 @@ struct Analyzer<'a> {
     /// around a `lambda` body, which is a function that happens to be written
     /// inside an argument rather than part of one.
     argument_depth: usize,
+    /// Effective loans of arguments already evaluated for each pending call.
+    call_loans: Vec<Vec<loans::ArgumentLoan>>,
     /// Next borrowed-temporary owner id (`D-126`).
     next_temporary_owner: u32,
     /// Whether the expression about to be typed sits where a statement goes
@@ -972,6 +984,7 @@ impl<'a> Analyzer<'a> {
             trait_impls: HashMap::new(),
             trait_dispatch: HashMap::new(),
             argument_depth: 0,
+            call_loans: Vec::new(),
             next_temporary_owner: 0,
             statement: false,
             constant_context: false,
@@ -1220,6 +1233,13 @@ impl<'a> Analyzer<'a> {
                 parameter.ty = self.normalize_type(&parameter.ty, parameter.span);
             }
             function.return_type = self.normalize_type(&function.return_type, function.span);
+            if self.diagnostics.is_empty() && contains_borrowed_type(&function.return_type) {
+                self.error_with_code(
+                    codes::OWNERSHIP,
+                    function.span,
+                    "borrowed values cannot be returned from functions",
+                );
+            }
             self.materialize_typed_expr(&mut function.body);
         }
         for test in &mut tests {
@@ -1741,6 +1761,7 @@ impl<'a> Analyzer<'a> {
                 captured: false,
                 place: false,
                 temporary_owners: Vec::new(),
+                borrow_origins: None,
             };
             self.refuse_function_shadow(&param.name, &parameter_type, param.span);
             if self.env.insert(param.name.clone(), binding).is_err() {
@@ -1844,6 +1865,7 @@ impl<'a> Analyzer<'a> {
                     captured: false,
                     place: false,
                     temporary_owners: Vec::new(),
+                    borrow_origins: None,
                 };
                 self.refuse_function_shadow(name, &value.ty, expr.span);
                 self.env.rebind(name.clone(), binding);
@@ -1912,7 +1934,9 @@ impl<'a> Analyzer<'a> {
                 // constructor — so the depth is kept in one place rather than
                 // at each of the twenty sites that type an argument.
                 self.argument_depth += 1;
+                self.call_loans.push(Vec::new());
                 let typed = self.call(expr, callee, args, expected);
+                self.call_loans.pop();
                 self.argument_depth -= 1;
                 typed
             }
@@ -1967,6 +1991,7 @@ impl<'a> Analyzer<'a> {
             }
         }
         self.propagate_temporary_owners(&mut typed);
+        self.propagate_borrow_origins(&mut typed);
         typed
     }
 
@@ -2073,6 +2098,7 @@ impl<'a> Analyzer<'a> {
                 value: Box::new(value),
             },
             temporary_owners: Vec::new(),
+            borrow_origins: Vec::new(),
         })
     }
 
@@ -2130,6 +2156,14 @@ impl<'a> Analyzer<'a> {
             self.unknown_name(expr.span, name, format!("undefined variable `{name}`"));
             return self.typed(expr, Type::Unit, TExprKind::Unit);
         };
+        if !matches!(binding.ty, Type::Ref { .. }) && binding.state == OwnershipState::Available {
+            let exclusive = consume && !self.is_copy_type(&binding.ty);
+            self.check_call_access(
+                &[BorrowOrigin::root(id, binding.definition)],
+                exclusive,
+                expr.span,
+            );
+        }
         match binding.state {
             OwnershipState::Moved => {
                 self.diagnostics.push(
@@ -2380,6 +2414,9 @@ impl<'a> Analyzer<'a> {
         // borrow's type can be written: a shared borrow may not write at all,
         // and an exclusive one that names no field has nowhere to write to.
         if let Type::Ref { mutable, inner } = binding.ty.clone() {
+            if binding.place {
+                self.check_call_access(&self.binding_borrow_origins(id), true, expr.span);
+            }
             if !binding.place {
                 let message = if mutable {
                     format!("cannot assign through the borrow `{name}`")
@@ -2405,6 +2442,13 @@ impl<'a> Analyzer<'a> {
                     id,
                     value: Box::new(value),
                 },
+            );
+        }
+        if binding.state == OwnershipState::Available {
+            self.check_call_access(
+                &[BorrowOrigin::root(id, binding.definition)],
+                true,
+                expr.span,
             );
         }
         if !binding.mutable {
@@ -2531,6 +2575,9 @@ impl<'a> Analyzer<'a> {
             self.env.release_dead_references(&live_names);
         }
         self.env.pop();
+        if let Some(last) = typed.last() {
+            self.check_borrow_escape(last, last.span);
+        }
         let ty = typed
             .last()
             .map(|item| item.ty.clone())
@@ -2738,6 +2785,7 @@ impl<'a> Analyzer<'a> {
             kind: TExprKind::Bool(kind),
             span: expr.span,
             temporary_owners: Vec::new(),
+            borrow_origins: Vec::new(),
         };
         let mut folded = typed.pop().expect("`and`/`or` has at least two operands");
         while let Some(condition) = typed.pop() {
@@ -2754,6 +2802,7 @@ impl<'a> Analyzer<'a> {
                     else_expr: Box::new(else_expr),
                 },
                 temporary_owners: Vec::new(),
+                borrow_origins: Vec::new(),
             };
         }
         folded
@@ -2812,6 +2861,7 @@ impl<'a> Analyzer<'a> {
         }
         if let Some(current) = self.loops.last_mut() {
             extend_temporary_owners(&mut current.result_owners, &value.temporary_owners);
+            loans::extend_origins(&mut current.result_borrows, &value.borrow_origins);
         }
         self.agree_on_break_type(expr.span, &value.ty);
         self.typed(expr, Type::Unit, TExprKind::Break(Some(Box::new(value))))
@@ -2940,6 +2990,7 @@ impl<'a> Analyzer<'a> {
             result: expected.filter(|_| condition.is_none()).cloned(),
             argument_depth: self.argument_depth,
             result_owners: Vec::new(),
+            result_borrows: Vec::new(),
         });
         self.env.push();
         self.statement = true;
@@ -2947,6 +2998,7 @@ impl<'a> Analyzer<'a> {
         self.env.pop();
         let frame = self.loops.pop().expect("the frame was just pushed");
         let result_owners = frame.result_owners.clone();
+        let result_borrows = frame.result_borrows.clone();
         let result = if frame.conditional {
             Type::Unit
         } else {
@@ -2996,6 +3048,8 @@ impl<'a> Analyzer<'a> {
         };
         if matches!(typed.kind, TExprKind::Loop { .. }) {
             typed.temporary_owners = result_owners;
+            typed.borrow_origins = result_borrows;
+            self.check_borrow_escape(&typed, expr.span);
         }
         typed
     }
@@ -3028,6 +3082,13 @@ impl<'a> Analyzer<'a> {
                 codes::OWNERSHIP,
                 value.span,
                 format!("cannot mutably borrow immutable `{name}`"),
+            );
+        }
+        if binding.state == OwnershipState::Available {
+            self.check_call_access(
+                &[BorrowOrigin::root(id, binding.definition)],
+                mutable,
+                value.span,
             );
         }
         let next_state = if mutable {
@@ -3288,6 +3349,9 @@ impl<'a> Analyzer<'a> {
         // what field assignment is.
         let borrowed = matches!(value.ty, Type::Ref { .. });
         let exclusive = matches!(value.ty, Type::Ref { mutable: true, .. });
+        if borrowed {
+            self.check_call_access(&value.borrow_origins, exclusive, value.span);
+        }
         let scrutinee = value.ty.strip_ref().clone();
         let enum_name = self.enum_of_type(&scrutinee);
         let struct_name = match &scrutinee {
@@ -3344,6 +3408,8 @@ impl<'a> Analyzer<'a> {
             let first_pattern_binding = self.next_binding;
             let pattern = self.type_pattern(&arm.pattern, &scrutinee);
             if borrowed {
+                self.pattern_borrow_origins(&pattern, &value.borrow_origins);
+
                 // A field reference keeps the aggregate's temporary alive, not
                 // a separate owner of the field. Guards and break values must
                 // carry the same provenance as the borrowed scrutinee.
@@ -3372,6 +3438,7 @@ impl<'a> Analyzer<'a> {
                 self.statement = true;
                 let body = self.expr(&arm.body, result_type.as_ref());
                 self.env.pop();
+                self.check_borrow_escape(&body, body.span);
                 if result_type.is_none() && !always_returns(&body) {
                     result_type = Some(body.ty.clone());
                 }
@@ -3408,6 +3475,7 @@ impl<'a> Analyzer<'a> {
             self.statement = true;
             let body = self.expr(&arm.body, result_type.as_ref());
             self.env.pop();
+            self.check_borrow_escape(&body, body.span);
             // An arm that always leaves produces nothing and agrees with
             // whatever the others produce (`D-163`).
             if result_type.is_none() && !always_returns(&body) {
@@ -3538,6 +3606,7 @@ impl<'a> Analyzer<'a> {
                     captured: false,
                     place,
                     temporary_owners: Vec::new(),
+                    borrow_origins: None,
                 };
                 self.refuse_function_shadow(name, &ty, pattern.span);
                 if self.env.insert(name.clone(), binding).is_err() {
@@ -3815,7 +3884,7 @@ impl<'a> Analyzer<'a> {
         }
         let mut typed_args = Vec::new();
         for (index, arg) in args.iter().enumerate() {
-            typed_args.push(self.expr(arg, signature.params.get(index)));
+            typed_args.push(self.argument(arg, signature.params.get(index)));
         }
         if signature.is_extern {
             for (index, typed) in typed_args.iter_mut().enumerate() {
@@ -4119,6 +4188,7 @@ impl<'a> Analyzer<'a> {
                 captured: true,
                 place: false,
                 temporary_owners: Vec::new(),
+                borrow_origins: None,
             };
             if self.env.insert(capture.name.clone(), binding).is_err() {
                 self.error(
@@ -4154,6 +4224,7 @@ impl<'a> Analyzer<'a> {
                 captured: false,
                 place: false,
                 temporary_owners: Vec::new(),
+                borrow_origins: None,
             };
             self.refuse_function_shadow(&param.name, &parameter_type, param.span);
             if self.env.insert(param.name.clone(), binding).is_err() {
@@ -4188,11 +4259,13 @@ impl<'a> Analyzer<'a> {
         // argument: its body has its own expressions, and a temporary borrowed
         // there would have no call to die after (`D-126`).
         let enclosing_arguments = std::mem::take(&mut self.argument_depth);
+        let enclosing_call_loans = std::mem::take(&mut self.call_loans);
         // Its body is the lambda's own, so a `return` in it leaves the lambda
         // even though the lambda itself may be written inside an argument.
         self.statement = true;
         let typed_body = self.expr(body, Some(&result_type));
         self.argument_depth = enclosing_arguments;
+        self.call_loans = enclosing_call_loans;
         self.env.pop();
         self.env = self.enclosing.pop().unwrap_or_default();
         self.pattern_borrow = outer_pattern_borrow;
@@ -4274,7 +4347,7 @@ impl<'a> Analyzer<'a> {
         // twice at the same span.
         let mut typed_args = Vec::new();
         for (index, arg) in args.iter().enumerate() {
-            typed_args.push(self.expr(arg, params.get(index)));
+            typed_args.push(self.argument(arg, params.get(index)));
         }
         self.typed(
             expr,
@@ -4381,7 +4454,7 @@ impl<'a> Analyzer<'a> {
                 typed_args.push(self.expr(argument, None));
                 continue;
             }
-            let typed = self.expr(argument, filled.as_ref());
+            let typed = self.argument(argument, filled.as_ref());
             if let Some(template) = template {
                 if let Err(message) = unify_type(
                     template,
@@ -4527,6 +4600,7 @@ impl<'a> Analyzer<'a> {
             }
             _ => self.expr(&args[0], None),
         };
+        self.check_call_access(&arg.borrow_origins, false, args[0].span);
         // `clone` crosses a borrow (`D-091`). Returning the borrow it was handed
         // made the call a no-op, and left the language with no way at all to
         // turn a `(& String)` into a `String`.
@@ -4795,6 +4869,11 @@ impl<'a> Analyzer<'a> {
             return self.typed(expr, Type::Unit, TExprKind::Unit);
         };
         let field_type = field_type.clone();
+        self.check_call_access(
+            &[BorrowOrigin::field(id, binding.definition, index)],
+            false,
+            expr.span,
+        );
         self.deprecated_field(struct_name, field_name, args[1].span);
         if !self.is_copy_type(&field_type) {
             self.diagnostics.push(
@@ -5051,7 +5130,7 @@ impl<'a> Analyzer<'a> {
             );
             return self.typed(expr, Type::Slice(Box::new(Type::Unit)), TExprKind::Unit);
         }
-        let collection = self.expr(&args[0], None);
+        let collection = self.argument_access(&args[0], None, Some(false));
         let element = match &collection.ty {
             Type::Ref { inner, .. } => match inner.as_ref() {
                 Type::List(element) => element.as_ref().clone(),
@@ -5072,8 +5151,8 @@ impl<'a> Analyzer<'a> {
                 Type::Unit
             }
         };
-        let start = self.expr(&args[1], Some(&Type::I64));
-        let end = self.expr(&args[2], Some(&Type::I64));
+        let start = self.argument(&args[1], Some(&Type::I64));
+        let end = self.argument(&args[2], Some(&Type::I64));
         self.typed(
             expr,
             Type::Slice(Box::new(element)),
@@ -5191,7 +5270,11 @@ impl<'a> Analyzer<'a> {
             );
             return self.typed(expr, Type::Unit, TExprKind::Unit);
         }
-        let list = self.expr(&args[0], None);
+        let list = self.argument_access(
+            &args[0],
+            None,
+            Some(matches!(callee, "push" | "pop" | "remove" | "replace")),
+        );
         // A string is not a collection — it has no element type and nothing
         // else in this family applies to it — but its byte length is the one
         // thing the library cannot compute for itself, because the boundary
@@ -5756,6 +5839,7 @@ impl<'a> Analyzer<'a> {
             ty,
             span: expr.span,
             temporary_owners: Vec::new(),
+            borrow_origins: Vec::new(),
         }
     }
 
