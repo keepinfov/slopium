@@ -1,0 +1,5 @@
+call-argument-element-view.slp:2:35: error[SL0300]: cannot modify, move or exclusively borrow storage held by an earlier call argument
+  |
+ 2 |   (clone (get-ref items (do (push items 2) 0))))
+  |                                   ^^^^^
+  = label 2:19: this argument keeps its borrow until the receiving call returns

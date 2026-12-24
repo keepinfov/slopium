@@ -1,0 +1,6 @@
+(fn observe ((text &String) (ignored i64)) -> i64 (len text))
+(fn erase ((text String)) -> i64 0)
+(fn main () -> i32
+  (let text "old")
+  (observe (do (let view &text) view) (erase text))
+  0)

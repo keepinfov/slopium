@@ -1,0 +1,5 @@
+call-argument-local-escape.slp:3:33: error[SL0300]: a borrowed value cannot leave the scope that owns its storage
+  |
+ 3 |   (observe (do (let text "old") &text) 0)
+  |                                 ^^^^^
+  = label 3:16: this local owner ends before the receiving call

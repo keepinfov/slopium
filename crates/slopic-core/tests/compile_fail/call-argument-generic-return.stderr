@@ -1,0 +1,4 @@
+call-argument-generic-return.slp:1:1: error[SL0300]: borrowed values cannot be returned from functions
+  |
+ 1 | (fn identity (T) ((value T)) -> T value)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

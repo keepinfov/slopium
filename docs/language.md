@@ -782,6 +782,20 @@ binding holds.
 Owned values move by default. `&value` and `&mut value` create shared and
 exclusive borrows.
 
+A reference or slice handed to a call keeps its storage borrowed until that
+call returns, even if a later argument contains a block that no longer names
+the original alias (`D-187`). Later arguments cannot move or mutate storage
+held by an earlier shared argument, or take an exclusive borrow of it. Passing
+an exclusive reference to a shared parameter weakens access for that call;
+reusing it mutably in a later argument is still a conflict. Shared reads and
+independent fields remain compatible, and moves/writes after the call remain
+valid once no other live borrow holds the storage. A block or loop cannot hand
+out a reference to a named owner that ends inside it before the receiving call.
+There is no implicit clone or extension of that owner's lexical lifetime.
+The ban on function reference/slice returns also applies after generic
+substitution; an identity returning `T` cannot be instantiated with a borrowed
+result type.
+
 **A borrow may name a temporary where a call takes it** (`D-126`):
 
 ```lisp

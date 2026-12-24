@@ -1,0 +1,4 @@
+(fn observe ((text &String) (ignored i64)) -> i64 (len text))
+(fn main () -> i32
+  (observe (do (let text "old") &text) 0)
+  0)

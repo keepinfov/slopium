@@ -1,0 +1,4 @@
+call-argument-named-alias.slp:6:42: error[SL0300]: cannot move `text` while it is borrowed
+  |
+ 6 |   (observe view (do (let other 0) (erase text)))
+  |                                          ^^^^

@@ -1,0 +1,5 @@
+call-argument-block-alias.slp:5:46: error[SL0300]: cannot modify, move or exclusively borrow storage held by an earlier call argument
+  |
+ 5 |   (observe (do (let view &text) view) (erase text))
+  |                                              ^^^^
+  = label 5:12: this argument keeps its borrow until the receiving call returns
