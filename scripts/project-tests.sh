@@ -469,13 +469,42 @@ if command -v readelf >/dev/null 2>&1; then
     echo "project-tests: a dev build lost the symbols a debugger needs" >&2
     exit 1
   fi
-  # And nothing a program never calls is dragged along: `basics` makes no
-  # slice, so the linker must have dropped the slice runtime.
-  if readelf -sW "$basic_project/target/$host_target/dev/basics" 2>/dev/null |
-    grep -q 'sl_rt_slice_'; then
-    echo "project-tests: an unused runtime helper survived --gc-sections" >&2
-    exit 1
-  fi
+  # Generic string output finalizes a builder through a slice, so `basics`
+  # now legitimately reaches slice helpers. Isolate linker collection from
+  # formatting, and keep a positive control for the same runtime symbols.
+  for slice_usage in absent present; do
+    gc_project="$result_dir/runtime-gc-$slice_usage"
+    mkdir -p "$gc_project/src"
+    cat >"$gc_project/Slopium.toml" <<'EOF'
+[package]
+name = "runtime-gc"
+version = "0.1.0"
+source = "src"
+entry = "src/main.slp"
+EOF
+    if [[ "$slice_usage" == absent ]]; then
+      printf '(fn main () -> i32 0)\n' >"$gc_project/src/main.slp"
+    else
+      cat >"$gc_project/src/main.slp" <<'EOF'
+(fn main () -> i32
+  (let values (list 42))
+  (let view (slice &values 0 1))
+  (if (= (len &view) 1) 0 1))
+EOF
+    fi
+    run_manager_logged "runtime GC ($slice_usage)" "$emit_dir/gc-$slice_usage.stdout" \
+      "$emit_dir/gc-$slice_usage.stderr" "$gc_project/Slopium.toml" build
+    gc_program="$gc_project/target/$host_target/dev/runtime-gc"
+    "$gc_program"
+    readelf -sW "$gc_program" >"$emit_dir/gc-$slice_usage.symbols"
+    if [[ "$slice_usage" == present ]]; then
+      assert_patterns <(printf '%s\n' sl_rt_slice_new sl_rt_slice_len sl_rt_slice_drop) \
+        "$emit_dir/gc-$slice_usage.symbols"
+    elif grep -q 'sl_rt_slice_' "$emit_dir/gc-$slice_usage.symbols"; then
+      echo "project-tests: an unused runtime helper survived --gc-sections" >&2
+      exit 1
+    fi
+  done
   echo "project-tests: release binaries are stripped and unused helpers dropped ... ok"
 
   # The same is now true of a Slopium function, which is what a function owning
