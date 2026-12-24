@@ -590,6 +590,16 @@ which carries `Option`, `Result`, `string` and the language items (`D-082`,
 `D-083`). A freestanding project depends on `core` alone. Each has its own
 checksum, which is what lets a lock say which of the two changed.
 
+`core:fmt` and the `std:fmt` re-export are ordinary bundled modules (`D-186`),
+not extra packages or language items. A hosted consumer continues declaring
+only the `std` toolchain dependency. The compiler and language server obtain
+the module sources from the same `slopium-std` registry; their source bytes
+participate in the existing package checksum and cache identities. Adding the
+protocol changes bundled checksums, not the manifest/lock format or the release
+version. Header visibility discovers static implementations; it does not force
+every implementation module into an application's link. Integer-only and float
+module linking are checked separately rather than inferred from the lock.
+
 A path dependency has none. It is a working tree, and hashing one would rewrite
 the lock on every keystroke. The bundled library has one because it ships inside
 the compiler as fixed bytes — which also means a lock notices a toolchain whose

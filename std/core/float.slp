@@ -24,6 +24,7 @@
 (take core:option Option)
 (take core:string byte-at concat equals substring)
 (take core:builder Builder write-str)
+(take core:fmt Display)
 
 (export from-f64 to-f64 write-f64)
 
@@ -458,3 +459,9 @@
 (fn write-f64 ((into &mut Builder) (value f64)) -> unit
   (let text (from-f64 value))
   (write-str into &text))
+
+; Keep the decimal formatter in this module: integer-only formatting must not
+; depend on float code through the protocol's module (`D-186`).
+(impl Display f64
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (write-f64 out (clone value|)

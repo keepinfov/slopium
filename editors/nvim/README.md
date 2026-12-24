@@ -60,3 +60,10 @@ indentation. Snippets include both forms. LSP completes qualified methods,
 including trait aliases, and tracks separate qualifier/member ranges for
 navigation and rename. The fallback scanner does not replace semantic
 resolution of implementations across modules.
+
+`std:fmt`/`core:fmt` names (`Display`, `write`, `render`) are library exports,
+not new keywords. Import them with `take`; the LSP resolves their bundled
+module definitions and the existing trait syntax handles implementations.
+Generic `std:io:print`/`println` function values need a concrete expected `Fn`
+type when the surrounding expression cannot infer one. The fallback keyword
+scanner does not invent a separate formatting syntax or implicit borrow.

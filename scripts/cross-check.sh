@@ -190,6 +190,8 @@ compiler="$workspace_dir/target/debug/slopic"
   fail "missing conditional borrowed temporary fixture"
 [[ -f "$projects_dir/pass/concrete-generic-fields/src/main.slp" ]] ||
   fail 'concrete generic field regression fixture is missing'
+[[ -f "$projects_dir/pass/display/src/main.slp" ]] ||
+  fail "the Display fixture is missing"
 [[ -f "$projects_dir/pass/static-traits/src/main.slp" ]] ||
   fail "the static trait fixture is missing"
 [[ -f "$projects_dir/pass/generic-try/src/main.slp" ]] ||
@@ -239,6 +241,8 @@ for profile in dev release; do
         fail "concrete generic fields must compile in $profile"
       [[ "$name" != generic-try ]] ||
         fail "generic try must compile in $profile"
+      [[ "$name" != display ]] ||
+        fail "Display must compile in $profile"
       [[ "$name" != static-traits ]] ||
         fail "static traits must compile in $profile"
       [[ "$name" != unit-value-slots ]] ||
