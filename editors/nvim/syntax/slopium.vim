@@ -46,7 +46,7 @@ syntax keyword slopiumModifier mut contained nextgroup=slopiumVariableDefinition
 syntax match slopiumVariableDefinition "[a-z_][A-Za-z0-9_-]*" contained
 syntax keyword slopiumAssignmentKeyword set nextgroup=slopiumVariable,slopiumReservedWord skipwhite
 syntax match slopiumVariable "[a-z_][A-Za-z0-9_-]*" contained
-syntax keyword slopiumControl do loop while break continue return defer
+syntax keyword slopiumControl do loop while break continue return defer format
 " `unsafe` is a block like `do`, and a permission rather than a second type
 " system. It gets its own group so that a reader scanning a file can find every
 " place the compiler stopped proving things.
@@ -72,7 +72,8 @@ syntax match slopiumNest "\$"
 " looking like part of the name beside it.
 syntax match slopiumReservedSigil "['`,]"
 " The words the language reserves rather than defines — held for concurrency,
-" iteration, formatting, macros, and the reserved type names. Introducing one
+" iteration, macros, and the reserved type names. `format` is also a working
+" form, but remains reserved where a declaration introduces a name. Introducing one
 " is refused (`SL0101`), so it is marked the way a reserved sigil is.
 syntax match slopiumReservedWord "\v<(async|await|define-syntax|f32|for|format|isize|macro|usize)>"
 syntax keyword slopiumBuiltin clone list array slice len push get get-ref pop remove replace not bit-and bit-or bit-xor bit-not shl shr volatile-read volatile-write ptr-offset

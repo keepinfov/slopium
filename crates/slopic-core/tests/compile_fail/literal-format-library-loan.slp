@@ -1,0 +1,4 @@
+(fn main () -> i32
+  (let mut text "old")
+  (format "{}{}" text (do (set text "new") 42))
+  0)

@@ -749,6 +749,7 @@ echo "project-tests: module object cache ... ok"
 SLOPIC="$compiler" SLOPIUM="$manager" "$workspace_dir/scripts/builder-cache-check.sh" "$host_target"
 SLOPIC="$compiler" SLOPIUM="$manager" bash "$workspace_dir/scripts/trait-cache-check.sh" "${targets[@]}"
 SLOPIC="$compiler" SLOPIUM="$manager" bash "$workspace_dir/scripts/display-check.sh" "${targets[@]}"
+SLOPIC="$compiler" SLOPIUM="$manager" bash "$workspace_dir/scripts/literal-format-check.sh" "${targets[@]}"
 
 # A `const` is inlined wherever it is used, so its value is interface: a
 # dependent that is not rebuilt keeps the old number compiled into it. Until

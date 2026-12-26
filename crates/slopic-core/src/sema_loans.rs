@@ -78,7 +78,14 @@ impl Analyzer<'_> {
                 Type::Ref { mutable: true, .. }
             )
         });
-        if self.check_call_access(&value.borrow_origins, exclusive, expr.span) {
+        self.retain_call_argument(&value, exclusive, expr.span);
+        value
+    }
+
+    /// Syntax that has already typed an operand uses the same receiving-call
+    /// frame as an ordinary argument, without evaluating it a second time.
+    pub(super) fn retain_call_argument(&mut self, value: &TExpr, exclusive: bool, span: Span) {
+        if borrowed(&value.ty) && self.check_call_access(&value.borrow_origins, exclusive, span) {
             if let Some(frame) = self.call_loans.last_mut() {
                 frame.extend(
                     value
@@ -88,12 +95,11 @@ impl Analyzer<'_> {
                         .map(|origin| ArgumentLoan {
                             origin,
                             exclusive,
-                            span: expr.span,
+                            span,
                         }),
                 );
             }
         }
-        value
     }
 
     pub(super) fn check_call_access(

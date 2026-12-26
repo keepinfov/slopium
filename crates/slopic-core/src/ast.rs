@@ -3,6 +3,9 @@ use crate::parser::{SExpr, SExprKind};
 use serde::Serialize;
 use std::fmt;
 
+#[path = "ast_format.rs"]
+mod formatting;
+
 /// The refusal a borrow of a borrow gets, wherever it is met.
 ///
 /// `sema` has refused the *expression* `(& (& x))` since borrows existed, and
@@ -23,7 +26,7 @@ pub(crate) fn cannot_borrow_a_borrow(
     .with_help("a borrow of a borrow says nothing the borrow did not say already")
 }
 
-/// A word the language reserves rather than defines.
+/// A reserved declaration name, whether its syntax is deferred or implemented.
 pub struct ReservedWord {
     /// The word as it is written.
     pub text: &'static str,
@@ -892,6 +895,12 @@ pub enum ExprKind {
     Float(f64),
     /// A text literal's bytes (see `lexer::TokenKind::String`).
     String(Vec<u8>),
+    /// A literal template split around its holes; semantic lowering borrows
+    /// all arguments before calling any implementation (`D-188`).
+    Format {
+        parts: Vec<Vec<u8>>,
+        args: Vec<Expr>,
+    },
     /// A bare name: a local, or a top-level `fn` used as a value (`D-092`).
     ///
     /// `resolved` is what the name would mean as a top-level item in the module
@@ -1106,8 +1115,27 @@ pub struct PatternField {
 }
 
 pub fn build_program(file: &str, forms: &[SExpr]) -> CompileResult<Program> {
+    build_program_inner(file, None, forms)
+}
+
+/// Retains literal source locations through escape decoding. Callers that
+/// already have only S-expressions keep the enclosing literal as their span.
+pub fn build_program_with_source(
+    file: &str,
+    source: &str,
+    forms: &[SExpr],
+) -> CompileResult<Program> {
+    build_program_inner(file, Some(source), forms)
+}
+
+fn build_program_inner(
+    file: &str,
+    source: Option<&str>,
+    forms: &[SExpr],
+) -> CompileResult<Program> {
     let mut builder = AstBuilder {
         file,
+        source,
         diagnostics: Vec::new(),
     };
     let mut program = Program {
@@ -1200,6 +1228,7 @@ pub fn build_program(file: &str, forms: &[SExpr]) -> CompileResult<Program> {
 
 struct AstBuilder<'a> {
     file: &'a str,
+    source: Option<&'a str>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -2179,6 +2208,7 @@ impl AstBuilder<'_> {
                     return None;
                 };
                 match head {
+                    "format" => return self.format_expr(form.span, items),
                     "let" => return self.let_expr(form.span, items),
                     "set" => {
                         if items.len() != 3 {

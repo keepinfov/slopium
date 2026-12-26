@@ -66,6 +66,7 @@ const KEYWORDS: &[&str] = &[
     "when",
     "do",
     "defer",
+    "format",
     "true",
     "false",
     "_",
@@ -191,12 +192,18 @@ struct WorkspaceSymbol {
     occurrences: Vec<WorkspaceLocation>,
 }
 
+type LocalSymbolIndex = (
+    Vec<slopic_core::analysis::AnalysisSymbol>,
+    Vec<slopic_core::analysis::SymbolOccurrence>,
+);
+
 #[derive(Default)]
 struct Workspace {
     files: HashMap<String, WorkspaceFile>,
     diagnostics: HashMap<String, Vec<slopic_core::diagnostic::Diagnostic>>,
     symbols: HashMap<String, WorkspaceSymbol>,
     visible: HashMap<String, Vec<(String, String)>>,
+    local_symbols: HashMap<String, LocalSymbolIndex>,
 }
 
 #[derive(Default)]
@@ -388,6 +395,14 @@ impl Server {
             return;
         };
         self.workspace = build_workspace(&manifest, &self.documents).ok();
+        if let Some(workspace) = &self.workspace {
+            for (uri, document) in &mut self.documents {
+                if let Some((symbols, occurrences)) = workspace.local_symbols.get(uri) {
+                    document.analysis.symbols = symbols.clone();
+                    document.analysis.occurrences = occurrences.clone();
+                }
+            }
+        }
     }
 
     fn diagnostic_related_information(
@@ -666,7 +681,12 @@ impl Server {
         // was fed first.
         for keyword in KEYWORDS.iter().copied().chain(["&", "&mut", "$"]) {
             if seen.insert(keyword.to_owned()) {
-                items.push(json!({ "label": keyword, "kind": 14 }));
+                let mut item = json!({ "label": keyword, "kind": 14 });
+                if keyword == "format" {
+                    item["detail"] =
+                        json!("literal Display formatting -> String; arguments before callbacks");
+                }
+                items.push(item);
             }
         }
         Ok(json!({ "isIncomplete": false, "items": items }))
@@ -1013,7 +1033,9 @@ fn build_workspace(
         let Ok(forms) = slopic_core::parser::parse(&source.path, &expanded) else {
             continue;
         };
-        let Ok(program) = slopic_core::ast::build_program(&source.path, &forms) else {
+        let Ok(program) =
+            slopic_core::ast::build_program_with_source(&source.path, &source.source, &forms)
+        else {
             continue;
         };
         let full_module = source.namespace.as_ref().map_or_else(
@@ -1035,7 +1057,35 @@ fn build_workspace(
         diagnostics,
         symbols: HashMap::new(),
         visible: HashMap::new(),
+        local_symbols: HashMap::new(),
     };
+    if let Some(program) = &package.program {
+        for (source, base) in input
+            .files
+            .iter()
+            .zip(slopic_core::package::source_bases(&input.files))
+        {
+            let uri = path_file_uri(Path::new(&source.path));
+            if !open_documents.contains_key(&uri) {
+                continue;
+            }
+            let module = source.namespace.as_ref().map_or_else(
+                || source.module.clone(),
+                |namespace| format!("{namespace}:{}", source.module),
+            );
+            if let Some(file) = parsed.get(&module) {
+                workspace.local_symbols.insert(
+                    uri,
+                    slopic_core::analysis::index_package_source(
+                        &source.source,
+                        &file.program,
+                        program,
+                        base,
+                    ),
+                );
+            }
+        }
+    }
     index_workspace_symbols(&mut workspace, &package.modules, &parsed);
     Ok(workspace)
 }
@@ -1582,7 +1632,7 @@ fn scan_expr_occurrences(
             scan_type_occurrences(workspace, modules, summary, file, result, expression.span);
             scan_expr_occurrences(workspace, modules, summary, file, body);
         }
-        ExprKind::Logical { operands, .. } => {
+        ExprKind::Format { args: operands, .. } | ExprKind::Logical { operands, .. } => {
             for operand in operands {
                 scan_expr_occurrences(workspace, modules, summary, file, operand);
             }
@@ -2340,8 +2390,10 @@ mod tests {
             .collect()
     }
 
-    /// The reserved words are words of the language even though nothing
-    /// defines them (`SL0101`), so the editor's lists must know each one the
+    /// Reserved declaration names stay known to syntax and scanning. The
+    /// implemented `format` form is offered as syntax, never a user binding;
+    /// the remaining deferred words are not completions (`SL0101`).
+    /// The editor's lists must know each one the
     /// compiler's table holds — the syntax file to mark it, the completion
     /// table to keep it out of what is offered.
     #[test]
@@ -2363,12 +2415,17 @@ mod tests {
                  `editors/nvim/lua/slopium/completion.lua` does not hold it",
                 word.text
             );
-            assert!(
-                !labels.iter().any(|label| label == word.text),
-                "`{}` is reserved and `editors/nvim/lua/slopium/completion.lua` offers it \
-                 as a completion",
-                word.text
-            );
+            if word.text == "format" {
+                assert!(labels.iter().any(|label| label == word.text));
+                assert!(completion.contains("literal Display formatting"));
+            } else {
+                assert!(
+                    !labels.iter().any(|label| label == word.text),
+                    "`{}` is reserved and `editors/nvim/lua/slopium/completion.lua` offers it \
+                     as a completion",
+                    word.text
+                );
+            }
         }
     }
 
@@ -2796,6 +2853,43 @@ mod tests {
         for name in ["Display", "write", "render", "println"] {
             assert!(items.iter().any(|item| item["label"] == name), "{name}");
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn literal_format_keeps_source_navigation_and_hides_internal_helpers() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("slopium-lsp-format-{}-{id}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("Slopium.toml"), "[package]\nname = \"format-lsp\"\nversion = \"0.1.0\"\nsource = \"src\"\nentry = \"src/main.slp\"\n\n[dependencies]\nstd = { toolchain = true }\n").unwrap();
+        let source = r#"(take std:io println)
+(fn main () -> i32
+  (let value 42)
+  (let text (format "é{{{}}}" value))
+  (println &text)
+  0)
+"#;
+        let path = root.join("src/main.slp");
+        fs::write(&path, source).unwrap();
+        let uri = path_file_uri(&path.canonicalize().unwrap());
+        let mut server = Server::default();
+        assert!(server.update(uri.clone(), 1, source.into()));
+        assert!(server.workspace.as_ref().unwrap().diagnostics[&uri].is_empty());
+        let definition=server.definition(&json!({"textDocument":{"uri":uri},"position":offset_position(source,source.rfind("value)").unwrap())})).unwrap();
+        assert_eq!(definition["uri"], uri);
+        assert_eq!(
+            definition["range"]["start"],
+            json!(offset_position(source, source.find("value 42").unwrap()))
+        );
+        let completion=server.completion(&json!({"textDocument":{"uri":uri},"position":offset_position(source,source.rfind("0)").unwrap())})).unwrap();
+        let items = completion["items"].as_array().unwrap();
+        let form = items.iter().find(|item| item["label"] == "format").unwrap();
+        assert_eq!(form["kind"], 14);
+        assert!(form["detail"].as_str().unwrap().contains("Display"));
+        assert!(!items.iter().any(|item| item["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("$format") || label == "argument0")));
         fs::remove_dir_all(root).unwrap();
     }
 

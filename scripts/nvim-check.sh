@@ -157,6 +157,33 @@ timeout 30 nvim --headless -u "$check_dir/init.lua" -S "$check_dir/trait-syntax.
   { cat "$check_dir/trait-syntax.stderr" >&2; fail "trait/impl syntax checks failed"; }
 echo "nvim-check: trait/impl syntax and bounded-function indentation ... ok"
 
+# `format` is syntax now, not a user binding or a callable function value.
+printf '(format "{{{}}}" 42)\n' >"$check_dir/literal-format.slp"
+cat >"$check_dir/literal-format.lua" <<'LUA'
+local ok, err = pcall(function()
+  vim.cmd("syntax on")
+  local group = vim.fn.synIDattr(vim.fn.synID(1, 2, 1), "name")
+  assert(group == "slopiumControl", "format lost its form group: " .. group)
+  local found = false
+  for _, item in ipairs(require("slopium.completion").items(0)) do
+    if item.label == "format" then
+      assert(item.kind == 15 and item.detail:find("Display", 1, true))
+      found = true
+    end
+  end
+  assert(found, "fallback completion lost the format snippet")
+end)
+if not ok then
+  io.stderr:write(tostring(err) .. "\n")
+  vim.cmd("cquit 1")
+end
+vim.cmd("qa!")
+LUA
+timeout 30 nvim --headless -u "$check_dir/init.lua" -S "$check_dir/literal-format.lua" \
+  "$check_dir/literal-format.slp" >"$check_dir/literal-format.stdout" 2>"$check_dir/literal-format.stderr" ||
+  { cat "$check_dir/literal-format.stderr" >&2; fail "literal format tooling checks failed"; }
+echo "nvim-check: literal format syntax and fallback snippet ... ok"
+
 # Completing a documented function has to reach the popup with what hover
 # already shows: the full signature and the `;;` block above the declaration.
 # Both roads there are held against one fixture — the reply a language server

@@ -1,0 +1,2 @@
+(fn unused (T) ((value &T)) -> String (format "{}" value))
+(fn main () -> i32 0)

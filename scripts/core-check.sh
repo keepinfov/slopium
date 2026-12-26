@@ -89,7 +89,8 @@ cat > "$work/program.slp" <<'SLP'
   (write &mut out &0.1)
   (let text (build out))
   (if (and (equals &text &"42true0.10000000000000001")
-           (equals &(render &(as u8 255)) &"255")) 42 0))
+           (equals &(render &(as u8 255)) &"255")
+           (equals &(format "{{{}}}:{}" (as u8 255) true) &"{255}:true")) 42 0))
 
 (fn narrow-answer () -> i64
   (let masked (bit-and (as u8 0xFF) 0x2A))

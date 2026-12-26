@@ -613,6 +613,7 @@ fn lower_body(mut builder: Builder, body: &TExpr) -> Lowered {
 
 fn lower_test(index: usize, test: &TypedTest, fieldless: &HashSet<String>) -> (MirTest, Lowered) {
     let function = TypedFunction {
+        generated: false,
         name: format!("__slop_test_{index}"),
         inline: false,
         type_params: Vec::new(),

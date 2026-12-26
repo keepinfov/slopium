@@ -1,0 +1,4 @@
+literal-format-missing-library.slp:1:20: error[SL0453]: `format` requires the `core:fmt` and `core:builder` formatting library contract
+  |
+ 1 | (fn main () -> i32 (format "{}" 42) 0)
+  |                    ^^^^^^^^^^^^^^^^

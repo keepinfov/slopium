@@ -1,0 +1,5 @@
+literal-format-library-missing-impl.slp:1:33: error[SL0452]: type `List<i64>` does not satisfy trait `core:fmt:Display`
+  |
+ 1 | (fn main () -> i32 (format "{}" (list 1)) 0)
+  |                                 ^^^^^^^^
+  = label <toolchain:core>/fmt.slp:10:17: required capability declared here

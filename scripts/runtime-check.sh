@@ -684,9 +684,9 @@ fi
 # generic unit list ownership in both profiles under the real memory tools.
 # List traversal additionally moves nested/string/captured owners in order.
 # Conditional temporaries cover selected owners and abandoned receiving calls.
-for fixture in generic-try unit-value-slots linear-list static-traits conditional-temporaries display call-argument-loans; do
+for fixture in generic-try unit-value-slots linear-list static-traits conditional-temporaries display literal-format call-argument-loans; do
   modules=()
-  [[ "$fixture" != static-traits && "$fixture" != display && "$fixture" != call-argument-loans ]] || modules=(
+  [[ "$fixture" != static-traits && "$fixture" != literal-format && "$fixture" != display && "$fixture" != call-argument-loans ]] || modules=(
     --source-root "$workspace_dir/tests/projects/pass/$fixture/src"
     --toolchain-dependency std)
   for profile in dev release; do

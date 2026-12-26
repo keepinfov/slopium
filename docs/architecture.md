@@ -227,6 +227,18 @@ maps and inserts drops at merges, so ownership correctness lives in the
 lowering code rather than in a later pass. `--emit mir-text` renders the whole
 module for reading.
 
+Literal `format` keeps template byte pieces in AST and resolves argument types
+before lowering (`D-188`). A private direct helper belongs to the caller module;
+its parameters are the adapted shared arguments, so ordinary call evaluation
+finishes every operand before the helper creates a builder or invokes a method.
+Helper bodies use existing builder/format calls and normal generic specialization.
+No boxed closure, runtime template parser or new MIR opcode is introduced.
+The form records already-typed adapted operands in the same receiving-call loan
+frame as normal calls, without evaluating them twice. Missing capabilities do
+not enqueue invalid helper bodies. Compiler-generated helpers are excluded from
+source symbols. Package-aware local indexing uses checked typed functions with
+spans relocated into the open file; it does not resolve a library from a path.
+
 Reference and slice values carry compile-time storage provenance (`D-187`):
 a root binding and field projection, propagated through aliases, block/branch
 results, borrowed patterns and loop breaks. A receiving-call frame records the

@@ -67,3 +67,9 @@ module definitions and the existing trait syntax handles implementations.
 Generic `std:io:print`/`println` function values need a concrete expected `Fn`
 type when the surrounding expression cannot infer one. The fallback keyword
 scanner does not invent a separate formatting syntax or implicit borrow.
+
+`format` is an implemented literal-template form, offered as a syntax snippet
+and highlighted as control syntax. It remains forbidden as a user declaration
+name. Ordinary function calls still borrow explicitly. LSP package-context
+indexing keeps local navigation inside format arguments and hides generated
+helpers; no editor configuration change is needed for the protocol itself.

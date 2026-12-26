@@ -1,0 +1,4 @@
+literal-format-library-loan.slp:3:27: error[SL0300]: cannot assign to `text` while it is borrowed
+  |
+ 3 |   (format "{}{}" text (do (set text "new") 42))
+  |                           ^^^^^^^^^^^^^^^^

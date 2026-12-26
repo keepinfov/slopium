@@ -93,6 +93,10 @@ impl Analysis {
     }
 }
 
+#[path = "analysis_package.rs"]
+mod package_symbols;
+pub use package_symbols::index_package_source;
+
 pub fn analyze_source(file: &str, source: &str, options: &CompileOptions) -> Analysis {
     let syntax = parse_lossless(source);
     let tokens = match lexer::lex(file, source) {
@@ -131,7 +135,7 @@ pub fn analyze_source(file: &str, source: &str, options: &CompileOptions) -> Ana
             };
         }
     };
-    let mut ast = match ast::build_program(file, &forms) {
+    let mut ast = match ast::build_program_with_source(file, source, &forms) {
         Ok(program) => program,
         Err(diagnostics) => {
             return Analysis {
@@ -208,7 +212,14 @@ impl<'a> SymbolIndexBuilder<'a> {
         }
     }
 
-    fn build(mut self, program: &TypedProgram) -> (Vec<AnalysisSymbol>, Vec<SymbolOccurrence>) {
+    fn build(self, program: &TypedProgram) -> (Vec<AnalysisSymbol>, Vec<SymbolOccurrence>) {
+        self.build_functions(&program.functions)
+    }
+
+    fn build_functions(
+        mut self,
+        functions: &[TypedFunction],
+    ) -> (Vec<AnalysisSymbol>, Vec<SymbolOccurrence>) {
         let file_scope = Span {
             start: 0,
             end: self.source.len(),
@@ -371,7 +382,7 @@ impl<'a> SymbolIndexBuilder<'a> {
         for constant in &self.ast.consts {
             self.const_expr(&constant.value);
         }
-        for function in &program.functions {
+        for function in functions.iter().filter(|function| !function.generated) {
             self.function(function);
         }
         // An update writes and reads the same source name. Its synthetic read
@@ -462,7 +473,8 @@ impl<'a> SymbolIndexBuilder<'a> {
                     pending.extend(args);
                 }
                 ast::ExprKind::Convert { value, .. } => pending.push(value),
-                ast::ExprKind::Logical { operands, .. } => pending.extend(operands),
+                ast::ExprKind::Format { args: operands, .. }
+                | ast::ExprKind::Logical { operands, .. } => pending.extend(operands),
                 ast::ExprKind::If {
                     condition,
                     then_expr,

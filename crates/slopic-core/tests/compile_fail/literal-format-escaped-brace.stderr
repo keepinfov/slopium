@@ -1,0 +1,4 @@
+literal-format-escaped-brace.slp:1:32: error[SL0100]: unmatched `{` in `format` template
+  |
+ 1 | (fn main () -> i32 (format "é\n\x7b") 0)
+  |                                ^^^^

@@ -83,8 +83,9 @@ The compiler's codes, complete:
 - `SL0005`: expression nesting deeper than the parser descends;
 - `SL0006`: a reserved sigil;
 - `SL0007`: an abbreviation with nothing to expand;
-- `SL0100`: invalid declaration or expression syntax;
-- `SL0101`: a reserved word;
+- `SL0100`: invalid declaration or expression syntax, including malformed literal
+  `format` templates and argument counts;
+- `SL0101`: a reserved declaration name, including the implemented `format` form;
 - `SL0200`: a name resolution or type error;
 - `SL0201`: a required initializer or `comptime` function has an unsupported
   expression/signature, a constant/function dependency cycle, exceeds evaluation
@@ -239,3 +240,10 @@ separately from rendered stderr. Intentional snapshot updates require:
 ```sh
 SLOPIUM_UPDATE_SNAPSHOTS=1 cargo test -p slopic-core --test compile_fail
 ```
+
+Literal `format` (`D-188`) reports template syntax/count errors as `SL0100`,
+missing referent implementations or generic bounds as `SL0452`, and a missing
+or incompatible supplied formatting library as `SL0453`. Borrow conflicts and
+escaping owners remain `SL0300`; statement-only `return` keeps its existing
+refusal. Literal diagnostics map decoded braces to their original source ranges,
+including byte escapes and non-ASCII text. The form does not add a code family.

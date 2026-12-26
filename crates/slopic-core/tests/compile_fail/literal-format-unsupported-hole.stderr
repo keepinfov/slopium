@@ -1,0 +1,4 @@
+literal-format-unsupported-hole.slp:1:29: error[SL0100]: `format` supports only empty `{}` holes
+  |
+ 1 | (fn main () -> i32 (format "{:x}" 42) 0)
+  |                             ^^^^
