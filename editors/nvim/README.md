@@ -15,10 +15,10 @@
 - `omnifunc` fallback без `nvim-cmp`;
 - semantic tokens, scoped completion, hover, definition, references и rename
   через `slopium-lsp`;
-- асинхронные diagnostics через `slopic` после сохранения, если LSP недоступен;
+- асинхронные project-aware diagnostics после сохранения, если LSP недоступен;
 - buffer-команда `:SlopiumCheck` доступна независимо от наличия LSP. При
   готовом сервере используются его diagnostics; без него проверяется
-  сохранённый файл через `slopic`.
+  сохранённый файл в контексте проекта либо как standalone-модуль.
 
 Установка из корня репозитория:
 
@@ -34,7 +34,7 @@ spec-симлинку `lua/plugins/slopium.lua`: это нужно конфиг�
 
 Плагин ищет `slopium-lsp` рядом с `slopic`, в `PATH`, затем в локальных
 `target/debug` и `target/release`. Если сервер не найден, остаются regexp
-подсветка, CMP/omnifunc и проверка сохранённого файла через `slopic`. Явные
+подсветка, CMP/omnifunc и project-aware проверка сохранённых файлов. Явные
 пути:
 
 ```lua
@@ -73,3 +73,22 @@ and highlighted as control syntax. It remains forbidden as a user declaration
 name. Ordinary function calls still borrow explicitly. LSP package-context
 indexing keeps local navigation inside format arguments and hides generated
 helpers; no editor configuration change is needed for the protocol itself.
+
+## Project diagnostics and line text
+
+Saved project diagnostics use `slopium check --read-only --diagnostic-format json`:
+no network fetch or lockfile rewrite is allowed. Set `vim.g.slopium_manager` or
+`setup({ manager = "/path/to/slopium" })` to select the matching manager. A file
+outside a manifest is checked as an editor module with bundled std, not as a
+new executable. The actual executable entry of a package is still validated.
+Resolution errors are reported as context errors rather than unknown imports.
+
+Virtual diagnostic text, signs and underlining are configured only for Slopium
+namespaces. `setup({ diagnostics = { virtual_text = false } })` opts out and
+updates existing Slopium clients too. Other languages and global preferences are
+not changed. This is diagnostic presentation, not semantic inlay hints.
+
+Bundled definitions open real checksum-keyed read-only source files from the
+package store, with ranges computed from their text. No private editor config
+is rewritten. Fallback remains saved-file-only and keeps the existing cancellation
+and ready-server handoff behavior.

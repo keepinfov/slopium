@@ -4788,3 +4788,51 @@ editor indexes may use an already checked package program with spans relocated
 to the open source file; an isolated file missing the protocol is not a typed
 workspace context. Resource duplication, serialization and general macros stay
 separate contracts.
+
+## D-189 — editor errors belong to a package, and source navigation names readable bytes
+
+Status: approved · 2026-12-23
+
+Apply `D-015` and `D-077` to editor analysis, not just builds. A file without a
+manifest is a one-module editor package with the bundled library and no required
+executable entry. A real package still checks its declared executable entry;
+opening a helper does not make that helper a second executable. A library
+without a physical `lib.slp` may anchor editor analysis at an open module, as
+bundled archives contain their individual modules but no synthesized public
+entry. This does not relax a manager build's entry-file requirements. A bundled
+store root keeps its canonical package namespace during analysis, so its own
+`core:`/`std:` imports have the same identity as when used as a dependency.
+Unsaved source overlays participate in their package even before a new module is written to
+disk. Manifest, lock, dependency and source-read failures remain context errors,
+not permission to reinterpret the file with missing imports or empty modules.
+Resolution stays offline and uses configured registries, pins and local bytes.
+Each open file retains its own package/standalone context rather than inheriting the last
+buffer's workspace or its failure. Target-selected modules and declarations use
+the active target and manifest module names, just as a check does.
+
+Bundled definition and related-information locations name actual source files.
+Materialize the already bundled archives through the existing checksum-keyed
+store, and include their text in the editor index. This reuses archive validation
+and sealed checkouts rather than a second unverified source cache or a virtual
+URI no client knows how to open. Verify the cached source matches the embedded
+bytes before using its locations. A release version alone cannot key these
+bytes because ordinary changes do not increment it (`D-137`). The compiler still
+receives roots explicitly and discovers no manifests or network resources.
+
+Saved-file project checks use the manager's existing `check` command with
+`--read-only --diagnostic-format json`. Read-only forces offline resolution,
+never writes manifests or the lock, and still honors `--locked`/`--frozen` when
+requested; local cache materialization is allowed. Normal command behavior is
+unchanged. Standalone saved files use the compiler's library analysis mode and
+its normal bundled dependency. Do not blanket-filter `SL0401`: a package entry
+can genuinely lack `main`. Diagnostics for another file are not painted on the
+current buffer, and a failed context check is shown rather than silently erased.
+`D-182`'s cancellation, saved-version snapshots and ready-server handoff remain.
+
+Diagnostic text beside source lines is client presentation, not an inlay-hint
+capability of the language server. Configure virtual text, underlining, signs
+and severity sorting only in Slopium's server/fallback namespaces; retain an
+explicit setup opt-out and never change another language's namespace or a global
+Neovim diagnostic preference. Fallback ranges use source-byte offsets, including
+UTF-8 and line endings, rather than treating character columns as byte columns.
+No personal editor configuration is rewritten.

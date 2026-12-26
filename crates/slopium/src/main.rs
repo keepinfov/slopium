@@ -61,7 +61,7 @@ enum Commands {
         #[arg(long)]
         lib: bool,
     },
-    Check(TargetArgs),
+    Check(CheckArgs),
     Build(BuildArgs),
     Run {
         #[command(flatten)]
@@ -230,6 +230,18 @@ enum KeyCommands {
 }
 
 #[derive(Args, Clone)]
+struct CheckArgs {
+    #[command(flatten)]
+    target: TargetArgs,
+    /// Resolve offline and leave manifests and the lockfile unchanged.
+    /// Locally bundled packages may still be unpacked into the cache.
+    #[arg(long)]
+    read_only: bool,
+    #[arg(long, default_value = "human", value_parser = ["human", "json"])]
+    diagnostic_format: String,
+}
+
+#[derive(Args, Clone)]
 struct TargetArgs {
     #[arg(long)]
     target: Option<String>,
@@ -323,9 +335,14 @@ fn main() {
     let result = match cli.command {
         Commands::New { name, path, lib } => create_project(&name, path, lib),
         Commands::Check(args) => {
-            Session::open(cli.manifest_path, args.resolve).and_then(|session| {
-                for project in args.select.all(&session.workspace)? {
-                    check(&session, project, &args)?;
+            let session = if args.read_only {
+                Session::open_read_only(cli.manifest_path, args.target.resolve)
+            } else {
+                Session::open(cli.manifest_path, args.target.resolve)
+            };
+            session.and_then(|session| {
+                for project in args.target.select.all(&session.workspace)? {
+                    check(&session, project, &args.target, &args.diagnostic_format)?;
                 }
                 Ok(())
             })
@@ -1122,7 +1139,15 @@ struct Update {
 
 impl Session {
     fn open(manifest_path: Option<PathBuf>, args: ResolveArgs) -> Result<Self, String> {
-        Self::load(manifest_path, args, true, None)
+        Self::load(manifest_path, args, true, None, true)
+    }
+
+    fn open_read_only(
+        manifest_path: Option<PathBuf>,
+        mut args: ResolveArgs,
+    ) -> Result<Self, String> {
+        args.offline = true;
+        Self::load(manifest_path, args, true, None, false)
     }
 
     fn open_updating(
@@ -1130,7 +1155,7 @@ impl Session {
         args: ResolveArgs,
         update: &Update,
     ) -> Result<Self, String> {
-        Self::load(manifest_path, args, true, Some(update))
+        Self::load(manifest_path, args, true, Some(update), true)
     }
 
     /// The workspace resolved as if nothing had been vendored.
@@ -1144,7 +1169,7 @@ impl Session {
         manifest_path: Option<PathBuf>,
         args: ResolveArgs,
     ) -> Result<Self, String> {
-        Self::load(manifest_path, args, false, None)
+        Self::load(manifest_path, args, false, None, true)
     }
 
     fn load(
@@ -1152,6 +1177,7 @@ impl Session {
         args: ResolveArgs,
         replacements: bool,
         update: Option<&Update>,
+        write_lock: bool,
     ) -> Result<Self, String> {
         let mut workspace = open_workspace(manifest_path)?;
         if !replacements {
@@ -1160,7 +1186,15 @@ impl Session {
         // The lock is read before resolution rather than after it: what it
         // pinned is an input to resolving a source that moves, and reading it
         // twice would mean reporting an unreadable one twice.
-        let existing = read_lock(&workspace, args)?;
+        let read_args = if write_lock {
+            args
+        } else {
+            ResolveArgs {
+                locked: true,
+                ..args
+            }
+        };
+        let existing = read_lock(&workspace, read_args)?;
         let mut sources = Sources::new(Store::open()?, args.access(), args.locked())
             .with_lock(existing.as_ref())
             .with_registries(Registries::from_config(&workspace.config, &workspace.root)?);
@@ -1184,7 +1218,9 @@ impl Session {
         }
         let toolchain_version = Version::parse(slopic_core::STANDARD_LIBRARY_VERSION)?;
         let resolution = resolve_workspace(&workspace, &toolchain_version, &sources)?;
-        synchronize_lock(&workspace, &resolution, existing, args)?;
+        if write_lock || args.locked() {
+            synchronize_lock(&workspace, &resolution, existing, args)?;
+        }
         Ok(Self {
             workspace,
             resolution,
@@ -1199,7 +1235,12 @@ impl Session {
     }
 }
 
-fn check(session: &Session, project: &Project, args: &TargetArgs) -> Result<(), String> {
+fn check(
+    session: &Session,
+    project: &Project,
+    args: &TargetArgs,
+    diagnostic_format: &str,
+) -> Result<(), String> {
     let target = target(project, args.target.clone());
     let source = source_path(project)?;
     let source_root = project.source_root()?;
@@ -1213,11 +1254,20 @@ fn check(session: &Session, project: &Project, args: &TargetArgs) -> Result<(), 
         command.arg("--library");
     }
     let status = command
-        .args(["--emit", "check", "--target", &target])
+        .args([
+            "--emit",
+            "check",
+            "--target",
+            &target,
+            "--diagnostic-format",
+            diagnostic_format,
+        ])
         .status()
         .map_err(|error| format!("cannot start slopic: {error}"))?;
     status_result(status, "check")?;
-    println!("Checked {} v{}", project.name, project.version);
+    if diagnostic_format == "human" {
+        println!("Checked {} v{}", project.name, project.version);
+    }
     Ok(())
 }
 
@@ -1243,6 +1293,7 @@ fn build(
                 resolve: args.resolve,
                 select: SelectArgs::default(),
             },
+            "human",
         )?;
         return Ok(None);
     }
@@ -4106,3 +4157,7 @@ mod tests {
         assert!(round_trips(&damaged, &digest).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "editor_check_tests.rs"]
+mod editor_check_tests;
