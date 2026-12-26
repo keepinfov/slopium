@@ -2,15 +2,20 @@
 (take std:string equals)
 
 (struct Pair ((first i64) (second i64)))
+
 (fn length-pair ((first &String) (second &String)) -> i64
   (+ (len first) (len second)))
+
 (fn first-value ((first &i64) (ignored i64)) -> i64
   (clone first))
+
 (fn read ((value &Pair)) -> i64
   (match value
     ((Pair :first first :second _) (clone first|)
+
 (fn read-twice ((first &Pair) (second &Pair)) -> i64
   (+ (read first) (read second)))
+
 (fn field-update ((value &mut Pair)) -> i64
   (match value
     ((Pair :first first :second second)
@@ -18,9 +23,11 @@
         (do
           (set second 42)
           0|)
+
 (fn after-shared ((value &mut Pair)) -> i64
   (let before (read-twice value value))
   (+ before (field-update value)))
+
 (fn generic (T) ((first &T) (second &T)) -> bool true)
 
 (fn main () -> i32

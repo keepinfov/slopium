@@ -4,22 +4,29 @@
 
 (fn mark ((value i64)) -> unit
   (println-i64 value))
+
 (fn keep (T) ((value T)) -> T
   (let held value)
   held)
+
 (fn wrap (T) ((value T)) -> (List T)
   (list (keep value)))
+
 (fn middle (T) ((left i64) (value T) (right i64)) -> i64
   (+ (* left 10) right))
+
 (fn replace-value (T) ((value T) (f (Fn () T))) -> (List T)
   (let mut held value)
   (set held (f))
   (list held))
+
 (fn empty-result () -> unit
   (mark 4))
+
 (fn visit ((value unit)) -> unit
   (mark 6)
   value)
+
 (fn step ((total i64) (value unit)) -> i64
   (mark 7)
   (+ total 1))

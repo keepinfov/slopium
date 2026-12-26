@@ -3,6 +3,7 @@
 (struct Pair ((first i64) (second i64)))
 
 (fn first ((value i64) (ignored i64)) -> i64 value)
+
 (fn owned-first ((value String) (ignored i64)) -> String value)
 
 (fn main () -> i32

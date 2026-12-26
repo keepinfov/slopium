@@ -660,6 +660,13 @@ column.
 
 A `;;` documentation block is left exactly as it was written.
 
+A top-level `fn` that follows another entry starts one blank line below it,
+whether the entry before it is a function, a `take`, an `extern` or a type
+declaration. Comments written directly above the function belong to it, so the
+blank line goes before that comment block rather than between the comments and
+the declaration they describe. Other blank lines the author wrote are kept, and
+several in a row collapse to one.
+
 ## Function types
 
 ```lisp
