@@ -4836,3 +4836,32 @@ explicit setup opt-out and never change another language's namespace or a global
 Neovim diagnostic preference. Fallback ranges use source-byte offsets, including
 UTF-8 and line endings, rather than treating character columns as byte columns.
 No personal editor configuration is rewritten.
+
+## D-192 — completion follows the form, namespace and lexical scope at the cursor
+
+Status: approved · 2026-12-27
+
+Keep completion a projection of the cursor's syntax rather than a list of every
+visible name. A `take` form offers modules while the module path is being
+typed and then only that module's exports, spelled unqualified; an `export`
+form offers local declarations and imports; a qualified word offers only
+members of the namespace or alias before the final `:`; a type position offers
+builtin and visible types (or traits after a bound `:`); field access offers
+the base value's struct fields; expression positions offer lexical bindings,
+current declarations, imports, builtins and keywords, filtered by the prefix
+already typed. Each item replaces the word under the cursor through a
+`textEdit`, so take exports and qualified names can use different spellings
+without the client guessing the word boundary.
+
+Build the document completion index from the lossless syntax tree, not only from
+successful semantic analysis: parameters, `let` bindings, pattern bindings and
+type parameters carry lexical scopes, let visibility begins after the binding
+form ends, shadowing prefers the innermost/latest binding, and uncaptured outer
+bindings are hidden inside a `lambda`. An unfinished form, a missing entry
+point or any semantic error must not erase these names. The language server
+keeps the last successful workspace index per package context and synthesizes
+module/export summaries from the files that did parse when package analysis
+stops at a syntax error, so `take` completion continues to offer dependency
+exports while the current file is being typed. Comments and string literals
+offer nothing; keywords and builtins keep their existing details, and the
+existing semantic detail and documentation win whenever they are available.
