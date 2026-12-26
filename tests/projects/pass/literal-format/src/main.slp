@@ -1,0 +1,110 @@
+(take std:fmt Display write)
+(take std:builder Builder)
+(take std:io print println println-i64)
+(take std:string equals)
+(take std:result Result Ok Err)
+
+(struct Label ((id i64) (name String)))
+(impl Display Label
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (match value
+      ((Label :id id :name name)
+        (write out name)
+        (write out &"#")
+        (write out id|)
+
+(struct Event ((id i64)))
+(fn event ((id i64)) -> Event
+  (print &"argument")
+  (println-i64 id)
+  (Event :id id))
+(impl Display Event
+  (fn fmt ((value &Self) (out &mut Builder)) -> unit
+    (match value
+      ((Event :id id)
+        (print &"callback")
+        (println-i64 (clone id))
+        (write out id|)
+
+(fn bracket ((T : Display)) ((value &T)) -> String
+  (format "<{}>" value))
+(fn exclusive ((value &mut i64)) -> String
+  (format "{}" value))
+(fn label ((id i64)) -> Label
+  (Label :id id :name "item"))
+(fn word ((ready bool)) -> (Result String i64)
+  (if ready (Ok "ok") (Err 7)))
+(fn attempt ((ready bool) (id i64)) -> (Result String i64)
+  (Ok (format "{}{}" (event id) (try (word ready|)
+(fn exclusive-pair ((value &mut i64)) -> String
+  (format "{} {}" value value))
+
+(fn main () -> i32
+  (let text (format "{}:{}" (event 1) (event 2)))
+  (println &text)
+  (println &(format "{} {}" (label 42) true))
+  (match (attempt false 3)
+    ((Result:Ok text) (println &text))
+    ((Result:Err code) (println-i64 code)))
+  (match (attempt true 4)
+    ((Result:Ok text) (println &text))
+    ((Result:Err code) (println-i64 code)))
+  0)
+
+(test "empty and escaped byte templates"
+  (and (equals &(format "") &"")
+       (equals &(format "é{{\x00}}\xff") &"é{\0}\xff")
+       (equals &(format "{{{}}}" 42) &"{42}")))
+
+(test "all integer widths keep their signedness"
+  (equals
+    &(format "{} {} {} {} {} {} {} {}" (as i8 -128) (as i16 -32768) (as i32 -2147483648)
+       -9223372036854775808 (as u8 255) (as u16 65535) (as u32 4294967295)
+       (as u64 18446744073709551615))
+    &"-128 -32768 -2147483648 -9223372036854775808 255 65535 4294967295 18446744073709551615"))
+
+(test "booleans floats and nested user values"
+  (equals &(format "{} {} {}" false 0.1 (label 7)) &"false 0.10000000000000001 item#7"))
+
+(test "ordinary places are borrowed not moved"
+  (let mut item (label 8))
+  (let first (format "{}" item))
+  (set item (label 9))
+  (and (equals &first &"item#8") (equals &(format "{}" item) &"item#9")))
+
+(test "shared references do not gain another borrow layer"
+  (let item (label 10))
+  (let view &item)
+  (equals &(format "{} {}" view &item) &"item#10 item#10"))
+
+(test "exclusive input is weakened for formatting"
+  (let mut number 11)
+  (let text (exclusive &mut number))
+  (set number 12)
+  (and (equals &text &"11") (equals &(format "{} {}" number &number) &"12 12")))
+
+(test "generic bodies forward Display obligations"
+  (equals &(bracket &(label 13)) &"<item#13>"))
+
+(test "owned conditional and borrowed loop temporaries survive the operation"
+  (and (equals &(format "{}" (if true (label 14) (label 15))) &"item#14")
+    (equals &(format "{}" (if false &"left" &"right")) &"right")
+    (equals
+      &(format "{}"
+         (loop
+           (break &"loop")))
+      &"loop")))
+
+(test "nested formatting is one ordinary argument"
+  (equals &(format "[{}] {}" (format "{}" (label 16)) 17) &"[item#16] 17"))
+
+(test "an error argument abandons formatting without callbacks"
+  (match (word false)
+    ((Result:Ok _) false)
+    ((Result:Err code) (= code 7|)
+
+(test "one exclusive input can provide several shared holes"
+  (let mut number 18)
+  (let text (exclusive-pair &mut number))
+  (set number 19)
+  (and (equals &text &"18 18") (= number 19)))

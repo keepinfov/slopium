@@ -1,0 +1,4 @@
+literal-format-missing-argument.slp:1:28: error[SL0100]: `format` template has 2 holes, but 1 arguments were supplied
+  |
+ 1 | (fn main () -> i32 (format "{} {}" 42) 0)
+  |                            ^^^^^^^

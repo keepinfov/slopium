@@ -52,8 +52,34 @@ fn compile_fail_fixtures_match_codes_spans_and_rendering() {
             },
             ..CompileOptions::default()
         };
-        let diagnostics =
-            compile_to_hir(&name, &source, &options).expect_err("compile-fail fixture must fail");
+        let diagnostics = if name.starts_with("literal-format-library-") {
+            let mut files = slopic_core::std_package_sources(slopic_core::CORE_PACKAGE);
+            files.push(slopic_core::package::PackageSource {
+                path: name.to_string(),
+                namespace: None,
+                module: "main".into(),
+                source: source.clone(),
+            });
+            let mut options = options.clone();
+            options.language_items = LanguageItems {
+                option: Some("core:option:Option".into()),
+                result: Some("core:result:Result".into()),
+                result_ok: Some("core:result:Ok".into()),
+                result_err: Some("core:result:Err".into()),
+            };
+            let analysis = slopic_core::package::analyze_package(
+                &slopic_core::package::PackageInput {
+                    name: "format-refusal".into(),
+                    entry_module: "main".into(),
+                    files,
+                },
+                &options,
+            );
+            assert!(analysis.program.is_none(), "compile-fail fixture must fail");
+            analysis.diagnostics
+        } else {
+            compile_to_hir(&name, &source, &options).expect_err("compile-fail fixture must fail")
+        };
         let expected = diagnostics
             .iter()
             .map(|diagnostic| ExpectedDiagnostic {

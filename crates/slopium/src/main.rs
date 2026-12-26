@@ -1,9 +1,7 @@
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell};
 use serde::Deserialize;
-use slopic_core::ast::{
-    build_program, Annotation, AnnotationArg, Expr, ExprKind, Pattern, PatternKind, Program,
-};
+use slopic_core::ast::{Annotation, AnnotationArg, Expr, ExprKind, Pattern, PatternKind, Program};
 use slopic_core::codegen::{
     default_cc_for_host, Environment, DEFAULT_TARGET, HOST_ARCHITECTURE, TARGETS,
 };
@@ -715,7 +713,7 @@ fn parse_for_fix(file: &str, source: &str) -> CompileResult<Program> {
     let tokens = lexer::lex(file, source)?;
     let expanded = reader::expand(file, &tokens)?;
     let forms = parser::parse(file, &expanded)?;
-    build_program(file, &forms)
+    slopic_core::ast::build_program_with_source(file, source, &forms)
 }
 
 /// Every moved name the module uses bare where nothing binds it: not a
@@ -856,7 +854,9 @@ impl FreeNames<'_> {
                     self.scope.truncate(depth);
                 }
             }
-            ExprKind::Logical { operands, .. } | ExprKind::Compose { operands, .. } => {
+            ExprKind::Format { args: operands, .. }
+            | ExprKind::Logical { operands, .. }
+            | ExprKind::Compose { operands, .. } => {
                 for operand in operands {
                     self.scoped(operand);
                 }
@@ -1578,13 +1578,15 @@ fn module_interface(file: &str, source: &str) -> Result<(String, bool), String> 
             .collect::<Vec<_>>()
             .join("; ")
     })?;
-    let program = slopic_core::ast::build_program(file, &forms).map_err(|diagnostics| {
-        diagnostics
-            .into_iter()
-            .map(|diagnostic| diagnostic.message)
-            .collect::<Vec<_>>()
-            .join("; ")
-    })?;
+    let program = slopic_core::ast::build_program_with_source(file, source, &forms).map_err(
+        |diagnostics| {
+            diagnostics
+                .into_iter()
+                .map(|diagnostic| diagnostic.message)
+                .collect::<Vec<_>>()
+                .join("; ")
+        },
+    )?;
     let mut interface = String::new();
     for export in &program.exports {
         interface.push_str("export");

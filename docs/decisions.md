@@ -4734,3 +4734,57 @@ generic substitution: returning a parameter of type `T` must not turn into a
 borrowed return when `T` becomes a reference or slice. Otherwise a generic
 identity could return a pointer after its own receiving call released the
 temporary behind it, bypassing every later argument's storage proof.
+
+
+## D-188 — literal format borrows its arguments before it writes
+
+Status: approved · 2026-12-23
+
+Implement the literal `format` form reserved by `D-125` over `D-186`'s static
+`Display` protocol. The template is a byte string literal: `{}` consumes one
+argument, `{{` and `}}` append braces. Decode ordinary string escapes first;
+then reject unmatched braces, nonempty holes and argument-count mismatches at
+source spans. On-demand literal spelling maps decoded braces back to original
+escapes and UTF-8 positions without enlarging every lexer token. There are no
+runtime templates, debug/precision/alignment specifiers or field introspection.
+The declaration name remains reserved; `format` is syntax, not a function value.
+This supersedes only `D-125`'s implementation deferral, not `D-109`'s macro plan.
+
+Only this form adapts borrowing. A named owned binding is shared-borrowed; an
+existing shared reference is used directly, and an exclusive reference is
+weakened for shared formatting. An owned expression becomes a borrowed temporary
+for this operation. Require `Display` for the one referent layer, not a second
+implementation for a reference. Ordinary calls still borrow explicitly, and
+neither a hidden clone nor a move from a named input is introduced. Generic
+bodies prove obligations from declared bounds even when never instantiated.
+
+Evaluate every argument exactly once, left to right, before any formatting
+callback. Lower to a private direct helper owned by the caller's module. Its
+shared parameters receive those already evaluated values; only then does its
+body create a builder, append literal pieces and selected implementations in
+hole order, and return the built owned string. Its type parameters follow the
+enclosing generic context and use ordinary specialization, not erased values,
+closure boxing or a runtime dictionary. Generated helpers are not source symbols.
+The compiler uses the canonical formatting/builder functions in already supplied
+`core` sources; a missing or incompatible library contract is `SL0453`, not an
+invitation to discover a manifest, dependency or network resource.
+
+The form uses `D-187`'s receiving-call frame for its adapted shared arguments.
+Later arguments cannot move or mutate earlier borrowed storage; there is no
+implicit snapshot and callbacks are not interleaved to make a conflict appear
+valid. `D-126`/`D-185`'s ordinary receiving-call cleanup holds owned temporaries
+through all callbacks and releases them once, including error propagation and
+abandoned calls. An argument-local named owner that ends before the operation
+still cannot escape by reference. `return` remains statement-only under `D-163`,
+and traps do not acquire a new unwinding contract.
+
+No new MIR instruction or backend-specific formatting rule is needed. The cost
+remains real builder/string allocation, including literal pieces, existing
+float intermediates and ordinary monomorphic code growth. Check actual separate
+module objects, integer-only float-symbol absence, positive float controls and
+cache invalidation after implementation changes/removal/private duplicates in
+both profiles/targets. No fine-grained dead-code elimination is inferred. Local
+editor indexes may use an already checked package program with spans relocated
+to the open source file; an isolated file missing the protocol is not a typed
+workspace context. Resource duplication, serialization and general macros stay
+separate contracts.

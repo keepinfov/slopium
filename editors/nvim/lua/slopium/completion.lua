@@ -12,6 +12,7 @@ local kinds = {
 }
 
 local static_items = {
+  { label = "format", kind = kinds.Snippet, detail = "literal Display formatting; arguments before callbacks", insertText = 'format "{}" ${0:value}', insertTextFormat = 2 },
   { label = "trait", kind = kinds.Snippet, detail = "static capability declaration", insertText = "trait ${1:Name}\n  (fn ${2:method} ((value &Self)) -> ${0:unit})", insertTextFormat = 2 },
   { label = "impl", kind = kinds.Snippet, detail = "concrete trait implementation", insertText = "impl ${1:Trait} ${2:Type}\n  (fn ${3:method} ((value &Self)) -> ${4:unit}\n    ${0:body})", insertTextFormat = 2 },
   { label = "fn", kind = kinds.Snippet, detail = "function declaration", insertText = "fn ${1:name} ((${2:arg} ${3:i64})) -> ${4:i64}\n  ${0:body}", insertTextFormat = 2 },
@@ -114,7 +115,7 @@ local static_items = {
   { label = "ptr-offset", kind = kinds.Function, detail = "ptr-offset((Ptr T) u64) -> (Ptr T)" },
 }
 
--- The words the language reserves rather than defines. A program cannot
+-- Reserved declaration names, including the implemented `format` form. A program cannot
 -- introduce one (`SL0101`), so nothing scanned from a buffer may offer one
 -- back as a name to use.
 local reserved = {

@@ -161,7 +161,8 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
                 continue;
             }
         };
-        let mut program = match ast::build_program(&source.path, &forms) {
+        let mut program = match ast::build_program_with_source(&source.path, &source.source, &forms)
+        {
             Ok(program) => program,
             Err(mut errors) => {
                 diagnostics.append(&mut errors);
@@ -1014,7 +1015,7 @@ impl Resolver<'_> {
                     self.rewrite_expr(argument, diagnostics);
                 }
             }
-            ExprKind::Logical { operands, .. } => {
+            ExprKind::Format { args: operands, .. } | ExprKind::Logical { operands, .. } => {
                 for operand in operands {
                     self.rewrite_expr(operand, diagnostics);
                 }
@@ -1543,7 +1544,7 @@ fn shift_program(program: &mut Program, base: usize) {
                 args.iter_mut()
                     .for_each(|argument| shift_expr(argument, base));
             }
-            ExprKind::Logical { operands, .. } => {
+            ExprKind::Format { args: operands, .. } | ExprKind::Logical { operands, .. } => {
                 operands
                     .iter_mut()
                     .for_each(|operand| shift_expr(operand, base));

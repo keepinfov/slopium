@@ -131,9 +131,45 @@ populous buckets in the tree, so a lower threshold would rewrite half of it and
 flicker under ordinary editing, because every edit that changes nesting depth by
 one would cross it.
 
+## Literal formatting
+
+```lisp
+(let text (format "ticket={}, ready={}" ticket true))
+(let braces (format "{{{}}}" 42)) ; "{42}"
+```
+
+`format` is syntax over `core:fmt`/`core:builder`, available when their sources
+are supplied (a normal `std` dependency includes them). Its first operand must
+be a literal template. `{}` consumes one argument, `{{` and `}}` emit braces;
+escapes are decoded before these rules. Unmatched braces, nonempty holes and
+wrong argument counts are `SL0100`, with source spans that retain escape and
+UTF-8 positions. Runtime templates and debug/precision/alignment mini-languages
+are not accepted. The result is a runtime owned `String`, not a new constant-
+evaluation facility (`D-188`).
+
+Each argument needs `Display` for its referent. Named owned values are borrowed
+shared, shared references pass directly, and exclusive references weaken to
+shared. Owned expressions live as temporaries through this operation. There is
+no extra borrow layer, implicit clone or move from a named input. Unlike this
+narrow form, ordinary library calls still write their borrows explicitly.
+
+All arguments evaluate once, left to right, before any formatting callback;
+then holes append left to right. Borrowed storage remains held through the
+whole operation. A later argument cannot mutate/move it to produce a snapshot;
+that is `SL0300`. A generic body's bounds must establish `Display` even when
+unused (`SL0452`). Error propagation can abandon the operation before callbacks
+and releases already-created owners once; `return` inside arguments remains
+refused. A local owner ending inside an argument cannot escape by reference.
+
+The compiler lowers to a private direct helper and existing library calls, not
+a function value, macro interpreter or dynamic writer. Allocation and float
+formatting costs remain those of the builder/protocol. Missing supplied library
+operations are `SL0453`. Integer-only module links do not acquire float code
+merely from parsing a format form. This does not promise fine-grained DCE.
+
 ## Reserved words
 
-Nine words are **reserved**: defined as nothing, and unusable wherever a name
+Nine words are **reserved as declaration names**, and unusable wherever a name
 is born — a declaration, a binding, a parameter, a field, a variant, a generic
 parameter, an import alias. Writing one there is refused with `SL0101`, and the
 refusal says what the word is kept for, because a word listed in a document and
@@ -146,7 +182,7 @@ is held for rather than `unknown type`.
 | `async` | a suspending function, for the concurrency after 1.0 (`D-108`) |
 | `await` | the result of a suspended call (`D-108`) |
 | `for` | iteration over a collection |
-| `format` | building a `String` from a literal template (`D-125`) |
+| `format` | implemented literal formatting (`D-125`, `D-188`), still not a declaration name |
 | `macro`, `define-syntax` | declaring a pattern macro (`D-109`) |
 | `usize`, `isize` | pointer-sized integers, as type names (`D-107`, `D-110`) |
 | `f32` | a second, narrower float, as a type name (`D-107`, `D-110`) |
@@ -159,15 +195,16 @@ reservation that does not say what it is holding open is not one:
   reaching the loop it will be.
 - `format` takes a **literal** template, so the holes are counted at compile
   time: `{}` is a hole, `{{` is a brace, each argument is expanded by its
-  static type, and what comes out is an owned `String` (`D-125`).
+  static type through `Display`, and what comes out is an owned `String`
+  (`D-125`, `D-188`). This reservation is now implemented.
 - a macro's name will live in the one namespace every other name lives in — a
   macro is a name resolved where names are resolved — which is why the two
   words are unusable now rather than merely unused (`D-109`).
 - `usize` and `isize` are the pointer-sized integers, and `f32` the second
   float, for the first target whose word is not 64 bits (`D-107`, `D-110`).
 
-A use of a reserved word needs no rule of its own: nothing can define one, so
-`(await x)` fails the way any unknown name does. What the reservation
+Apart from the implemented `format` form, a use of a reserved word needs no
+rule of its own: nothing can define one, so `(await x)` fails the way any unknown name does. What the reservation
 guarantees is the other direction — no program compiled today has taken a
 word, so the day one of these becomes real is a day nobody's program changes
 meaning.

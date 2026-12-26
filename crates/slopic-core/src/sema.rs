@@ -12,6 +12,8 @@ mod loans;
 #[path = "sema_traits.rs"]
 mod traits;
 pub use loans::BorrowOrigin;
+#[path = "sema_format.rs"]
+mod formatting;
 
 pub type BindingId = u32;
 
@@ -90,6 +92,9 @@ pub struct TypedVariant {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct TypedFunction {
+    /// A compiler-owned formatting helper, not a source definition or scope.
+    #[serde(skip)]
+    pub generated: bool,
     pub name: String,
     /// Whether this function was annotated `inline` (`D-122`).
     ///
@@ -807,6 +812,8 @@ struct Analyzer<'a> {
     /// How many composition lambdas this compilation has synthesized, so that
     /// each one's parameter has a name of its own (`D-139`).
     next_composition: usize,
+    next_format: usize,
+    format_functions: Vec<TypedFunction>,
     /// One entry per `defer` body being typed (`D-133`).
     defers: Vec<DeferFrame>,
     /// Where the `defer` is that reads each binding it borrowed (`D-133`).
@@ -1015,6 +1022,8 @@ impl<'a> Analyzer<'a> {
                 .collect(),
             guards: Vec::new(),
             next_composition: 0,
+            next_format: 0,
+            format_functions: Vec::new(),
             defers: Vec::new(),
             deferred_reads: HashMap::new(),
             unsafe_depth: 0,
@@ -1215,6 +1224,7 @@ impl<'a> Analyzer<'a> {
             });
         }
 
+        functions.append(&mut self.format_functions);
         let mut functions = match monomorphize_functions(
             functions,
             &mut tests,
@@ -1784,6 +1794,7 @@ impl<'a> Analyzer<'a> {
         self.current_return_type = None;
         self.env.pop();
         Some(TypedFunction {
+            generated: false,
             name: function.name.clone(),
             inline: function
                 .annotations
@@ -1826,6 +1837,14 @@ impl<'a> Analyzer<'a> {
                 self.typed(expr, ty, TExprKind::Int(word))
             }
             ExprKind::Float(value) => self.typed(expr, Type::F64, TExprKind::Float(*value)),
+            ExprKind::Format { parts, args } => {
+                self.argument_depth += 1;
+                self.call_loans.push(Vec::new());
+                let typed = self.format_expr(expr, parts, args);
+                self.call_loans.pop();
+                self.argument_depth -= 1;
+                typed
+            }
             ExprKind::String(value) => {
                 self.typed(expr, Type::String, TExprKind::String(value.clone()))
             }
@@ -6296,7 +6315,7 @@ fn collect_variable_names(expr: &Expr, output: &mut HashSet<String>) {
                 collect_variable_names(argument, output);
             }
         }
-        ExprKind::Logical { operands, .. } => {
+        ExprKind::Format { args: operands, .. } | ExprKind::Logical { operands, .. } => {
             for operand in operands {
                 collect_variable_names(operand, output);
             }

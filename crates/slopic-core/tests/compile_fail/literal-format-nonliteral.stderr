@@ -1,0 +1,4 @@
+literal-format-nonliteral.slp:1:28: error[SL0100]: `format` template must be a string literal
+  |
+ 1 | (fn main () -> i32 (format template 42) 0)
+  |                            ^^^^^^^^

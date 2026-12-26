@@ -41,6 +41,7 @@ programs=(
   "tests/projects/pass/generic-try/src/main.slp"
   "tests/projects/pass/static-traits/src/main.slp"
   "tests/projects/pass/display/src/main.slp"
+  "tests/projects/pass/literal-format/src/main.slp"
   "tests/projects/pass/unit-value-slots/src/main.slp"
   "tests/projects/pass/linear-list/src/main.slp"
   "tests/projects/pass/process-io/src/main.slp"
@@ -182,6 +183,7 @@ check_target() {
   for source in "${programs[@]}"; do
     local modules=()
     [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+       "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
       --source-root "$(dirname "$source")" --toolchain-dependency std)
@@ -273,6 +275,7 @@ host_run=0
 for source in "${programs[@]}"; do
   modules=()
   [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+       "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
@@ -317,6 +320,7 @@ cross_run=0
 for source in "${programs[@]}"; do
   modules=()
   [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+       "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
