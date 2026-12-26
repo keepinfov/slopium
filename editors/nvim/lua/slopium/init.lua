@@ -25,6 +25,7 @@ end
 
 function M.setup(opts)
   opts = opts or {}
+  require("slopium.presentation").setup(opts)
   require("slopium.diagnostics").setup(opts)
   require("slopium.lsp").setup(opts)
   _G.slopium_omnifunc = require("slopium.completion").omnifunc

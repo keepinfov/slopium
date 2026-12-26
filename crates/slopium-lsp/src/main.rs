@@ -18,7 +18,7 @@ use slopium_manifest::manifest::Project;
 use slopium_manifest::resolve::{resolve, Resolution};
 use slopium_manifest::source::SourceId;
 use slopium_manifest::sources::Sources;
-use slopium_manifest::std_library::{toolchain_module_path, toolchain_package};
+use slopium_manifest::std_library::toolchain_package;
 use slopium_manifest::store::{Access, Store};
 use slopium_manifest::version::Version;
 use slopium_manifest::workspace::{load_project, load_workspace, Workspace as PackageWorkspace};
@@ -26,6 +26,14 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[path = "editor_context.rs"]
+mod editor_context;
+use editor_context::{
+    add_bundled_sources, build_standalone, bundled_root_namespace, context_diagnostic,
+    ProjectModules,
+};
 
 const DOCUMENT_SYMBOL: &str = DocumentSymbolRequest::METHOD;
 const SEMANTIC_TOKENS_FULL: &str = SemanticTokensFullRequest::METHOD;
@@ -209,7 +217,10 @@ struct Workspace {
 #[derive(Default)]
 struct Server {
     documents: HashMap<String, Document>,
-    workspace: Option<Workspace>,
+    workspace: Option<Arc<Workspace>>,
+    contexts: HashMap<String, Arc<Workspace>>,
+    document_contexts: HashMap<String, String>,
+    context_errors: HashMap<String, String>,
 }
 
 fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
@@ -304,6 +315,17 @@ impl Server {
             "textDocument/didClose" => {
                 let uri = string_at(&notification.params, &["textDocument", "uri"])?;
                 self.documents.remove(&uri);
+                let context = self.document_contexts.remove(&uri);
+                if let Some(other) = self
+                    .document_contexts
+                    .iter()
+                    .find(|(_, key)| Some(*key) == context.as_ref())
+                    .map(|(uri, _)| uri.clone())
+                {
+                    self.refresh_workspace(&other);
+                    self.publish_open_documents(sender)?;
+                }
+                self.retire_contexts();
                 sender.send(Message::Notification(Notification::new(
                     "textDocument/publishDiagnostics".to_owned(),
                     json!({ "uri": uri, "diagnostics": [] }),
@@ -385,24 +407,74 @@ impl Server {
         Ok(())
     }
 
+    fn workspace_for(&self, uri: &str) -> Option<&Workspace> {
+        if let Some(key) = self.document_contexts.get(uri) {
+            return self.contexts.get(key).map(Arc::as_ref);
+        }
+        self.workspace
+            .as_deref()
+            .filter(|workspace| workspace.files.contains_key(uri))
+    }
+
     fn refresh_workspace(&mut self, uri: &str) {
         let Some(path) = file_uri_path(uri) else {
-            self.workspace = None;
             return;
         };
-        let Some(manifest) = find_manifest(&path) else {
-            self.workspace = None;
-            return;
+        let manifest = find_manifest(&path);
+        let key = manifest
+            .as_ref()
+            .map_or_else(|| uri.to_owned(), |path| path_file_uri(path));
+        let result = if let Some(manifest) = &manifest {
+            build_workspace(manifest, &self.documents)
+        } else {
+            build_standalone(&path, uri, &self.documents)
         };
-        self.workspace = build_workspace(&manifest, &self.documents).ok();
-        if let Some(workspace) = &self.workspace {
-            for (uri, document) in &mut self.documents {
-                if let Some((symbols, occurrences)) = workspace.local_symbols.get(uri) {
-                    document.analysis.symbols = symbols.clone();
-                    document.analysis.occurrences = occurrences.clone();
-                }
+        for document_uri in self.documents.keys() {
+            let document_key = file_uri_path(document_uri)
+                .and_then(|path| find_manifest(&path))
+                .map_or_else(|| document_uri.clone(), |path| path_file_uri(&path));
+            if document_key == key {
+                self.document_contexts
+                    .insert(document_uri.clone(), key.clone());
             }
         }
+        match result {
+            Ok(workspace) => {
+                let workspace = Arc::new(workspace);
+                self.contexts.insert(key.clone(), workspace.clone());
+                self.context_errors.remove(&key);
+                self.workspace = Some(workspace.clone());
+                for (document_uri, document) in &mut self.documents {
+                    if self.document_contexts.get(document_uri) == Some(&key) {
+                        if let Some((symbols, occurrences)) =
+                            workspace.local_symbols.get(document_uri)
+                        {
+                            document.analysis.symbols = symbols.clone();
+                            document.analysis.occurrences = occurrences.clone();
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                self.contexts.remove(&key);
+                self.context_errors.insert(key, error);
+                self.workspace = None;
+            }
+        }
+        self.retire_contexts();
+    }
+
+    fn retire_contexts(&mut self) {
+        self.contexts.retain(|key, _| {
+            self.document_contexts
+                .values()
+                .any(|context| context == key)
+        });
+        self.context_errors.retain(|key, _| {
+            self.document_contexts
+                .values()
+                .any(|context| context == key)
+        });
     }
 
     fn diagnostic_related_information(
@@ -426,8 +498,7 @@ impl Server {
                         .get(&related_uri)
                         .map(|document| document.text.as_str())
                         .or_else(|| {
-                            self.workspace
-                                .as_ref()?
+                            self.workspace_for(uri)?
                                 .files
                                 .get(&related_uri)
                                 .map(|file| file.text.as_str())
@@ -449,9 +520,19 @@ impl Server {
         let Some(document) = self.documents.get(uri) else {
             return Ok(());
         };
+        if let Some(error) = self
+            .document_contexts
+            .get(uri)
+            .and_then(|key| self.context_errors.get(key))
+        {
+            sender.send(Message::Notification(Notification::new(
+                "textDocument/publishDiagnostics".to_owned(),
+                json!({"uri":uri,"version":document.version,"diagnostics":[context_diagnostic(error)]}),
+            )))?;
+            return Ok(());
+        }
         let workspace_diagnostics = self
-            .workspace
-            .as_ref()
+            .workspace_for(uri)
             .and_then(|workspace| workspace.diagnostics.get(uri));
         let diagnostics = workspace_diagnostics
             .map(Vec::as_slice)
@@ -653,7 +734,7 @@ impl Server {
                 items.push(item);
             }
         }
-        if let Some(workspace) = &self.workspace {
+        if let Some(workspace) = self.workspace_for(uri) {
             for (label, canonical) in workspace.visible.get(uri).into_iter().flatten() {
                 let Some(symbol) = workspace.symbols.get(canonical) else {
                     continue;
@@ -696,8 +777,7 @@ impl Server {
         let (uri, document) = self.document(params)?;
         let offset = request_offset(params, &document.text)?;
         if let Some(symbol) = self
-            .workspace
-            .as_ref()
+            .workspace_for(uri)
             .and_then(|workspace| workspace.symbol_at(uri, offset))
         {
             let mut hover = json!({
@@ -727,13 +807,11 @@ impl Server {
         let (uri, document) = self.document(params)?;
         let offset = request_offset(params, &document.text)?;
         if let Some(symbol) = self
-            .workspace
-            .as_ref()
+            .workspace_for(uri)
             .and_then(|workspace| workspace.symbol_at(uri, offset))
         {
             let text = self
-                .workspace
-                .as_ref()
+                .workspace_for(uri)
                 .and_then(|workspace| workspace.files.get(&symbol.definition.uri))
                 .map_or("", |file| file.text.as_str());
             return Ok(json!({
@@ -761,8 +839,7 @@ impl Server {
             .and_then(Value::as_bool)
             .unwrap_or(true);
         if let Some(symbol) = self
-            .workspace
-            .as_ref()
+            .workspace_for(uri)
             .and_then(|workspace| workspace.symbol_at(uri, offset))
         {
             let locations = symbol
@@ -775,8 +852,7 @@ impl Server {
                 })
                 .map(|location| {
                     let text = self
-                        .workspace
-                        .as_ref()
+                        .workspace_for(uri)
                         .and_then(|workspace| workspace.files.get(&location.uri))
                         .map_or("", |file| file.text.as_str());
                     json!({
@@ -817,15 +893,13 @@ impl Server {
             return Err("newName is not a valid Slopium atom".to_owned());
         }
         if let Some(symbol) = self
-            .workspace
-            .as_ref()
+            .workspace_for(uri)
             .and_then(|workspace| workspace.symbol_at(uri, offset))
         {
             let mut changes = serde_json::Map::new();
             for location in &symbol.occurrences {
                 let text = self
-                    .workspace
-                    .as_ref()
+                    .workspace_for(uri)
                     .and_then(|workspace| workspace.files.get(&location.uri))
                     .map_or("", |file| file.text.as_str());
                 let mut span = location.span;
@@ -906,21 +980,19 @@ fn workspace_span_for_uri(symbol: &WorkspaceSymbol, uri: &str) -> Option<Span> {
 /// predict. What it can use is what a build already put in the store, pinned by
 /// the lock — so a dependency the project has never built is reported as one,
 /// which is the honest answer.
-fn editor_sources(workspace: &PackageWorkspace) -> Sources {
-    let lock = fs::read_to_string(workspace.lock_path())
-        .ok()
-        .and_then(|text| Lockfile::parse(&text).ok());
-    match Store::open() {
-        Ok(store) => Sources::new(store, Access::Offline, false).with_lock(lock.as_ref()),
-        // No store to read is the same situation as an empty one, and it is not
-        // a reason to stop reporting diagnostics for the file being edited.
-        Err(_) => Sources::new(
-            Store::at(workspace.target_dir().join("store")),
-            Access::Offline,
-            false,
-        )
-        .with_lock(lock.as_ref()),
-    }
+fn editor_sources(workspace: &PackageWorkspace) -> Result<Sources, String> {
+    let lock = match fs::read_to_string(workspace.lock_path()) {
+        Ok(text) => Some(Lockfile::parse(&text)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("cannot read package lock: {error}")),
+    };
+    let store = Store::open().unwrap_or_else(|_| Store::at(workspace.target_dir().join("store")));
+    Ok(Sources::new(store, Access::Offline, false)
+        .with_lock(lock.as_ref())
+        .with_registries(slopium_manifest::registry::Registries::from_config(
+            &workspace.config,
+            &workspace.root,
+        )?))
 }
 
 /// Whether this package's entry module must define `main`.
@@ -954,57 +1026,130 @@ fn build_workspace(
     let loaded = load_workspace(Some(manifest_path.to_path_buf()))?;
     let project = loaded.select(None, false)?[0].clone();
     let source_root = project.source_root()?;
-    let entry = project
-        .entry_path()?
-        .canonicalize()
-        .map_err(|error| format!("cannot resolve package entry: {error}"))?;
-    let entry_module = module_from_source_path(&source_root, &entry)?;
+    let namespace = bundled_root_namespace(&project)?;
+    let target = std::env::var("SLOPIUM_TARGET")
+        .ok()
+        .or_else(|| project.manifest.build.target.clone())
+        .unwrap_or_else(|| slopic_core::codegen::DEFAULT_TARGET.into());
+    let selection = ProjectModules::new(&project, &target)?;
+    let raw_entry = match project.entry_path() {
+        Ok(entry) => entry,
+        Err(error) if project.entry.is_none() && project.is_library() => {
+            // Bundled library archives have module sources but no lib.slp.
+            // Editor analysis needs an anchor, not a synthesized public API.
+            open_documents
+                .keys()
+                .filter_map(|uri| file_uri_path(uri))
+                .filter(|path| path.starts_with(&source_root))
+                .min()
+                .ok_or(error)?
+        }
+        Err(error) => return Err(error),
+    };
+    let entry = match raw_entry.canonicalize() {
+        Ok(entry) => entry,
+        Err(_) if open_documents.contains_key(&path_file_uri(&raw_entry)) => raw_entry,
+        Err(error) => return Err(format!("cannot resolve package entry: {error}")),
+    };
+    let entry_module = selection
+        .name(&source_root, &entry)?
+        .ok_or_else(|| "package entry is excluded for the selected target".to_owned())?;
+    let entry_module = namespace.as_ref().map_or_else(
+        || entry_module.clone(),
+        |namespace| format!("{namespace}:{entry_module}"),
+    );
     let mut source_paths = Vec::new();
     collect_workspace_sources(&source_root, &mut source_paths)?;
+    for uri in open_documents.keys() {
+        if let Some(path) = file_uri_path(uri) {
+            if path.starts_with(&source_root) && path.extension().is_some_and(|ext| ext == "slp") {
+                source_paths.push(path);
+            }
+        }
+    }
     source_paths.sort();
+    source_paths.dedup();
 
     let mut files = HashMap::new();
     let mut sources = Vec::new();
     for path in source_paths {
         let canonical = path
             .canonicalize()
+            .or_else(|error| {
+                if open_documents.contains_key(&path_file_uri(&path)) {
+                    Ok(path.clone())
+                } else {
+                    Err(error)
+                }
+            })
             .map_err(|error| format!("cannot resolve `{}`: {error}", path.display()))?;
         let uri = path_file_uri(&canonical);
-        let text = open_documents
-            .get(&uri)
-            .map(|document| document.text.clone())
-            .unwrap_or_else(|| fs::read_to_string(&canonical).unwrap_or_default());
-        let module = module_from_source_path(&source_root, &canonical)?;
+        let text = match open_documents.get(&uri) {
+            Some(document) => document.text.clone(),
+            None => fs::read_to_string(&canonical)
+                .map_err(|error| format!("cannot read `{}`: {error}", canonical.display()))?,
+        };
         files.insert(uri, WorkspaceFile { text: text.clone() });
+        let Some(module) = selection.name(&source_root, &canonical)? else {
+            continue;
+        };
         sources.push(PackageSource {
             path: canonical.display().to_string(),
-            namespace: None,
+            namespace: namespace.clone(),
             module,
             source: text,
         });
     }
     let toolchain_version = Version::parse(slopic_core::STANDARD_LIBRARY_VERSION)?;
-    let resolution = resolve(
-        &project,
-        &loaded,
-        &toolchain_version,
-        &editor_sources(&loaded),
-    )?;
+    let policy = editor_sources(&loaded)?;
+    let resolution = resolve(&project, &loaded, &toolchain_version, &policy)?;
     let language_items = language_items_from(&resolution);
-    add_resolved_dependencies(&resolution, open_documents, &mut files, &mut sources)?;
+    add_resolved_dependencies(
+        &resolution,
+        &policy,
+        &target,
+        open_documents,
+        &mut files,
+        &mut sources,
+    )?;
     let input = PackageInput {
         name: project.name.clone(),
         entry_module,
         files: sources,
     };
-    let package = analyze_package(
-        &input,
-        &CompileOptions {
+    Ok(index_context(
+        input,
+        files,
+        CompileOptions {
+            target,
             language_items,
             validate_entry_point: validates_entry_point(&project),
             ..CompileOptions::default()
         },
+        open_documents,
+    ))
+}
+
+fn index_context(
+    input: PackageInput,
+    files: HashMap<String, WorkspaceFile>,
+    options: CompileOptions,
+    open_documents: &HashMap<String, Document>,
+) -> Workspace {
+    let entry = PathBuf::from(
+        &input
+            .files
+            .iter()
+            .find(|source| {
+                source.namespace.as_ref().map_or_else(
+                    || source.module.clone(),
+                    |namespace| format!("{namespace}:{}", source.module),
+                ) == input.entry_module
+            })
+            .expect("entry source supplied")
+            .path,
     );
+    let package = analyze_package(&input, &options);
     let mut diagnostics = files
         .keys()
         .map(|uri| (uri.clone(), Vec::new()))
@@ -1033,11 +1178,12 @@ fn build_workspace(
         let Ok(forms) = slopic_core::parser::parse(&source.path, &expanded) else {
             continue;
         };
-        let Ok(program) =
+        let Ok(mut program) =
             slopic_core::ast::build_program_with_source(&source.path, &source.source, &forms)
         else {
             continue;
         };
+        slopic_core::ast::select_for_target(&mut program, &options.target);
         let full_module = source.namespace.as_ref().map_or_else(
             || source.module.clone(),
             |namespace| format!("{namespace}:{}", source.module),
@@ -1087,7 +1233,7 @@ fn build_workspace(
         }
     }
     index_workspace_symbols(&mut workspace, &package.modules, &parsed);
-    Ok(workspace)
+    workspace
 }
 
 /// Turn a resolved graph into the flat source list `analyze_package` wants.
@@ -1097,6 +1243,8 @@ fn build_workspace(
 /// from the build, and nothing compared them (`D-034`).
 fn add_resolved_dependencies(
     resolution: &Resolution,
+    policy: &Sources,
+    target: &str,
     open_documents: &HashMap<String, Document>,
     files: &mut HashMap<String, WorkspaceFile>,
     sources: &mut Vec<PackageSource>,
@@ -1110,14 +1258,14 @@ fn add_resolved_dependencies(
                 let Some(bundled) = toolchain_package(&package.id.name) else {
                     continue;
                 };
-                for (module, source) in bundled.modules {
-                    sources.push(PackageSource {
-                        path: toolchain_module_path(bundled.name, module),
-                        namespace: Some(namespace.clone()),
-                        module: (*module).into(),
-                        source: (*source).into(),
-                    });
-                }
+                let checksum = package.checksum.as_ref().ok_or_else(|| {
+                    format!(
+                        "{}: bundled package has no checksum",
+                        slopium_manifest::codes::TOOLCHAIN_SOURCE
+                    )
+                })?;
+                let tree = policy.checkout(&package.id, checksum)?;
+                add_bundled_sources(bundled, &tree, files, sources)?;
             }
             // A fetched package has been unpacked into the store by the time
             // resolution returns, so it is read like any other directory.
@@ -1126,6 +1274,7 @@ fn add_resolved_dependencies(
                 Some(project),
             ) => {
                 let source_root = project.source_root()?;
+                let selection = ProjectModules::new(project, target)?;
                 let mut paths = Vec::new();
                 collect_workspace_sources(&source_root, &mut paths)?;
                 paths.sort();
@@ -1134,12 +1283,16 @@ fn add_resolved_dependencies(
                         .canonicalize()
                         .map_err(|error| format!("cannot resolve `{}`: {error}", path.display()))?;
                     let uri = path_file_uri(&canonical);
-                    let text = open_documents
-                        .get(&uri)
-                        .map(|document| document.text.clone())
-                        .unwrap_or_else(|| fs::read_to_string(&canonical).unwrap_or_default());
-                    let module = module_from_source_path(&source_root, &canonical)?;
+                    let text = match open_documents.get(&uri) {
+                        Some(document) => document.text.clone(),
+                        None => fs::read_to_string(&canonical).map_err(|error| {
+                            format!("cannot read `{}`: {error}", canonical.display())
+                        })?,
+                    };
                     files.insert(uri, WorkspaceFile { text: text.clone() });
+                    let Some(module) = selection.name(&source_root, &canonical)? else {
+                        continue;
+                    };
                     sources.push(PackageSource {
                         path: canonical.display().to_string(),
                         namespace: Some(namespace.clone()),
@@ -1161,8 +1314,19 @@ fn add_resolved_dependencies(
 
 /// The language items resolution settled on, in the compiler's shape.
 fn language_items_from(resolution: &Resolution) -> slopic_core::LanguageItems {
+    language_items_from_entries(
+        resolution
+            .language_items
+            .iter()
+            .map(|(name, path)| (name.clone(), path.clone())),
+    )
+}
+
+fn language_items_from_entries(
+    entries: impl IntoIterator<Item = (String, String)>,
+) -> slopic_core::LanguageItems {
     let mut items = slopic_core::LanguageItems::default();
-    for (name, path) in &resolution.language_items {
+    for (name, path) in entries {
         let slot = match name.as_str() {
             "option" => &mut items.option,
             "result" => &mut items.result,
@@ -1829,13 +1993,13 @@ fn find_manifest(path: &Path) -> Option<PathBuf> {
 
 fn document_requires_entry_point(uri: &str) -> bool {
     let Some(path) = file_uri_path(uri) else {
-        return true;
+        return false;
     };
     let Some(manifest_path) = find_manifest(&path) else {
-        return true;
+        return false;
     };
     let Ok(project) = load_project(Some(manifest_path)) else {
-        return true;
+        return false;
     };
     if !validates_entry_point(&project) {
         return false;
@@ -2095,6 +2259,10 @@ mod tests {
                 text: "outdated file".into(),
             },
         );
+        let workspace = Arc::new(workspace);
+        server
+            .contexts
+            .insert(server.document_contexts[uri].clone(), workspace.clone());
         server.workspace = Some(workspace);
         let mut diagnostic = slopic_core::diagnostic::Diagnostic::error(
             "SL0201",
@@ -2123,9 +2291,10 @@ mod tests {
         );
         // Closed source uses the exact workspace snapshot, not the primary file.
         server.documents.remove(related_uri);
-        server
-            .workspace
-            .as_mut()
+        // Release the last-context view before updating this test snapshot.
+        server.workspace = None;
+        let key = server.document_contexts[uri].clone();
+        Arc::get_mut(server.contexts.get_mut(&key).unwrap())
             .unwrap()
             .files
             .get_mut(related_uri)
@@ -2137,6 +2306,7 @@ mod tests {
         );
         // Missing foreign source must not manufacture a range in another file.
         server.workspace = None;
+        server.contexts.remove(&key);
         assert!(server
             .diagnostic_related_information(uri, &server.documents[uri], &diagnostic)
             .is_empty());
@@ -2842,7 +3012,13 @@ mod tests {
                 "position": offset_position(source, source.rfind("render &value").unwrap())
             }))
             .unwrap();
-        assert!(definition["uri"].as_str().unwrap().contains("core/fmt.slp"));
+        let target = file_uri_path(definition["uri"].as_str().unwrap()).unwrap();
+        let definition_source =
+            fs::read_to_string(&target).expect("bundled definition is readable");
+        assert_eq!(target.file_name().unwrap(), "fmt.slp");
+        assert!(definition_source.contains("(trait Display"));
+        assert!(definition["range"]["start"]["line"].as_u64().unwrap() > 0);
+        assert_ne!(definition["range"]["start"], definition["range"]["end"]);
         let completion = server
             .completion(&json!({
                 "textDocument": { "uri": uri },
@@ -2988,3 +3164,7 @@ mod tests {
         assert!(workspace_span_for_uri(&symbol, "file:///a.slp").is_some());
     }
 }
+
+#[cfg(test)]
+#[path = "editor_tests.rs"]
+mod editor_regressions;

@@ -797,3 +797,13 @@ A successful candidate push remains distinct from verified stable promotion.
 Before the next tag, `check-registry-auth` additionally rehearses actual
 Docker/Node credential access and a registry read with packages-read permissions.
 It skips publication and does not create an image or attestation (`D-176`).
+
+## Read-only editor checks
+
+`slopium check --read-only --diagnostic-format json` forces offline resolution
+and does not create or rewrite a manifest or lockfile (`D-189`). Existing pins,
+vendored copies, registry configuration and cached bytes still participate.
+`--locked`/`--frozen` retain their stricter lock consistency requirement. The
+store may materialize already bundled archives locally; this is not a network
+fetch. Compiler diagnostics use the existing JSON format on stderr; context/I/O
+failures remain explicit command failures. Ordinary `check` defaults are unchanged.
