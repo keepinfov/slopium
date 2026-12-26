@@ -34,12 +34,38 @@ local function compiler()
   return nil
 end
 
-local function parse(lines)
+local function manager(executable)
+  for _, candidate in ipairs({ options.manager or "", vim.g.slopium_manager or "",
+      vim.fs.dirname(executable) .. "/slopium", vim.fn.exepath("slopium"),
+      plugin_repo() .. "/target/debug/slopium", plugin_repo() .. "/target/release/slopium" }) do
+    candidate = vim.fn.expand(candidate)
+    if candidate ~= "" and vim.fn.executable(candidate) == 1 then return candidate end
+  end
+end
+
+local function same_file(left, right)
+  return (vim.uv.fs_realpath(left) or vim.fs.normalize(left))
+    == (vim.uv.fs_realpath(right) or vim.fs.normalize(right))
+end
+
+local function source_position(bufnr, offset)
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local newline = vim.bo[bufnr].fileformat == "dos" and 2 or 1
+  local start = 0
+  for row, text in ipairs(lines) do
+    if offset <= start + #text then return row - 1, math.max(offset - start, 0) end
+    start = start + #text + newline
+  end
+  return math.max(#lines - 1, 0), #(lines[#lines] or "")
+end
+
+local function parse(lines, bufnr, path)
   local diagnostics = {}
   for _, line in ipairs(lines) do
     if line ~= "" then
       local ok, value = pcall(vim.json.decode, line)
-      if ok and value and value.span then
+      if ok and value and value.span
+          and (not value.file or same_file(value.file, path)) then
         local message = value.message
         if type(value.code) == "string" then
           message = "[" .. value.code .. "] " .. message
@@ -65,12 +91,13 @@ local function parse(lines)
               .. "`"
           end
         end
-        local column = math.max((value.span.column or 1) - 1, 0)
-        local width = math.max((value.span["end"] or 0) - (value.span.start or 0), 1)
+        local row, column = source_position(bufnr, value.span.start or 0)
+        local end_row, end_column = source_position(bufnr, value.span["end"] or (value.span.start or 0) + 1)
         table.insert(diagnostics, {
-          lnum = math.max((value.span.line or 1) - 1, 0),
+          lnum = row,
           col = column,
-          end_col = column + width,
+          end_lnum = end_row,
+          end_col = end_column,
           severity = value.severity == "warning"
               and vim.diagnostic.severity.WARN
             or vim.diagnostic.severity.ERROR,
@@ -125,22 +152,29 @@ function M.check(bufnr, notify_missing)
     return
   end
 
+  local manifest = vim.fs.find("Slopium.toml", { path = vim.fs.dirname(path), upward = true })[1]
+  local command
+  if manifest then
+    local project_manager = manager(executable)
+    if not project_manager then
+      vim.notify("Slopium project diagnostics need slopium; set vim.g.slopium_manager", vim.log.levels.WARN)
+      return
+    end
+    command = { project_manager, "--manifest-path", manifest, "check", "--read-only", "--diagnostic-format", "json" }
+  else
+    -- With no package entry to validate this is an editor module, not a build.
+    command = { executable, path, "--library", "--emit", "check", "--diagnostic-format", "json" }
+  end
   local current = { tick = vim.api.nvim_buf_get_changedtick(bufnr), path = path }
   checks[bufnr] = current
   local stderr = {}
-  current.job = vim.fn.jobstart({
-    executable,
-    path,
-    "--emit",
-    "check",
-    "--diagnostic-format",
-    "json",
-  }, {
+  current.job = vim.fn.jobstart(command, {
+    env = { SLOPIC = executable },
     stderr_buffered = true,
     on_stderr = function(_, data)
       vim.list_extend(stderr, data or {})
     end,
-    on_exit = function()
+    on_exit = function(_, status)
       if checks[bufnr] ~= current then
         return
       end
@@ -157,7 +191,22 @@ function M.check(bufnr, notify_missing)
           M.clear(bufnr)
           return
         end
-        vim.diagnostic.set(namespace, bufnr, parse(stderr), {})
+        local found = parse(stderr, bufnr, path)
+        vim.diagnostic.set(namespace, bufnr, found, {})
+        local has_diagnostic = false
+        for _, line in ipairs(stderr) do
+          local ok, value = pcall(vim.json.decode, line)
+          if ok and type(value) == "table" and value.span then has_diagnostic = true end
+        end
+        if status ~= 0 and not has_diagnostic then
+          local message = table.concat(stderr, "\n"):gsub("%s+$", "")
+          if message ~= "" and vim.b[bufnr].slopium_context_error ~= message then
+            vim.b[bufnr].slopium_context_error = message
+            vim.notify("Slopium project check failed: " .. message, vim.log.levels.WARN)
+          end
+        else
+          vim.b[bufnr].slopium_context_error = nil
+        end
       end)
     end,
   })
@@ -229,6 +278,7 @@ end
 
 function M.setup(opts)
   options = opts or {}
+  require("slopium.presentation").configure(namespace)
 end
 
 return M

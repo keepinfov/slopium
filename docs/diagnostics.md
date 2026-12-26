@@ -247,3 +247,10 @@ or incompatible supplied formatting library as `SL0453`. Borrow conflicts and
 escaping owners remain `SL0300`; statement-only `return` keeps its existing
 refusal. Literal diagnostics map decoded braces to their original source ranges,
 including byte escapes and non-ASCII text. The form does not add a code family.
+
+Editor diagnostics use the open file's package context (`D-189`). `SL0401` still
+applies to a real executable entry, not every helper or standalone editor module.
+Manifest/dependency/lock/I/O failures are published as context failures instead
+of a dependency-free cascade. Existing stable codes are retained where supplied;
+an OS context failure does not receive an invented refusal code. Bundled related
+locations and definitions name readable store sources with source-text ranges.

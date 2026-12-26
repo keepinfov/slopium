@@ -857,3 +857,12 @@ Concrete generic fields of ordinary structs and enum variants are normalized
 before checking function bodies, just like function signatures. Constructors,
 field reads and nested patterns therefore agree on materialized type identities;
 post-monomorphization normalization is not a substitute for this earlier check.
+
+Editor analysis distinguishes a standalone module from a package entry (`D-189`).
+The LSP supplies bundled sources to standalone package analysis, preserves source
+overlays, and publishes resolution/read failures as context errors instead of
+running a second semantic pass without dependencies. Bundled sources are existing
+verified store checkouts; source text accompanies every navigation URI. The
+compiler still receives explicit roots only. Saved-file fallback delegates project
+selection and offline resolution to manager `check --read-only`, and filters
+structured diagnostics by source file before mapping byte offsets into the buffer.

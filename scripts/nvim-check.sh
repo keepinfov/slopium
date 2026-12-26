@@ -434,4 +434,17 @@ SLOPIUM_LSP_SERVER="$server" SLOPIUM_COMPLETION_PROJECT="$check_dir/completion" 
   }
 cat "$check_dir/diagnostics.stdout"
 
+cargo build -q -p slopic -p slopium --manifest-path "$workspace_dir/Cargo.toml"
+SLOPIUM_EDITOR_FIXTURE="$check_dir/editor-context" \
+SLOPIUM_EDITOR_COMPILER="$workspace_dir/target/debug/slopic" \
+SLOPIUM_EDITOR_MANAGER="$workspace_dir/target/debug/slopium" \
+SLOPIUM_EDITOR_SERVER="$server" \
+  timeout 120 nvim --headless -i NONE -n -u "$check_dir/init.lua" \
+  -S "$workspace_dir/scripts/nvim-editor-context-check.lua" \
+  >"$check_dir/editor-context.stdout" 2>"$check_dir/editor-context.stderr" || {
+    cat "$check_dir/editor-context.stdout" "$check_dir/editor-context.stderr" >&2
+    fail "the editor project-context check failed"
+  }
+cat "$check_dir/editor-context.stdout"
+
 echo "nvim-check: all editor plugin checks passed"

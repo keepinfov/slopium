@@ -373,6 +373,7 @@ hello/
 
 ```sh
 slopium check                 # parser, types, ownership; без линковки
+slopium check --read-only --diagnostic-format json  # offline, без записи lockfile
 slopium build                 # dev ELF
 slopium build --release       # release ELF
 slopium run                   # собрать и запустить
@@ -1859,10 +1860,29 @@ ABI рантайма (версия 1): [`docs/runtime-abi.md`](docs/runtime-abi.
 
 ## Neovim
 
+Редактор проверяет модуль в контексте проекта, а не требует `main` в каждом
+открытом файле. Без manifest доступен bundled `std`; такая проверка не заменяет
+сборку executable. Ошибка загрузки проекта, lockfile или зависимости показывается
+как ошибка контекста, а не как каскад неизвестных функций. LSP не скачивает пакеты.
+Переход в std открывает реальный read-only исходник из checksum-keyed store.
+
+Текст diagnostics у строк включён только для Slopium; глобальные настройки других
+языков не меняются. Отключение в настройке shipped-плагина:
+
+```lua
+require("slopium").setup({ diagnostics = { virtual_text = false } })
+```
+
+Без готового LSP проект проверяется через `slopium check --read-only` с JSON
+диагностикой: сеть и запись `Slopium.lock` запрещены. Локальный store/cache может
+пополняться bundled-байтами. Для явного пути есть `vim.g.slopium_manager` или
+`setup({ manager = "/path/to/slopium" })`; для отдельного файла остаётся `slopic`.
+Несохранённые изменения проверяет LSP, fallback — только сохранённый файл.
+
 В репозитории есть локальный плагин с раздельной подсветкой форм, функций,
 типов, параметров, bindings, полей и enum constructors, Lisp-aware отступами,
 semantic completion/navigation через `slopium-lsp`, дополнением через
-`nvim-cmp`, fallback `omnifunc` и diagnostics от `slopic` после сохранения,
+`nvim-cmp`, fallback `omnifunc` и project-aware diagnostics после сохранения,
 если LSP недоступен.
 
 ```sh
@@ -1883,7 +1903,8 @@ nvim examples/fibonacci.slp
 
 Команда доступна и с LSP, и без него. Готовый сервер отвечает за diagnostics;
 после его отключения или неудачного запуска автоматически возвращается
-проверка сохранённого файла через `slopic`. При повторном подключении сервера
+project-aware проверка сохранённых файлов; вне проекта используется `slopic`.
+При повторном подключении сервера
 fallback останавливается; запоздавший результат не попадает в изменённый,
 переименованный или закрытый buffer.
 

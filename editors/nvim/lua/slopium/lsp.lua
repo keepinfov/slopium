@@ -66,6 +66,11 @@ function M.attach(bufnr)
     cmd = { executable },
     root_dir = root,
     capabilities = capabilities,
+    on_attach = function(client)
+      local presentation = require("slopium.presentation")
+      presentation.configure(vim.lsp.diagnostic.get_namespace(client.id, false))
+      presentation.configure(vim.lsp.diagnostic.get_namespace(client.id, true))
+    end,
   }, { bufnr = bufnr })
   return client_id ~= nil
 end

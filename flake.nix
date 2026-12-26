@@ -46,6 +46,12 @@
         cargoBuildFlags = [ "--workspace" ];
         cargoTestFlags = [ "--workspace" ];
 
+        # Sandbox HOME is unwritable. Editor tests materialize bundled sources
+        # through the package store, so checks need isolated writable state.
+        preCheck = ''
+          export SLOPIUM_HOME="$NIX_BUILD_TOP/slopium-test-home"
+        '';
+
         installPhase = ''
           runHook preInstall
           mkdir -p "$out/bin"

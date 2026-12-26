@@ -14,6 +14,9 @@ local function run()
   assert(vim.uv.fs_chmod(fake, 493))
   vim.g.slopium_lsp = assert(vim.env.SLOPIUM_LSP_SERVER)
   vim.g.slopium_compiler = fake
+  -- Project checks route through the manager; the sentinel backend still
+  -- controls process completion independently of the real language server.
+  vim.g.slopium_manager = fake
   vim.cmd("syntax on")
   vim.cmd("edit " .. vim.fn.fnameescape(project .. "/src/main.slp"))
   local first = vim.api.nvim_get_current_buf()
