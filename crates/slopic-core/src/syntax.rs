@@ -971,12 +971,13 @@ fn render_entry(entry: &Entry, indent: usize, options: &FormatOptions) -> String
     out
 }
 
-/// Whether a top-level entry is a `fn` declaration, annotations and all.
+/// Whether a top-level entry is a `fn` or `test` declaration, annotations and
+/// all.
 ///
 /// A declaration starts with its keyword, so the first child decides it without
 /// looking at the name or the body. That keeps the rule about a declaration's
 /// shape from duplicating what the parser already knows.
-fn heads_a_function(entry: &Entry) -> bool {
+fn heads_a_function_or_test(entry: &Entry) -> bool {
     matches!(
         &entry.item,
         Item::List(items)
@@ -985,26 +986,26 @@ fn heads_a_function(entry: &Entry) -> bool {
                 Some(Entry {
                     item: Item::Atom(name),
                     ..
-                }) if name == "fn"
+                }) if name == "fn" || name == "test"
             )
     )
 }
 
 /// Which top-level entries are owed a blank line above them.
 ///
-/// Every top-level function after the first entry gets one, including a
-/// function that follows a `take`, `extern` or type declaration rather than
-/// another function: those are the same boundary between two declarations, and
-/// the standard library and examples already write it that way. The blank
-/// belongs above a run of comments directly attached to the function, not
-/// between the comments and the declaration they describe.
+/// Every top-level function or test after the first entry gets one, including
+/// one that follows a `take`, `extern` or type declaration rather than another
+/// function: those are the same boundary between two declarations, and the
+/// standard library and examples already write it that way. The blank belongs
+/// above a run of comments directly attached to the declaration, not between
+/// the comments and the declaration they describe.
 fn blank_line_before(entries: &[Entry]) -> Vec<bool> {
     let mut blank = entries
         .iter()
         .map(|entry| entry.blank_before)
         .collect::<Vec<_>>();
     for index in 0..entries.len() {
-        if !heads_a_function(&entries[index]) {
+        if !heads_a_function_or_test(&entries[index]) {
             continue;
         }
         let mut start = index;
@@ -1126,16 +1127,15 @@ mod tests {
     }
 
     #[test]
-    fn top_level_functions_are_separated_by_one_blank_line() {
+    fn top_level_functions_and_tests_are_separated_by_one_blank_line() {
         let source = concat!(
             "; A file header.\n",
             "(take std:io println)\n",
             "(fn first () -> i64 1)\n",
             "; This comment belongs to `second`.\n",
             "(fn second () -> i64 2)\n",
-            "\n",
-            "\n",
-            "(test \"separate\" true)\n",
+            "(test \"first\" true)\n",
+            "(test \"second\" false)\n",
             "(fn main () -> i32 0)\n",
         );
         let expected = concat!(
@@ -1147,7 +1147,9 @@ mod tests {
             "; This comment belongs to `second`.\n",
             "(fn second () -> i64 2)\n",
             "\n",
-            "(test \"separate\" true)\n",
+            "(test \"first\" true)\n",
+            "\n",
+            "(test \"second\" false)\n",
             "\n",
             "(fn main () -> i32 0)\n",
         );

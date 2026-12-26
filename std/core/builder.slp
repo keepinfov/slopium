@@ -60,10 +60,12 @@
         (push words (as u64 0))
         (set count (+ count 1)))
       (set used needed|)
+
 (test "packed storage starts empty and survives zero growth"
   (let mut storage (new))
   (storage-grow-zero &mut storage 0)
   (storage-valid &storage))
+
 (test "packed storage preserves a partial tail without completing a word"
   (let mut storage (Builder :words (list) :tail 0x4241 :used 2))
   (storage-grow-zero &mut storage 5)
@@ -73,6 +75,7 @@
            (= (clone tail) 0x4241)
            (= (clone used) 7)
            (storage-valid &storage|)
+
 (test "packed storage completes a tail into initialized words"
   (let mut storage (Builder :words (list) :tail 0x4241 :used 2))
   (storage-grow-zero &mut storage 15)
@@ -84,6 +87,7 @@
            (= (clone tail) 0)
            (= (clone used) 17)
            (storage-valid &storage|)
+
 (test "packed storage crosses repeated capacity boundaries"
   (let mut storage (new))
   (let mut length 0)
@@ -93,6 +97,7 @@
     (set length (+ length 1))
     (set valid (and valid (storage-valid &storage))))
   valid)
+
 (test "packed storage clone keeps an independent owner"
   (let mut original
     (Builder :words (list (as u64 0x4847464544434241)) :tail 0x4a49 :used 10))
@@ -109,15 +114,18 @@
         (and (= (len words) 10)
              (= (get words 1) (as u64 0x4a49))
              (= (clone used) 80|)
+
 (test "packed length planning reaches the signed limit without rounding overflow"
   (and (= (storage-length 0 9223372036854775807) 9223372036854775807)
        (= (storage-length 9223372036854775800 7) 9223372036854775807)
        (= (shr (storage-length 9223372036854775807 0) 3) 1152921504606846975)))
+
 (test "packed storage rejects invalid metadata before growth"
   (and (not (storage-valid &(Builder :words (list) :tail 0 :used -1)))
        (not (storage-valid &(Builder :words (list) :tail 0 :used 8)))
        (not (storage-valid &(Builder :words (list) :tail 256 :used 1)))
        (not (storage-valid &(Builder :words (list) :tail 1 :used 0|)
+
 (test "packed growth preserves every starting tail offset"
   (let mut offset 0)
   (let mut valid true)
@@ -246,6 +254,7 @@
                (byte-raw text (len text) index))))
         (set index (+ index 1)))
       valid)))
+
 (test "packed append bytes and pieces across all tail offsets"
   (let text "\0\x80\xfféabcdef0123456789")
   (let mut valid true)
@@ -268,6 +277,7 @@
       (set width (+ width 1)))
     (set offset (+ offset 1)))
   valid)
+
 (test "packed append keeps integer extremes and zero"
   (let mut storage (new))
   (write-i64 &mut storage -9223372036854775808)
@@ -299,6 +309,7 @@
   (and (storage-test-equal &storage &expected)
        (storage-test-equal &(new) &"")
        (= (len &piece) 15)))
+
 (test "packed append clones an independent tail and complete words"
   (let mut original (new))
   (write-str &mut original &"abcdefgh\0\xff")
@@ -307,6 +318,7 @@
   (write-u64 &mut copied 18446744073709551615)
   (and (storage-test-equal &original &"abcdefgh\0\xffé")
        (storage-test-equal &copied &"abcdefgh\0\xff18446744073709551615")))
+
 (test "packed integer preflight accepts exact available room"
   (storage-integer-room 9223372036854775806 0 0)
   (storage-integer-room 9223372036854775805 1 1)

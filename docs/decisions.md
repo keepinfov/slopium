@@ -4841,13 +4841,13 @@ No personal editor configuration is rewritten.
 
 Status: approved · 2026-12-27
 
-`slopium fmt` separates a top-level `fn` from what precedes it with one empty
-line, whether the previous entry is another function, a `take`, an `extern` or a
-type declaration. A run of comments written directly above the function belongs
-to it: the blank line is inserted before that run, never between the comments
-and the declaration they describe. Blank lines the author wrote elsewhere stay
-as before, and several in a row collapse to one; functions nested in another
-form and non-function declarations are unchanged. This is a layout rule rather
-than a structural one, so the program and its comments stay the same, the
-output is idempotent, and `fmt --check` reports a file still written without the
-separator.
+`slopium fmt` separates a top-level `fn` or `test` from what precedes it with
+one empty line, whether the previous entry is another function, a test, a
+`take`, an `extern` or a type declaration. A run of comments written directly
+above the declaration belongs to it: the blank line is inserted before that run,
+never between the comments and the declaration they describe. Blank lines the
+author wrote elsewhere stay as before, and several in a row collapse to one;
+functions nested in another form and other declarations are unchanged. This is
+a layout rule rather than a structural one, so the program and its comments
+stay the same, the output is idempotent, and `fmt --check` reports a file still
+written without the separator.
