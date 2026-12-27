@@ -1,0 +1,5 @@
+clone-library-reference-bound.slp:5:16: error[SL0452]: type `&String` does not satisfy trait `core:clone:Clone`
+  |
+ 5 |   (let invalid (copied &text))
+  |                ^^^^^^^^^^^^^^
+  = label 2:18: required capability declared here

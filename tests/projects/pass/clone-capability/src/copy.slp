@@ -1,0 +1,13 @@
+(take std:clone Clone)
+
+(export duplicate keep store-callback)
+
+(fn duplicate ((T : Clone)) ((value &T)) -> T
+  (Clone:clone value))
+
+(fn keep ((T : Clone)) ((value T)) -> (Fn () i64)
+  (lambda (value) () -> i64 42))
+
+; Argument and result types are not the callback's captured owners.
+(fn store-callback (T) ((callback (Fn (T) T))) -> (Fn () i64)
+  (lambda (callback) () -> i64 42))

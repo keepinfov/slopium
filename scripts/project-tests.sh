@@ -748,6 +748,7 @@ fi
 echo "project-tests: module object cache ... ok"
 SLOPIC="$compiler" SLOPIUM="$manager" "$workspace_dir/scripts/builder-cache-check.sh" "$host_target"
 SLOPIC="$compiler" SLOPIUM="$manager" bash "$workspace_dir/scripts/trait-cache-check.sh" "${targets[@]}"
+SLOPIC="$compiler" SLOPIUM="$manager" bash "$workspace_dir/scripts/clone-cache-check.sh" "${targets[@]}"
 SLOPIC="$compiler" SLOPIUM="$manager" bash "$workspace_dir/scripts/display-check.sh" "${targets[@]}"
 SLOPIC="$compiler" SLOPIUM="$manager" bash "$workspace_dir/scripts/literal-format-check.sh" "${targets[@]}"
 

@@ -1,0 +1,5 @@
+(trait Clone
+  (fn copy ((value &Self)) -> Self))
+(fn unused ((T : Clone)) ((value &T)) -> T
+  (clone value))
+(fn main () -> i64 0)
