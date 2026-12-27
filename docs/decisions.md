@@ -4839,6 +4839,7 @@ Neovim diagnostic preference. Fallback ranges use source-byte offsets, including
 UTF-8 and line endings, rather than treating character columns as byte columns.
 No personal editor configuration is rewritten.
 
+
 ## D-190 — descriptor cleanup closes once, and preserves the original error
 
 Status: approved · 2026-12-26
@@ -4917,3 +4918,19 @@ values specialize that ordinary helper before MIR. Other traits retain
 backend ABI or manifest discovery is added. Library APIs that actually clone,
 such as map lookup, expose the required bound; consuming APIs do not acquire
 one merely because they are generic.
+
+
+## D-192 — the formatter puts a blank line before a top-level function
+
+Status: approved · 2026-12-27
+
+`slopium fmt` separates a top-level `fn` or `test` from what precedes it with
+one empty line, whether the previous entry is another function, a test, a
+`take`, an `extern` or a type declaration. A run of comments written directly
+above the declaration belongs to it: the blank line is inserted before that run,
+never between the comments and the declaration they describe. Blank lines the
+author wrote elsewhere stay as before, and several in a row collapse to one;
+functions nested in another form and other declarations are unchanged. This is
+a layout rule rather than a structural one, so the program and its comments
+stay the same, the output is idempotent, and `fmt --check` reports a file still
+written without the separator.

@@ -7,6 +7,7 @@
 
 (fn empty-numbers () -> (List i64)
   (list))
+
 (fn empty-words () -> (List String)
   (list))
 
@@ -35,8 +36,10 @@
 
 (fn double-float ((value f64)) -> f64
   (* value 2.0))
+
 (fn add-float ((total f64) (value f64)) -> f64
   (+ total value))
+
 (fn next-byte ((value u8)) -> u8
   (+ value 1))
 
