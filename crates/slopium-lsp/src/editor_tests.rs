@@ -247,3 +247,62 @@ fn closing_one_standalone_file_retires_only_its_context() {
     assert!(!server.document_contexts.contains_key(&first));
     assert_eq!(server.contexts.len(), 1);
 }
+
+#[test]
+fn clone_alias_methods_keep_canonical_readable_definitions() {
+    let fixture = Fixture::new();
+    fixture.project("");
+    let text = r#"
+(take std:clone (Clone :as Duplicable))
+(fn copied ((T : Duplicable)) ((value &T)) -> T
+  (Duplicable:clone value))
+(fn main () -> i32
+  (let value "ready")
+  (let other (copied &value))
+  (let method Duplicable:clone : (Fn ((& String)) String))
+  (let third (method &other))
+  0)
+"#;
+    let path = fixture.put("src/main.slp", text);
+    let uri = path_file_uri(&path);
+    let mut server = Server::default();
+    assert!(server.update(uri.clone(), 1, text.into()));
+    assert!(published(&server, &uri).is_empty());
+    for offset in [
+        text.find("Duplicable:clone").unwrap(),
+        text.rfind("Duplicable:clone").unwrap(),
+    ] {
+        let definition = server
+            .definition(&json!({"textDocument":{"uri":uri},
+            "position":offset_position(text,offset+"Duplicable:".len())}))
+            .unwrap();
+        let target = file_uri_path(definition["uri"].as_str().unwrap()).unwrap();
+        assert_eq!(target.file_name().unwrap(), "clone.slp");
+        let source = fs::read_to_string(&target).expect("canonical Clone source is readable");
+        assert!(source.contains("(trait Clone"));
+        let range = &definition["range"];
+        let line = range["start"]["line"].as_u64().unwrap() as usize;
+        let start = range["start"]["character"].as_u64().unwrap() as usize;
+        let end = range["end"]["character"].as_u64().unwrap() as usize;
+        assert_eq!(range["start"]["line"], range["end"]["line"]);
+        assert_eq!(
+            source
+                .lines()
+                .nth(line)
+                .unwrap()
+                .chars()
+                .skip(start)
+                .take(end - start)
+                .collect::<String>(),
+            "clone"
+        );
+    }
+    let completion = server
+        .completion(&json!({"textDocument":{"uri":uri},
+        "position":offset_position(text,text.rfind("0)").unwrap())}))
+        .unwrap();
+    let items = completion["items"].as_array().unwrap();
+    assert!(items.iter().any(|item| item["label"] == "Duplicable"));
+    assert!(!items.iter().any(|item| item["label"] == "copy-value"));
+    assert!(!KEYWORDS.contains(&"Clone"));
+}

@@ -1,0 +1,10 @@
+; Structural evidence is supplied by the compiler, not by user impls.
+; Declared bounds authorize generic cloning without implicit duplication.
+(export Clone)
+
+(trait Clone
+  (fn clone ((value &Self)) -> Self))
+
+; Qualified method calls and values specialize this checked ordinary helper.
+(fn copy-value ((T : Clone)) ((value &T)) -> T
+  (clone value))

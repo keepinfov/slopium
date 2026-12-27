@@ -80,7 +80,7 @@ local static_items = {
   { label = "Slice", kind = kinds.TypeParameter },
   { label = "Fn", kind = kinds.TypeParameter },
   { label = "Ptr", kind = kinds.TypeParameter },
-  { label = "clone", kind = kinds.Function, detail = "structural clone" },
+  { label = "clone", kind = kinds.Function, detail = "structural clone; generic values require a Clone bound" },
   { label = ".", kind = kinds.Function, detail = "field access" },
   { label = "list", kind = kinds.Function, detail = "construct List<T>" },
   { label = "array", kind = kinds.Function, detail = "construct Array<T, N>" },

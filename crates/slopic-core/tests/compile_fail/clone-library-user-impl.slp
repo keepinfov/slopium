@@ -1,0 +1,4 @@
+(take core:clone Clone)
+(impl Clone String
+  (fn clone ((value &Self)) -> Self (clone value)))
+(fn main () -> i64 0)

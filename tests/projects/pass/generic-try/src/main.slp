@@ -1,5 +1,6 @@
 ; Generic propagation preserves callback order, owned payloads and deferred reads.
 (take std:prelude Result)
+(take std:clone Clone)
 (take std:io println println-i64)
 (take std:string concat)
 
@@ -27,7 +28,7 @@
     ((Result:Err reason) (println &reason|)
 
 ; The lambda's return type is not the enclosing generic function's return type.
-(fn adapter (T E) ((fallback T)) -> (Fn ((Result unit E)) (Result T E))
+(fn adapter ((T : Clone) E) ((fallback T)) -> (Fn ((Result unit E)) (Result T E))
   (lambda (fallback) ((value (Result unit E))) -> (Result T E)
     (try value)
     (Result:Ok (clone &fallback|)

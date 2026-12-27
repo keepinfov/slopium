@@ -1,0 +1,4 @@
+(struct Box (T) ((items (List T))))
+(fn unused (T) ((value &(Box T))) -> (Box T)
+  (clone value))
+(fn main () -> i64 0)
