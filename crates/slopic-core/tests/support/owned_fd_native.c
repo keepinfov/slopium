@@ -115,7 +115,25 @@ static void final_balance(void) {
      * an inherited one. Release the harness-owned restoration after entry
      * returns too, so --track-fds=all can check every newly opened number. */
     assert(saved_stdin == -1);
+#ifdef SL_TEST_VALGRIND_STDIO
+    /* The Valgrind launcher closes nonstandard parent descriptors before exec.
+     * Its "all" mode also counts inherited standard streams as leaks, so close
+     * just that known baseline after every resource/allocator assertion. Never
+     * sweep descriptors opened by the fixture: the negative control below must
+     * still expose both an ordinary descriptor and descriptor zero at exit. */
+#ifdef SL_TEST_VALGRIND_LEAK
+    assert(pipe_read() >= 3);
+#endif
+    assert(fclose(stdin) == 0);
+    assert(fclose(stdout) == 0);
+    assert(fclose(stderr) == 0);
+#ifdef SL_TEST_VALGRIND_LEAK
+    assert(pipe_read() == STDIN_FILENO);
+#endif
+#else
+    /* Sanitizers retain their reporting streams through process teardown. */
     assert(__real_close(STDIN_FILENO) == 0);
+#endif
 }
 __attribute__((constructor)) static void register_balance(void) {
     struct rlimit no_core = {0, 0};
