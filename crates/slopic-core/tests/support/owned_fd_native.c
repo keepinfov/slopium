@@ -111,6 +111,11 @@ void sl_test_finish(void) {
 #include <stdlib.h>
 static void final_balance(void) {
     assert(active == 0 && opened == closed && allocations == frees);
+    /* Restoring stdin creates a new descriptor for this isolated child, not
+     * an inherited one. Release the harness-owned restoration after entry
+     * returns too, so --track-fds=all can check every newly opened number. */
+    assert(saved_stdin == -1);
+    assert(__real_close(STDIN_FILENO) == 0);
 }
 __attribute__((constructor)) static void register_balance(void) {
     struct rlimit no_core = {0, 0};
