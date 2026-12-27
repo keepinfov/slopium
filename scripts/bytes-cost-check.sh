@@ -3,7 +3,9 @@
 set -euo pipefail
 ulimit -c 0
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-compiler="${SLOPIC:-$root/target/debug/slopic}"
+# Cargo's test harness does not create target/debug/slopic on a clean checkout.
+compiler=(cargo run --quiet --manifest-path "$root/Cargo.toml" -p slopic --)
+if [[ -n "${SLOPIC:-}" ]]; then compiler=("$SLOPIC"); fi
 work="$(mktemp -d)"
 cleanup() {
     status=$?
@@ -32,7 +34,7 @@ for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
         optimize=()
         [[ "$profile" != release ]] || optimize=(--optimize)
         obj="$work/$target-$profile.o"
-        "$compiler" "$work/src/main.slp" --source-root "$work/src" \
+        "${compiler[@]}" "$work/src/main.slp" --source-root "$work/src" \
             --toolchain-dependency core --freestanding --library --target "$target" \
             --emit obj "${optimize[@]}" --output "$obj"
         sources=("$obj" "$root/scripts/bytes-cost-check.c" "$root/runtime/slop_rt_core.c")
