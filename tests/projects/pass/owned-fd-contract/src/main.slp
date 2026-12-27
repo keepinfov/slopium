@@ -7,8 +7,10 @@
 (struct Envelope (T) ((value T)))
 (struct Phantom (T) ((tag i64)))
 (fn moved (T) ((value T)) -> T value)
-(fn consume ((value Descriptor)) -> unit (do))
-(fn consume-envelope ((value (Envelope Descriptor))) -> unit (do))
+(fn consume ((value Descriptor)) -> unit
+  (do))
+(fn consume-envelope ((value (Envelope Descriptor))) -> unit
+  (do))
 (fn transform ((step (Fn (Descriptor) Descriptor)) (value Descriptor)) -> Descriptor
   (step value))
 (fn main () -> i64
