@@ -1,0 +1,4 @@
+clone-protocol-missing-helper.slp:2:1: error[SL0453]: structural Clone requires the canonical `core:clone` trait and copy helper contract
+  |
+ 2 | (trait Clone
+  | ^^^^^^^^^^^^

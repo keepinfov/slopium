@@ -49,6 +49,7 @@ const RENAME: &str = Rename::METHOD;
 /// The words the language owns that are not builtins — every form, modifier and
 /// type name a semantic token may be issued for. `analysis::BUILTINS` is the
 /// other half and stays where it is.
+/// Library traits such as `Clone` and `Display` remain indexed symbols, not keywords.
 ///
 /// It sits at module scope rather than inside the request handler so that a test
 /// can hold the editor's own lists against it. That is the whole reason it moved:

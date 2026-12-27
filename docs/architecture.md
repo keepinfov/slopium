@@ -608,7 +608,26 @@ through canonical type-instance identities, not encoded-name parsing. Methods
 become ordinary functions owned by their implementation module before MIR;
 there is no runtime dictionary, vtable, new instruction or ABI. Both encoders,
 module-by-object links and freestanding builds therefore use existing call,
-borrow and function-value paths. Traits do not change clone/drop policy.
+borrow and function-value paths. Ordinary traits do not change clone/drop policy.
+
+The canonical `core:clone:Clone` capability (`D-191`) has structural evidence
+rather than user implementations. `sema_clone.rs` computes a fixed point of
+stored-field parameter requirements for nominal shapes. It substitutes only
+required arguments, preserving phantom parameters and terminating on growing
+recursive applications without expanding their instance graph. Builtin `clone`
+checks the referent against that evidence; generic bodies cannot defer missing
+bounds to specialization. A lambda's owned captures must also satisfy it,
+preserving the clonable environment contract behind the erased `Fn` signature.
+Function argument/result types, slice elements and pointer referents are not
+owned captures. Existing borrow-storage/escape checks remain independent.
+
+The compiler validates the canonical core trait and private `copy-value` helper
+signatures before using their protocol. Aliases preserve identity. Qualified
+method calls and function references target the checked ordinary helper before
+MIR, retaining normal specialization and module object ownership. No new clone
+instruction, runtime dictionary or backend-specific rule is involved. Concrete
+builtin cloning remains usable without the protocol import; only generic
+parameter evidence depends on canonical declared bounds.
 
 Source indexing retains the source member's canonical identity even after its
 call becomes an implementation function. Trait qualifiers and member names

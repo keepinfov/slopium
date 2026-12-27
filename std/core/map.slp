@@ -22,6 +22,7 @@
 ; written the same way, one level up.
 
 (take core:option Option)
+(take core:clone Clone)
 
 (export Map Entry new insert lookup contains delete size fold)
 
@@ -70,7 +71,7 @@
 
 ; A value is cloned out, because a reference cannot leave the function that
 ; made it and the map keeps what it holds.
-(fn lookup (K V) ((map &(Map K V)) (key &K)) -> (Option V)
+(fn lookup (K (V : Clone)) ((map &(Map K V)) (key &K)) -> (Option V)
   (match map
     ((Map :slots slots :count _ :hash hash :same same)
       (let capacity (len slots))

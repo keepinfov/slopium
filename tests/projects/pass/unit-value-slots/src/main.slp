@@ -1,4 +1,5 @@
 (take std:io println-i64 println)
+(take std:clone Clone)
 (take std:panic assert)
 (take std:list map fold)
 
@@ -24,7 +25,7 @@
   (mark 7)
   (+ total 1))
 
-(fn from-control (T) ((value T) (choose bool)) -> (List T)
+(fn from-control ((T : Clone)) ((value T) (choose bool)) -> (List T)
   (list
     (if choose
       (do

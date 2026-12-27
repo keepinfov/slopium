@@ -1,0 +1,3 @@
+(fn unused (T) ((value &T)) -> T
+  (clone value))
+(fn main () -> i64 0)

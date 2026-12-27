@@ -45,6 +45,7 @@ pub const TOOLCHAIN_PACKAGES: &[ToolchainPackage] = &[
     ToolchainPackage {
         name: CORE_PACKAGE,
         modules: &[
+            ("clone", include_str!("../../../std/core/clone.slp")),
             ("option", include_str!("../../../std/core/option.slp")),
             ("result", include_str!("../../../std/core/result.slp")),
             ("list", include_str!("../../../std/core/list.slp")),
@@ -67,6 +68,7 @@ pub const TOOLCHAIN_PACKAGES: &[ToolchainPackage] = &[
     ToolchainPackage {
         name: STD_PACKAGE,
         modules: &[
+            ("clone", include_str!("../../../std/std/clone.slp")),
             ("prelude", include_str!("../../../std/std/prelude.slp")),
             ("option", include_str!("../../../std/std/option.slp")),
             ("result", include_str!("../../../std/std/result.slp")),

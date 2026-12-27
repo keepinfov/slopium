@@ -191,6 +191,8 @@ of what was believed at the time is the part worth keeping.
 - [D-185 — pending argument owners are active on runtime paths, not traversal paths](#d-185--pending-argument-owners-are-active-on-runtime-paths-not-traversal-paths)
 - [D-186 — display borrows a value, and io owns generic printing](#d-186--display-borrows-a-value-and-io-owns-generic-printing)
 
+- [D-190 — descriptor cleanup closes once, and preserves the original error](#d-190--descriptor-cleanup-closes-once-and-preserves-the-original-error)
+
 ## D-001 — a native compiler, without LLVM
 
 Status: approved · 2026-07-29
@@ -4837,7 +4839,86 @@ Neovim diagnostic preference. Fallback ranges use source-byte offsets, including
 UTF-8 and line endings, rather than treating character columns as byte columns.
 No personal editor configuration is rewritten.
 
-## D-192 — completion follows the form, namespace and lexical scope at the cursor
+## D-190 — descriptor cleanup closes once, and preserves the original error
+
+Status: approved · 2026-12-26
+
+Add two narrow hosted ABI primitives, `sl_rt_fd_close` and `sl_rt_fd_drop`, before
+any automatic descriptor owner. An explicit close reports its failure through
+`D-085`'s error slot. A fallback close cannot return an error and preserves both
+the incoming slot and C `errno`: temporary cleanup can run between a fallible
+call and the library reading its result, so clearing the slot there would turn
+an unrelated failure into success or replace its cause. Both operations make at
+most one Linux `close` attempt. `EINTR` is not a request to try the same number
+again, because the number may already be available for another resource. Reject
+values outside the native nonnegative `int` range before any narrowing cast.
+
+Ownership of a passed descriptor ends even when explicit close reports an
+error; retaining it would authorize a later close of a possibly reused number.
+This is a caller obligation of the raw ABI, not a type-system guarantee. There
+is no descriptor registry, implicit duplication or general user destructor.
+`D-084`, `D-133` and `D-148`'s existing library behavior is unchanged: `Child`
+contains a raw output number and still needs its explicit `defer`. Resource type
+representation, recursive clonability, generic clone evidence and byte-buffer
+ownership need separate decisions before the compiler can manage that number.
+
+The runtime check injects close failures after actually releasing and reusing a
+pipe descriptor, proving the no-retry rule without depending on signal timing.
+It checks preservation of success, EOF and failure slots, successful closure,
+bad descriptors and wide integers that would otherwise truncate into a live
+number. Injection changes only the test object; the shipped runtime has no
+replaceable close hook. ABI symbol checks keep the additive interface honest.
+
+
+## D-191 — prove structural Clone, and keep every Fn environment clonable
+
+Status: approved · 2026-12-26
+
+Make structural cloning a compiler-proved capability, named by the canonical
+`core:clone:Clone` trait and re-exported by `std:clone`. Its required method is
+`clone(&Self) -> Self`. User implementations cannot replace this capability;
+a different trait named `Clone` remains an ordinary trait and supplies no
+structural evidence. Concrete builtin cloning and reads through borrowed
+scalars need no new import. A generic body that clones a parameter must declare
+its `Clone` bound, including when that body is never instantiated. This narrows
+the earlier unconditional generic-clone allowance, not the existing concrete
+string, collection or aggregate representation. No inferred hidden constraint,
+implicit OS duplication or user destructor is introduced.
+
+Derive nominal requirements from stored fields to a fixed point. Substitute
+only the generic parameters those fields require: a phantom parameter is not
+an owned value. This handles mutually recursive shapes and growing recursive
+applications without unfolding an infinite sequence of nominal instances.
+Lists and arrays require element evidence. A slice clones its descriptor;
+a pointer copies its address. Neither owns its referent, and neither gains
+permission to escape an existing borrow. A reference is not an owned `Clone`
+receiver type: the builtin first crosses its argument's one borrow layer.
+Otherwise a generic clone instantiated with a reference could silently change
+its result from the parameter type to the referent type.
+
+Retain `D-101`'s clonable `Fn` contract rather than erasing a non-clonable owner
+inside one. Prove each owned capture clonable at its source capture span;
+a generic capture needs the same declared evidence even if the body never
+clones it. Existing borrowed-capture refusals still apply. The parameter and
+result types of a function signature are not its captures and impose no such
+bound. There is no `FnOnce`, runtime clone failure or implicit resource copy.
+This leaves a place for a future non-clonable resource type without making a
+function's erased environment a route around its ownership rule.
+Raw descriptor integers and legacy pointer wrappers do not become managed
+resources under this decision; a sealed resource representation and cleanup
+policy remain separate work.
+
+Validate the supplied canonical trait and the private generic
+`core:clone:copy-value` helper signatures as a library contract. Missing or
+incompatible protocol pieces are `SL0453`; missing generic evidence and
+attempted user implementations are `SL0452`. Qualified calls and function
+values specialize that ordinary helper before MIR. Other traits retain
+`D-184`'s implementation/coherence rules. No grammar, keyword, MIR instruction,
+backend ABI or manifest discovery is added. Library APIs that actually clone,
+such as map lookup, expose the required bound; consuming APIs do not acquire
+one merely because they are generic.
+
+## D-193 — completion follows the form, namespace and lexical scope at the cursor
 
 Status: approved · 2026-12-27
 

@@ -76,6 +76,7 @@ syntax match slopiumReservedSigil "['`,]"
 " form, but remains reserved where a declaration introduces a name. Introducing one
 " is refused (`SL0101`), so it is marked the way a reserved sigil is.
 syntax match slopiumReservedWord "\v<(async|await|define-syntax|f32|for|format|isize|macro|usize)>"
+" Clone is a library trait, not a keyword; generic clone requires its bound.
 syntax keyword slopiumBuiltin clone list array slice len push get get-ref pop remove replace not bit-and bit-or bit-xor bit-not shl shr volatile-read volatile-write ptr-offset
 " `<<` and `>>` compose functions (`D-139`) and come first, so that a
 " composition is not highlighted as the comparison its first character is.

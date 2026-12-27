@@ -1,0 +1,82 @@
+(take copy duplicate keep store-callback)
+(take std:clone (Clone :as Duplicable))
+(take std:io println-i64)
+(take std:string equals hash)
+(take std:map Map map-new (map-insert :as insert) (map-lookup :as lookup))
+(take std:option Option)
+
+(struct Payload ((text String) (items (List String|)
+(struct Phantom (T) ((tag i64)))
+
+(fn phantom (T) ((value &(Phantom T))) -> (Phantom T)
+  (Duplicable:clone value))
+
+(fn payload () -> Payload
+  (Payload :text "owned" :items (list "a" "b")))
+
+(fn intact ((value &Payload)) -> bool
+  (match value
+    ((Payload :text text :items items) (and (equals text &"owned") (= (len items) 2|)
+
+(fn table () -> (Map String Payload)
+  (map-new hash equals))
+
+(fn main () -> i32
+  (let mut original (payload))
+  (let copied (duplicate &original))
+  (let method Duplicable:clone : (Fn ((& Payload)) Payload))
+  (let third (method &copied))
+  (match &mut original
+    ((Payload :text text :items _) (set text "changed")))
+  (let first (keep third))
+  (let second (clone first))
+  (if (and (intact &copied) (= (first) 42) (= (second) 42))
+    (do
+      (println-i64 42)
+      0)
+    1))
+
+(test "structural copies retain nested owners after the source mutates"
+  (let mut original (payload))
+  (let copied (duplicate &original))
+  (match &mut original
+    ((Payload :text text :items _) (set text "changed")))
+  (intact &copied))
+
+(test "method values preserve the same structural operation"
+  (let value (payload))
+  (let method Duplicable:clone : (Fn ((& Payload)) Payload))
+  (let copied (method &value))
+  (and (intact &value) (intact &copied)))
+
+(test "phantom parameters need no generic Clone bound"
+  (let value (Phantom :tag 42) : (Phantom String))
+  (let copied (phantom &value))
+  (= (. copied tag) 42))
+
+(test "bounded captured owners remain clonable behind Fn"
+  (let first (keep (payload)))
+  (let second (clone first))
+  (and (= (first) 42) (= (second) 42)))
+
+(test "callback signature types do not add Clone constraints"
+  (let callback (lambda () ((number i64)) -> i64 number))
+  (let first (store-callback callback))
+  (let second (clone first))
+  (and (= (first) 42) (= (second) 42)))
+
+(test "map lookup clones the value and keeps the stored owner"
+  (let mut values (table))
+  (insert &mut values "key" (payload))
+  (match (lookup &values &"key")
+    ((Option:Some copied)
+      (and (intact &copied)
+        (match (lookup &values &"key")
+          ((Option:Some again) (intact &again))
+          ((Option:None) false))))
+    ((Option:None) false)))
+
+(test "arrays clone their owned elements through the same bound"
+  (let value (array "a" "b"))
+  (let copied (duplicate &value))
+  (and (= (len &value) 2) (= (len &copied) 2)))

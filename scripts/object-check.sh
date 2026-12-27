@@ -40,6 +40,7 @@ programs=(
   "tests/projects/pass/aggregates-patterns/src/main.slp"
   "tests/projects/pass/generic-try/src/main.slp"
   "tests/projects/pass/static-traits/src/main.slp"
+  "tests/projects/pass/clone-capability/src/main.slp"
   "tests/projects/pass/display/src/main.slp"
   "tests/projects/pass/literal-format/src/main.slp"
   "tests/projects/pass/unit-value-slots/src/main.slp"
@@ -182,7 +183,8 @@ check_target() {
 
   for source in "${programs[@]}"; do
     local modules=()
-    [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+    [[ "$source" != tests/projects/pass/clone-capability/src/main.slp &&
+       "$source" != tests/projects/pass/static-traits/src/main.slp &&
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
@@ -274,7 +276,8 @@ echo "object-check: $host_checked x86-64 objects match the assembler ... ok"
 host_run=0
 for source in "${programs[@]}"; do
   modules=()
-  [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+  [[ "$source" != tests/projects/pass/clone-capability/src/main.slp &&
+       "$source" != tests/projects/pass/static-traits/src/main.slp &&
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
@@ -319,7 +322,8 @@ fi
 cross_run=0
 for source in "${programs[@]}"; do
   modules=()
-  [[ "$source" != tests/projects/pass/static-traits/src/main.slp &&
+  [[ "$source" != tests/projects/pass/clone-capability/src/main.slp &&
+       "$source" != tests/projects/pass/static-traits/src/main.slp &&
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp ]] || modules=(
