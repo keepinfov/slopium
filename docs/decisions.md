@@ -191,6 +191,8 @@ of what was believed at the time is the part worth keeping.
 - [D-185 — pending argument owners are active on runtime paths, not traversal paths](#d-185--pending-argument-owners-are-active-on-runtime-paths-not-traversal-paths)
 - [D-186 — display borrows a value, and io owns generic printing](#d-186--display-borrows-a-value-and-io-owns-generic-printing)
 
+- [D-190 — descriptor cleanup closes once, and preserves the original error](#d-190--descriptor-cleanup-closes-once-and-preserves-the-original-error)
+
 ## D-001 — a native compiler, without LLVM
 
 Status: approved · 2026-07-29
@@ -4836,3 +4838,33 @@ explicit setup opt-out and never change another language's namespace or a global
 Neovim diagnostic preference. Fallback ranges use source-byte offsets, including
 UTF-8 and line endings, rather than treating character columns as byte columns.
 No personal editor configuration is rewritten.
+
+## D-190 — descriptor cleanup closes once, and preserves the original error
+
+Status: approved · 2026-12-26
+
+Add two narrow hosted ABI primitives, `sl_rt_fd_close` and `sl_rt_fd_drop`, before
+any automatic descriptor owner. An explicit close reports its failure through
+`D-085`'s error slot. A fallback close cannot return an error and preserves both
+the incoming slot and C `errno`: temporary cleanup can run between a fallible
+call and the library reading its result, so clearing the slot there would turn
+an unrelated failure into success or replace its cause. Both operations make at
+most one Linux `close` attempt. `EINTR` is not a request to try the same number
+again, because the number may already be available for another resource. Reject
+values outside the native nonnegative `int` range before any narrowing cast.
+
+Ownership of a passed descriptor ends even when explicit close reports an
+error; retaining it would authorize a later close of a possibly reused number.
+This is a caller obligation of the raw ABI, not a type-system guarantee. There
+is no descriptor registry, implicit duplication or general user destructor.
+`D-084`, `D-133` and `D-148`'s existing library behavior is unchanged: `Child`
+contains a raw output number and still needs its explicit `defer`. Resource type
+representation, recursive clonability, generic clone evidence and byte-buffer
+ownership need separate decisions before the compiler can manage that number.
+
+The runtime check injects close failures after actually releasing and reusing a
+pipe descriptor, proving the no-retry rule without depending on signal timing.
+It checks preservation of success, EOF and failure slots, successful closure,
+bad descriptors and wide integers that would otherwise truncate into a live
+number. Injection changes only the test object; the shipped runtime has no
+replaceable close hook. ABI symbol checks keep the additive interface honest.

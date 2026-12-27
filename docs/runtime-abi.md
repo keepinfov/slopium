@@ -270,6 +270,39 @@ end of input. The slot is thread-local (`D-108`): threads arrive after 1.0,
 and a symbol's storage class cannot move once the ABI holds, so it moved
 first — each thread already reads only what its own calls left.
 
+### Descriptor close primitives
+
+```c
+int64_t sl_rt_fd_close(int64_t descriptor);
+void sl_rt_fd_drop(int64_t descriptor);
+```
+
+These are raw hosted ABI operations, not a Slopium resource type (`D-190`). A
+caller owns the descriptor it passes and relinquishes that ownership on both
+success and failure. Neither operation makes repeating a close safe: a released
+number may already identify an unrelated descriptor. No implicit `dup`, handle
+registry, automatic drop glue or user-defined destructor is introduced.
+
+`sl_rt_fd_close` clears the error slot, calls Linux `close` at most once and
+returns 0 on success or -1 with the captured `errno` in the slot on failure.
+Negative values and values greater than `INT_MAX` return -1 with `EBADF` without
+calling `close`; they must never truncate to a different descriptor. A valid
+number that fails with `EINTR` or another error is not retried: Linux may have
+already released it. The caller must not retain ownership or retry the number
+merely because close reported an error. Read the slot immediately as usual.
+
+`sl_rt_fd_drop` attempts the same close and suppresses its result, preserving
+both the incoming runtime error slot and C `errno`, including success, EOF and
+failure states. This exception to the usual slot-clearing rule is deliberate:
+cleanup between a fallible call and its wrapper's error read must not replace
+the original failure. Invalid or absent descriptor values cause no syscall and
+leave both states intact. This is a fallback release, not a way to observe or
+recover a delayed close error.
+
+`std:process:Child` and `sl_rt_process_close` keep their existing explicit
+`defer` contract and negative-descriptor no-op. No existing struct becomes an
+automatic descriptor owner by calling these new primitives.
+
 ### Standard streams
 
 ```c

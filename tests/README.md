@@ -8,6 +8,21 @@
   **never regenerated**; `scripts/publish-check.sh` proves it still unpacks,
   verifies and builds.
 
+## Descriptor cleanup gate
+
+`scripts/runtime-check.sh` runs `scripts/fd-close-check.sh` against the real
+hosted runtime, with only its test object's `close` symbol redirected to
+`scripts/fd-close-check.c`. The probe releases a real pipe descriptor and reuses
+its number before reporting `EINTR` or `EIO`; a retry must not close that new
+descriptor. Other cases check close success, `EBADF`, integer-width guards and
+preservation of the runtime error slot and `errno` through fallback cleanup.
+These are raw ABI checks, not proof of an owned Slopium resource type.
+
+The same probe runs unoptimized and optimized, under ASan/UBSan and Valgrind,
+and through the GNU AArch64 compiler/QEMU when available. Strict mode refuses
+missing memory/cross tools. Each probe is time-bounded so an accidental retry
+loop fails rather than hanging the check. Existing process/defer tests remain.
+
 ## Container consumer gate
 
 `scripts/container-check.sh` stages only tracked `registry/` and `consumer/`
