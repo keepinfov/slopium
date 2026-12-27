@@ -223,6 +223,7 @@ cat >"$check_dir/server-completion.lua" <<'LUA'
 -- bounded by `timeout` in the shell.
 local body = function()
   local project = vim.env.SLOPIUM_COMPLETION_PROJECT
+  vim.g.slopium_lsp = vim.env.SLOPIUM_LSP_SERVER
   vim.cmd("edit " .. project .. "/src/main.slp")
   assert(vim.bo.filetype == "slopium", "filetype did not become `slopium`")
   local bufnr = vim.api.nvim_get_current_buf()
@@ -246,7 +247,7 @@ local body = function()
   local client = assert(vim.lsp.get_client_by_id(client_id))
   local response = client:request_sync("textDocument/completion", {
     textDocument = { uri = vim.uri_from_bufnr(bufnr) },
-    position = { line = 3, character = 8 },
+    position = { line = 2, character = 0 },
   }, 30000)
   assert(response ~= nil, "the completion request timed out")
   assert(response.err == nil, "completion failed: " .. tostring(response.err))
