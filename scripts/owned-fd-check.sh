@@ -18,7 +18,7 @@ for profile in false true; do
   ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
     UBSAN_OPTIONS=halt_on_error=1 timeout 30s "$executable.asan"
   if command -v valgrind >/dev/null 2>&1; then
-    timeout 30s valgrind --quiet --error-exitcode=99 --leak-check=full \
+    timeout 30s valgrind --error-exitcode=99 --leak-check=full \
       --show-leak-kinds=all --errors-for-leak-kinds=all --track-fds=all "$executable"
   else
     echo 'owned-fd-check: Valgrind not run: tool missing' >&2
