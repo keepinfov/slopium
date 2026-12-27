@@ -524,6 +524,19 @@ only for the package entry module. An entry named `lib.slp` and a package that
 defines `[language-items]` are analyzed as libraries, so they do not receive a
 spurious missing-`main` diagnostic.
 
+Completion reads the lossless tree at the cursor as well as the semantic index:
+a `take` suggests the named module's exports without qualification, a qualified
+path suggests only that namespace's members, type and field positions narrow
+to types and struct fields, and expression positions filter by the typed
+prefix and lexical scope. The document's local and pattern bindings are
+indexed from the lossless tree, so completion continues while a form is
+unfinished or package analysis has stopped at a syntax error; the last
+successful per-context workspace index supplies module exports until the next
+one builds, and module summaries are rebuilt from the files that did parse when
+package analysis cannot produce them. Items carry a `textEdit` replacing the
+word under the cursor, so the inserted name is the unqualified or qualified
+spelling the context expects.
+
 ## Packages and incremental objects
 
 `slopium` resolves an acyclic graph of path and bundled-toolchain
