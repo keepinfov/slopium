@@ -600,6 +600,12 @@ version. Header visibility discovers static implementations; it does not force
 every implementation module into an application's link. Integer-only and float
 module linking are checked separately rather than inferred from the lock.
 
+`core:clone` and its `std:clone` facade likewise belong to these existing
+packages (`D-191`). Their canonical trait identity and generic bounds survive
+re-exports; a hosted consumer still declares only `std`. The new module and map
+lookup's explicit value bound change bundled source digests and their cached
+objects, not archive format, dependency versions or language-item metadata.
+
 A path dependency has none. It is a working tree, and hashing one would rewrite
 the lock on every keystroke. The bundled library has one because it ships inside
 the compiler as fixed bytes — which also means a lock notices a toolchain whose

@@ -121,6 +121,13 @@ duplicate concrete implementations use `SL0452`. Duplicate/signature failures
 label the previous implementation or required method, and obligation failures
 label the bound; source spans survive specialization and package remapping.
 
+Structural `Clone` (`D-191`) uses `SL0452` for missing evidence in a generic
+clone or owned lambda capture, unsatisfied canonical bounds and attempted user
+implementations. Definition-time failures point at the cloned argument or the
+capture, even in an unused generic body. An incompatible canonical core trait
+or copy-helper contract uses `SL0453`. Existing scalar no-op and borrowed-capture
+refusals retain their previous codes and spans.
+
 `SL10xx` belongs to the project manager rather than the compiler, and is plain
 text rather than JSON — `slopium` reports one error and exits. `SL12xx` is the
 manager's **warning** family, which renders as `warning[SL12xx]` on standard

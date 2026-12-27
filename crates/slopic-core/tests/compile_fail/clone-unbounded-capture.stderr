@@ -1,0 +1,5 @@
+clone-unbounded-capture.slp:2:12: error[SL0452]: a clonable Fn capture requires structural `Clone` for `T`
+  |
+ 2 |   (lambda (value) () -> i64 42))
+  |            ^^^^^
+  = help: import `core:clone:Clone` (or its std reexport) and declare the required `(T : Clone)` bounds; concrete callers cannot provide an undeclared capability

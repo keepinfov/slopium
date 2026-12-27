@@ -1,0 +1,6 @@
+(take core:clone Clone)
+(fn copied ((T : Clone)) ((value T)) -> T (clone value))
+(fn main () -> i64
+  (let text "owned")
+  (let invalid (copied &text))
+  0)

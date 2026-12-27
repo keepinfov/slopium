@@ -10,6 +10,7 @@ pub(super) const SELF_PARAMETER: &str = "@Self";
 
 impl Analyzer<'_> {
     pub(super) fn prepare_traits(&mut self, program: &Program) -> Vec<Function> {
+        self.prepare_clone_protocol(program);
         let mut implementations = Vec::new();
         let mut names = HashSet::new();
         for declaration in &program.traits {
@@ -89,6 +90,14 @@ impl Analyzer<'_> {
                 );
                 continue;
             };
+            if self.clone_protocol && declaration.name == clone_capability::CLONE_TRAIT {
+                self.error_with_code(
+                    codes::GENERIC,
+                    implementation.span,
+                    "structural `Clone` implementations are supplied by the compiler",
+                );
+                continue;
+            }
             self.validate_type(&implementation.receiver, implementation.span);
             let receiver = self.normalize_type(&implementation.receiver, implementation.span);
             if matches!(receiver, Type::Ref { .. }) {
@@ -247,7 +256,10 @@ impl Analyzer<'_> {
                     .contains(&(parameter.clone(), bound.trait_name.clone())),
                 _ => false,
             };
-            let proven = if contains_parameter(&ty, &self.active_type_params) {
+            let proven = if self.clone_protocol && bound.trait_name == clone_capability::CLONE_TRAIT
+            {
+                self.structural_clone(&ty)
+            } else if contains_parameter(&ty, &self.active_type_params) {
                 declared
             } else {
                 self.trait_impls
@@ -292,7 +304,7 @@ pub(super) fn selected_method<'a>(
         .map(String::as_str)
 }
 
-fn canonical_type(ty: &Type, instances: Instances<'_>) -> Type {
+pub(super) fn canonical_type(ty: &Type, instances: Instances<'_>) -> Type {
     if let Type::Named(name) = ty {
         if let Some((name, args)) = instances.application_of(name) {
             return canonical_type(

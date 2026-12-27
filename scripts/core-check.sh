@@ -56,6 +56,7 @@ allowed_undefined="sl_rt_abort sl_rt_alloc sl_rt_free sl_rt_panic"
 # itself (`D-097`, `D-098`).
 cat > "$work/program.slp" <<'SLP'
 (take core:option Option)
+(take core:clone Clone)
 (take core:string from-i64 to-i64 from-u64 to-u64 hash equals
   hex-from-u64 hex-prefixed-from-u64 concat)
 (take core:float from-f64 to-f64 write-f64)
@@ -82,6 +83,16 @@ cat > "$work/program.slp" <<'SLP'
 ; type computes at 64 bits and is put back into its own width by a shift or a
 ; mask, and an unsigned one divides with an instruction rather than a call, so
 ; none of it can want libc — which is what `nm -u` below is asked to confirm.
+(fn duplicate ((T : Clone)) ((value &T)) -> T
+  (Clone:clone value))
+
+(fn clone-answer () -> i64
+  (let text "owned")
+  (let copier Clone:clone : (Fn ((& String)) String))
+  (let copied (duplicate &text))
+  (let third (copier &copied))
+  (if (and (equals &text &copied) (equals &text &third)) 42 0))
+
 (fn display-answer () -> i64
   (let mut out (builder-new))
   (write &mut out &(as i32 42))
@@ -195,7 +206,7 @@ cat > "$work/program.slp" <<'SLP'
                   ((Option:Some held)
                     (if (and (= held 2) (= (narrow-answer) 42) (= (pointer-answer) 42)
                         (= (builder-answer) 42) (= (packed-builder-answer) 42)
-                        (= (list-answer) 42) (= (display-answer) 42))
+                        (= (list-answer) 42) (= (display-answer) 42) (= (clone-answer) 42))
                       (do
                         ; And unsigned text, which is the one thing `D-107`
                         ; added to the library.

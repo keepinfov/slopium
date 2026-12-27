@@ -817,7 +817,7 @@ pub fn doc_comment(tokens: &[SyntaxToken], outer: Span) -> Option<String> {
 }
 
 pub const BUILTINS: &[(&str, &str)] = &[
-    ("clone", "clone(T | &T) -> T"),
+    ("clone", "clone(T | &T) -> T; generic T requires Clone"),
     ("list", "list(T...) -> List<T>"),
     ("array", "array(T...) -> Array<T, N>"),
     ("slice", "slice(&Collection<T>, i64, i64) -> Slice<T>"),

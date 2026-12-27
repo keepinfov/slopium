@@ -27,6 +27,7 @@ scripts/project-tests.sh
 | `unit-value-slots` | Unit-producing argument order and arity, generic locals/assignment, captured calls and consuming unit lists |
 | `linear-list` | Consuming map/fold callback order, empty and singleton inputs, owned captures/accumulators, nested lists, unit elements and eager Result values |
 | `static-traits` | Required methods and conjunctive bounds across modules, primitive and nominal implementations, mutable receiver, concrete method function value and separate-object linking |
+| `clone-capability` | Explicit structural bounds, qualified method values across modules, phantom parameters, clonable owned captures, unconstrained callback signatures and map value copies |
 | `modules` | Nested path modules, exports, `take` aliases, re-exports, qualified calls, separate objects |
 | `module-tests` | A `(test ...)` in a module that is not the entry module and in one nested below it, with checked arithmetic, a string literal and a `lambda` in the test bodies |
 | `path-dependencies` | Direct and transitive path dependencies, each under its package name |
@@ -78,7 +79,12 @@ body-only versus public-interface cache invalidation for separate module
 objects. `scripts/trait-cache-check.sh` additionally changes and removes an
 implementation, adds a private duplicate after a successful cached build, and
 executes target-selected implementations in both profiles on each available
-target. The low-level compiler is exercised in `check`, HIR, MIR, assembly,
+target. `scripts/clone-cache-check.sh` changes stored field layout across a core-owned
+generic clone helper, verifies hot reuse, and rejects a removed explicit bound
+or a private user `Clone` implementation after a successful cached build, in
+both profiles on each available target. The runtime memory gate also executes
+`clone-capability` in both profiles under ASan and, when available, Valgrind.
+The low-level compiler is exercised in `check`, HIR, MIR, assembly,
 object, executable, release, test-harness, and JSON-diagnostic modes.
 
 ## Expected failures
