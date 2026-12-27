@@ -41,6 +41,7 @@ programs=(
   "tests/projects/pass/generic-try/src/main.slp"
   "tests/projects/pass/static-traits/src/main.slp"
   "tests/projects/pass/clone-capability/src/main.slp"
+  "tests/projects/pass/owned-fd-contract/src/main.slp"
   "tests/projects/pass/display/src/main.slp"
   "tests/projects/pass/literal-format/src/main.slp"
   "tests/projects/pass/unit-value-slots/src/main.slp"

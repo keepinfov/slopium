@@ -1,0 +1,4 @@
+owned-fd-sdk-public-hook.slp:3:1: error[SL0453]: descriptor hooks and FD-bearing SDK wrappers remain private until the public I/O error contract
+  |
+ 3 | (extern "sl_rt_fd_adopt" (adopt-fd (descriptor i64)) -> OwnedFd)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

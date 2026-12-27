@@ -32,7 +32,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const COMPILER_PROTOCOL: u32 = 8;
+pub const COMPILER_PROTOCOL: u32 = 9;
 pub const STANDARD_LIBRARY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The half of the runtime a freestanding program can have: strings, lists,

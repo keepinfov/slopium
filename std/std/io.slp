@@ -6,7 +6,15 @@
 (take core:fmt Display render)
 (take core:string from-i64 from-u64 to-i64 trim)
 
-(export print println print-i64 println-i64 print-u64 println-u64 print-bool
+; D-192: the empty declaration names a sealed word, not a constructible record.
+; Raw adoption is private and requires a fresh, valid, uniquely owned descriptor.
+; Public acquisition and close wait for the stable I/O error contract.
+(struct OwnedFd ())
+(extern "sl_rt_fd_adopt" (adopt-fd (descriptor i64)) -> OwnedFd)
+(extern "sl_rt_fd_number" (borrow-fd (descriptor &OwnedFd)) -> i64)
+(extern "sl_rt_fd_close" (close-fd (descriptor OwnedFd)) -> i64)
+
+(export OwnedFd print println print-i64 println-i64 print-u64 println-u64 print-bool
   println-bool read-line read-i64)
 
 ; A `(& String)` crosses the boundary as a pointer with no length, and a

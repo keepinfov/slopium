@@ -28,7 +28,7 @@ dependencies = []
 name = "std"
 version = "0.18.2"
 source = "toolchain"
-checksum = "a82e2870943e993fda322f89194c8e48d3b03714f5a4143b8ba714a57fad5b79"
+checksum = "aa68bafa67ec2fbb4fd6a5cbfccea441d5f889991f357c24a430390071ea1c6f"
 dependencies = [
     "core",
 ]

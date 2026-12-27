@@ -273,15 +273,27 @@ first — each thread already reads only what its own calls left.
 ### Descriptor close primitives
 
 ```c
+int64_t sl_rt_fd_adopt(int64_t descriptor);
+int64_t sl_rt_fd_number(int64_t descriptor);
 int64_t sl_rt_fd_close(int64_t descriptor);
 void sl_rt_fd_drop(int64_t descriptor);
 ```
 
-These are raw hosted ABI operations, not a Slopium resource type (`D-190`). A
-caller owns the descriptor it passes and relinquishes that ownership on both
-success and failure. Neither operation makes repeating a close safe: a released
-number may already identify an unrelated descriptor. No implicit `dup`, handle
-registry, automatic drop glue or user-defined destructor is introduced.
+These remain raw hosted ABI operations (`D-190`). The sealed Slopium
+`std:io:OwnedFd` leaf uses them through private, validated SDK declarations
+(`D-192`), rather than making every integer a resource. A caller of close owns
+the descriptor and relinquishes ownership on both success and failure. Repeating
+a close is never safe: a released number may identify an unrelated descriptor.
+No implicit `dup`, handle registry or user-defined destructor is introduced.
+
+`sl_rt_fd_adopt` and `sl_rt_fd_number` return their argument unchanged and do not
+alter either error state or allocate an owner wrapper. Adoption requires a
+valid, live, uniquely owned descriptor supplied by trusted acquisition code;
+this cannot be proven from its numeric range. Number access is borrowed and C
+must not retain or close it. Both C signatures carry `int64_t` values: a
+Slopium `&OwnedFd` points at the owned word, which the call boundary loads, not
+an `int64_t *` passed to C. These hooks are private SDK plumbing, not safe
+public integer adoption or a public close/error API.
 
 `sl_rt_fd_close` clears the error slot, calls Linux `close` at most once and
 returns 0 on success or -1 with the captured `errno` in the slot on failure.

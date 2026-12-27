@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "support/clone_cases.rs"]
 mod clone_cases;
+#[path = "support/owned_fd_cases.rs"]
+mod owned_fd_cases;
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct ExpectedDiagnostic {
@@ -55,7 +57,9 @@ fn compile_fail_fixtures_match_codes_spans_and_rendering() {
             },
             ..CompileOptions::default()
         };
-        let diagnostics = if clone_cases::CASES.contains(&name.as_ref()) {
+        let diagnostics = if name.starts_with("owned-fd-") {
+            owned_fd_cases::diagnostics(&name, &source)
+        } else if clone_cases::CASES.contains(&name.as_ref()) {
             clone_cases::diagnostics(&name, &source)
         } else if name.starts_with("literal-format-library-") {
             let mut files = slopic_core::std_package_sources(slopic_core::CORE_PACKAGE);

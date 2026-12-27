@@ -1,0 +1,7 @@
+(take std:io OwnedFd)
+(fn consume ((fd OwnedFd)) -> i64 0)
+(fn inspect ((fd &OwnedFd) (other i64)) -> unit (do))
+(fn conflict ((value OwnedFd)) -> unit
+  (let alias &value)
+  (inspect alias (consume value)))
+(fn main () -> i64 0)

@@ -3034,6 +3034,43 @@ mod tests {
     }
 
     #[test]
+    fn bundled_owned_fd_is_a_library_type_with_source_navigation_and_refusals() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("slopium-lsp-owned-fd-{}-{id}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("Slopium.toml"), "[package]\nname = \"owned-fd-lsp\"\nversion = \"0.1.0\"\nentry = \"src/main.slp\"\nsource = \"src\"\n\n[dependencies]\nstd = { toolchain = true }\n").unwrap();
+        let source = "(take std:io OwnedFd)\n(fn consume ((fd OwnedFd)) -> unit (do))\n(fn main () -> i64 0)\n";
+        let path = root.join("src/main.slp");
+        fs::write(&path, source).unwrap();
+        let uri = path_file_uri(&path.canonicalize().unwrap());
+        let mut server = Server::default();
+        assert!(server.update(uri.clone(), 1, source.into()));
+        assert!(server.workspace.as_ref().unwrap().diagnostics[&uri].is_empty());
+        let definition = server.definition(&json!({"textDocument": {"uri": uri}, "position": offset_position(source, source.rfind("OwnedFd").unwrap())})).unwrap();
+        let target = file_uri_path(definition["uri"].as_str().unwrap()).unwrap();
+        assert_eq!(target.file_name().unwrap(), "io.slp");
+        assert!(fs::read_to_string(target)
+            .unwrap()
+            .contains("(struct OwnedFd ())"));
+        assert_ne!(definition["range"]["start"], definition["range"]["end"]);
+        let completion = server.completion(&json!({"textDocument": {"uri": uri}, "position": offset_position(source, source.rfind("0)").unwrap())})).unwrap();
+        let items = completion["items"].as_array().unwrap();
+        assert!(items.iter().any(|item| item["label"] == "OwnedFd"));
+        for name in ["adopt-fd", "borrow-fd", "close-fd"] {
+            assert!(!items.iter().any(|item| item["label"] == name));
+        }
+        let invalid =
+            "(take std:io OwnedFd)\n(fn forge () -> OwnedFd (OwnedFd))\n(fn main () -> i64 0)\n";
+        assert!(server.update(uri.clone(), 2, invalid.into()));
+        let diagnostics = &server.workspace.as_ref().unwrap().diagnostics[&uri];
+        assert!(diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "SL0300" && diagnostic.span.line == 2));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn literal_format_keeps_source_navigation_and_hides_internal_helpers() {
         let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
         let root =

@@ -1,0 +1,3 @@
+(take std:io (OwnedFd :as Secret))
+(fn forge () -> Secret (Secret))
+(fn main () -> i64 0)

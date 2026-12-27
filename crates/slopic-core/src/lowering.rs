@@ -131,6 +131,15 @@ fn extern_arguments(declaration: &MirExtern, args: &[LocalId]) -> Vec<(ExternWor
         };
         match ty {
             Type::F64 => words.push((ExternWord::Value(arg), ExternClass::Float)),
+            Type::Ref { inner, .. } if inner.is_owned_fd() => {
+                words.push((
+                    ExternWord::Indirect {
+                        base: arg,
+                        offset: 0,
+                    },
+                    ExternClass::Integer,
+                ));
+            }
             Type::Ref { inner, .. } if matches!(inner.as_ref(), Type::String) => {
                 words.push((
                     ExternWord::Indirect {
@@ -234,6 +243,7 @@ pub fn is_fieldless_enum(module: &MirModule, ty: &Type) -> bool {
 
 pub fn drop_function(module: &MirModule, ty: &Type) -> Option<String> {
     match ty {
+        ty if ty.is_owned_fd() => Some("sl_rt_fd_drop".to_owned()),
         Type::String => Some("sl_rt_string_drop".to_owned()),
         Type::List(_) | Type::Array { .. } => Some("sl_rt_list_drop".to_owned()),
         Type::Slice(_) => Some("sl_rt_slice_drop".to_owned()),
@@ -255,9 +265,52 @@ pub fn drop_function(module: &MirModule, ty: &Type) -> Option<String> {
     }
 }
 
+/// Whether cloning is defined, independently of whether it needs a helper.
+/// Recursive nominal cycles are finite layouts; only stored leaves impose evidence.
+pub fn structurally_clonable(module: &MirModule, ty: &Type) -> bool {
+    fn visit(
+        module: &MirModule,
+        ty: &Type,
+        active: &mut std::collections::HashSet<String>,
+    ) -> bool {
+        match ty {
+            ty if ty.is_owned_fd() => false,
+            Type::List(inner) | Type::Array { element: inner, .. } => visit(module, inner, active),
+            Type::Named(name) => {
+                if !active.insert(name.clone()) {
+                    return true;
+                }
+                let result =
+                    if let Some(item) = module.structs.iter().find(|item| item.name == *name) {
+                        item.fields
+                            .iter()
+                            .all(|(_, field)| visit(module, field, active))
+                    } else if let Some(item) = module.enums.iter().find(|item| item.name == *name) {
+                        item.variants.iter().all(|variant| {
+                            variant
+                                .fields
+                                .iter()
+                                .all(|(_, field)| visit(module, field, active))
+                        })
+                    } else {
+                        false
+                    };
+                active.remove(name);
+                result
+            }
+            Type::Apply { .. } => false,
+            _ => true,
+        }
+    }
+    visit(module, ty, &mut std::collections::HashSet::new())
+}
+
 /// The helper that copies a value of this type, or `None` when the value is its
 /// own copy.
 pub fn clone_function(module: &MirModule, ty: &Type) -> Option<String> {
+    if !structurally_clonable(module, ty) {
+        return None;
+    }
     match ty {
         Type::String => Some("sl_rt_string_clone".to_owned()),
         Type::List(_) | Type::Array { .. } => Some("sl_rt_list_clone".to_owned()),
@@ -332,15 +385,16 @@ pub fn reference_is_slice(ty: &Type) -> bool {
 /// that can tell one apart must ask [`is_fieldless_enum`] first; this function
 /// has no module and cannot (`D-140`).
 pub fn is_pointer_like(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::String
-            | Type::List(_)
-            | Type::Array { .. }
-            | Type::Slice(_)
-            | Type::Named(_)
-            | Type::Fn { .. }
-    )
+    !ty.is_owned_fd()
+        && matches!(
+            ty,
+            Type::String
+                | Type::List(_)
+                | Type::Array { .. }
+                | Type::Slice(_)
+                | Type::Named(_)
+                | Type::Fn { .. }
+        )
 }
 
 /// Whether a borrow of this type is the word itself rather than the address of

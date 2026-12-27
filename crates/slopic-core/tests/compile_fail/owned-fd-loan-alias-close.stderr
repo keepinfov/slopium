@@ -1,0 +1,4 @@
+owned-fd-loan-alias-close.slp:6:27: error[SL0300]: cannot move `value` while it is borrowed
+  |
+ 6 |   (inspect alias (consume value)))
+  |                           ^^^^^

@@ -1,0 +1,4 @@
+owned-fd-loan-overwrite.slp:5:23: error[SL0300]: cannot assign to `value` while it is borrowed
+  |
+ 5 |   (inspect &value (do (set value second) 0)))
+  |                       ^^^^^^^^^^^^^^^^^^

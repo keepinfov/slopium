@@ -813,3 +813,16 @@ vendored copies, registry configuration and cached bytes still participate.
 store may materialize already bundled archives locally; this is not a network
 fetch. Compiler diagnostics use the existing JSON format on stderr; context/I/O
 failures remain explicit command failures. Ordinary `check` defaults are unchanged.
+
+
+### Descriptor language-item contract
+
+A supplied SDK defining `std:io:OwnedFd` must provide its empty nongeneric
+canonical declaration and the three private hooks of `D-192`, with their exact
+Slopium/C signatures and std namespace provenance. Replacing the spelling or
+C symbol alone is not an ownership declaration. Public FD-bearing SDK wrappers
+are deliberately not admitted until the stable I/O error contract. A caller's
+normal functions may still move or borrow the exported type. This is a trusted
+SDK contract, not package discovery inside the compiler or validation of
+arbitrary native C. Compiler protocol `9` invalidates pre-contract build caches;
+manifest and release versions do not change for this implementation step.

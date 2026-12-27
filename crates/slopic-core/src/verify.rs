@@ -121,12 +121,31 @@ fn verify_extern_calls(
                          `{declared:?}`"
                     ));
                 }
-                if !crossable_argument(actual) {
+                if !crossable_argument(actual)
+                    && !crate::ast::descriptor_ffi(
+                        &declaration.name,
+                        &declaration.symbol,
+                        &declaration.params,
+                        &declaration.result,
+                    )
+                {
                     report(format!(
                         "{where_} passing `{actual:?}` as argument {argument}, which the C \
                          boundary cannot express, or which would move an owned value into C"
                     ));
                 }
+            }
+            if result.is_owned_fd()
+                && !crate::ast::descriptor_ffi(
+                    &declaration.name,
+                    &declaration.symbol,
+                    &declaration.params,
+                    &declaration.result,
+                )
+            {
+                report(format!(
+                    "{where_} manufactures a descriptor outside the private ABI contract"
+                ));
             }
             if result != &declaration.result {
                 report(format!(
@@ -576,7 +595,29 @@ fn verify_aggregate_access(
                         ));
                     }
                 }
+                Instruction::Call {
+                    callee, arg_types, ..
+                } if callee == "clone"
+                    && crate::lowering::extern_declaration(module, callee).is_none() =>
+                {
+                    if arg_types.first().is_some_and(|ty| {
+                        !crate::lowering::structurally_clonable(module, ty.strip_ref())
+                    }) {
+                        report(format!("{where_} clones a non-clonable resource"));
+                    }
+                }
+                Instruction::Free { local } if type_of(*local).is_some_and(Type::is_owned_fd) => {
+                    report(format!(
+                        "{where_} frees a sealed descriptor word as a heap record"
+                    ));
+                }
                 Instruction::StructNew { name, fields, .. } => {
+                    if Type::Named(name.clone()).is_owned_fd() {
+                        report(format!(
+                            "{where_} constructs a sealed descriptor as a heap record"
+                        ));
+                        continue;
+                    }
                     let Some(layout) = module.structs.iter().find(|item| &item.name == name) else {
                         report(format!(
                             "{where_} builds `{name}`, which the module does not hold"

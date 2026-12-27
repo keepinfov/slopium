@@ -239,6 +239,7 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
     }
 
     validate_trait_visibility(&units, &exports, &mut diagnostics);
+    validate_resource_exports(&units, &exports, &mut diagnostics);
     if !diagnostics.is_empty() {
         return PackageAnalysis {
             diagnostics,
@@ -328,6 +329,107 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
             program: None,
             modules: summaries(&units, &exports),
         },
+    }
+}
+
+// SDK wrappers cannot turn a private raw-adoption hook into a public operation.
+// This phase deliberately leaves public FD-bearing APIs for the I/O error contract.
+fn validate_resource_exports(
+    units: &[ModuleUnit],
+    exports: &[HashMap<String, String>],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let fields = units
+        .iter()
+        .flat_map(|unit| {
+            unit.program
+                .structs
+                .iter()
+                .map(|item| {
+                    (
+                        item.name.clone(),
+                        item.fields
+                            .iter()
+                            .map(|field| field.ty.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .chain(unit.program.enums.iter().map(|item| {
+                    (
+                        item.name.clone(),
+                        item.variants
+                            .iter()
+                            .flat_map(|variant| variant.fields.iter().map(|field| field.ty.clone()))
+                            .collect::<Vec<_>>(),
+                    )
+                }))
+        })
+        .collect::<HashMap<_, _>>();
+    fn carries_fd(
+        ty: &Type,
+        fields: &HashMap<String, Vec<Type>>,
+        active: &mut HashSet<String>,
+    ) -> bool {
+        match ty {
+            ty if ty.is_owned_fd() => true,
+            Type::Named(name) => {
+                if !active.insert(name.clone()) {
+                    return false;
+                }
+                let result = fields.get(name).is_some_and(|members| {
+                    members
+                        .iter()
+                        .any(|field| carries_fd(field, fields, active))
+                });
+                active.remove(name);
+                result
+            }
+            Type::Apply { name, args } => {
+                carries_fd(&Type::Named(name.clone()), fields, active)
+                    || args.iter().any(|arg| carries_fd(arg, fields, active))
+            }
+            Type::List(inner) | Type::Slice(inner) | Type::Ptr(inner) | Type::Ref { inner, .. } => {
+                carries_fd(inner, fields, active)
+            }
+            Type::Array { element, .. } => carries_fd(element, fields, active),
+            Type::Fn { params, result } => {
+                params.iter().any(|param| carries_fd(param, fields, active))
+                    || carries_fd(result, fields, active)
+            }
+            _ => false,
+        }
+    }
+    let public = exports
+        .iter()
+        .flat_map(|exports| exports.values())
+        .collect::<HashSet<_>>();
+    for unit in units
+        .iter()
+        .filter(|unit| unit.namespace.as_deref() == Some("std"))
+    {
+        let signatures = unit
+            .program
+            .functions
+            .iter()
+            .map(|item| (&item.name, &item.params, &item.return_type, item.span))
+            .chain(
+                unit.program
+                    .externs
+                    .iter()
+                    .map(|item| (&item.name, &item.params, &item.return_type, item.span)),
+            );
+        for (name, params, result, span) in signatures {
+            if public.contains(name)
+                && params
+                    .iter()
+                    .map(|param| &param.ty)
+                    .chain([result])
+                    .any(|ty| carries_fd(ty, &fields, &mut HashSet::new()))
+            {
+                diagnostics.push(Diagnostic::error(codes::STANDARD_LIBRARY, &unit.path, span,
+                    "descriptor hooks and FD-bearing SDK wrappers remain private until the public I/O error contract"));
+            }
+        }
     }
 }
 

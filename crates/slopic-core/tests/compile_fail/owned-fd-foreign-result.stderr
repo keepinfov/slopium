@@ -1,0 +1,5 @@
+owned-fd-foreign-result.slp:2:1: error[SL0200]: `std:io:OwnedFd` cannot cross the C boundary as a return type
+  |
+ 2 | (extern "sl_rt_fd_adopt" (forged (raw i64)) -> OwnedFd)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: an `extern` returns `unit`, an integer type, `f64`, `bool`, `(Ptr T)` or an owned `String`

@@ -1,0 +1,5 @@
+owned-fd-get.slp:2:47: error[SL0300]: `get` cannot copy a List element of type `std:io:OwnedFd`
+  |
+ 2 | (fn copy ((items &(List OwnedFd))) -> OwnedFd (get items 0))
+  |                                               ^^^^^^^^^^^^^
+  = help: use `(get-ref (& list) index)` to borrow it, or `remove` to move it

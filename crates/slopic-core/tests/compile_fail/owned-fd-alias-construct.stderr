@@ -1,0 +1,4 @@
+owned-fd-alias-construct.slp:2:24: error[SL0300]: `OwnedFd` is sealed; only trusted acquisition creates an owner
+  |
+ 2 | (fn forge () -> Secret (Secret))
+  |                        ^^^^^^^^

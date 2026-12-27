@@ -60,13 +60,17 @@ pub(super) fn requirements(program: &Program) -> HashMap<String, CloneRequiremen
         let mut next = summaries.clone();
         for shape in &shapes {
             let parameters = shape.parameters.iter().cloned().collect();
-            let required = shape
-                .fields
-                .iter()
-                .try_fold(HashSet::new(), |mut needed, ty| {
-                    needed.extend(required_parameters(ty, &parameters, &summaries)?);
-                    Some(needed)
-                });
+            let required = if Type::Named(shape.name.clone()).is_owned_fd() {
+                None
+            } else {
+                shape
+                    .fields
+                    .iter()
+                    .try_fold(HashSet::new(), |mut needed, ty| {
+                        needed.extend(required_parameters(ty, &parameters, &summaries)?);
+                        Some(needed)
+                    })
+            };
             next.insert(
                 shape.name.clone(),
                 CloneRequirement {

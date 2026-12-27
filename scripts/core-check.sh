@@ -320,6 +320,15 @@ check_target() {
     $cc -c -O2 -ffreestanding -fno-builtin -fno-stack-protector -ffunction-sections -fdata-sections \
         -o "$out/slop_rt_core.o" "$root/runtime/slop_rt_core.c" || return 1
 
+    # Descriptor ownership is hosted even though its representation is a word.
+    # The core object must not acquire, expose or release process resources.
+    local core_symbols
+    core_symbols="$("$nm" --defined-only "$out/slop_rt_core.o")" || return 1
+    if grep -Eq ' sl_rt_fd_(adopt|number|close|drop)$' <<<"$core_symbols"; then
+        echo "core-check: $triple defines a hosted descriptor hook" >&2
+        return 1
+    fi
+
     # 1. The claim. `-r` resolves what the two objects owe each other, so what
     # is left is what the program owes the world. `-no-pie` because a
     # relocatable link and a position-independent executable are alternatives.

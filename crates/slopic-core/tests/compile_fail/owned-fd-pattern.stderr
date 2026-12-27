@@ -1,0 +1,9 @@
+owned-fd-pattern.slp:2:45: error[SL0300]: `OwnedFd` is sealed and cannot be taken apart as a record
+  |
+ 2 | (fn split ((fd OwnedFd)) -> unit (match fd ((OwnedFd :raw _) (do))))
+  |                                             ^^^^^^^^^^^^^^^^
+
+owned-fd-pattern.slp:2:45: error[SL0200]: unknown field `std:io:OwnedFd.raw`
+  |
+ 2 | (fn split ((fd OwnedFd)) -> unit (match fd ((OwnedFd :raw _) (do))))
+  |                                             ^^^^^^^^^^^^^^^^

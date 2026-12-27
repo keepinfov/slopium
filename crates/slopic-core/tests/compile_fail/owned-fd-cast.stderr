@@ -1,0 +1,5 @@
+owned-fd-cast.slp:2:35: error[SL0200]: `as` cannot convert `i64` to `std:io:OwnedFd`
+  |
+ 2 | (fn forged ((raw i64)) -> OwnedFd (as OwnedFd raw))
+  |                                   ^^^^^^^^^^^^^^^^
+  = help: `as` converts between the integer types; the source's signedness extends and the target's width truncates

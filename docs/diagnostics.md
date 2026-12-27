@@ -261,3 +261,16 @@ Manifest/dependency/lock/I/O failures are published as context failures instead
 of a dependency-free cascade. Existing stable codes are retained where supplied;
 an OS context failure does not receive an invented refusal code. Bundled related
 locations and definitions name readable store sources with source-text ranges.
+
+
+### Sealed descriptors
+
+`D-192` uses the existing code families: `SL0300` refuses construction and record
+patterns for the sealed canonical `std:io:OwnedFd`, with the attempted expression
+or pattern span. `SL0452` refuses direct or transitive cloning and owned `Fn`
+captures; unbounded generic evidence stays separate from ordinary consuming
+functions. `SL0453` reports a malformed or foreign SDK declaration, incompatible
+private descriptor hooks, or an FD-bearing SDK export, at its declaration span.
+`SL0200` continues to reject unsupported C parameter and result types; naming a
+private runtime symbol grants no ownership permission. No diagnostic code is
+renumbered or reused.

@@ -1,0 +1,4 @@
+(take std:io OwnedFd)
+(struct Box (T) ((value T)))
+(fn copied ((fd &(Box (List (Array OwnedFd 2))))) -> (Box (List (Array OwnedFd 2))) (clone fd))
+(fn main () -> i64 0)

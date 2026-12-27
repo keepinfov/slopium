@@ -1,0 +1,4 @@
+owned-fd-loan-close.slp:4:59: error[SL0300]: cannot move `fd` while it is borrowed
+  |
+ 4 | (fn conflict ((fd OwnedFd)) -> unit (inspect &fd (consume fd)))
+  |                                                           ^^
