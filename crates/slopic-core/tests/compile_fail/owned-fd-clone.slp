@@ -1,0 +1,3 @@
+(take std:io OwnedFd)
+(fn copied ((fd &OwnedFd)) -> OwnedFd (clone fd))
+(fn main () -> i64 0)

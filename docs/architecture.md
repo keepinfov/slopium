@@ -629,6 +629,48 @@ instruction, runtime dictionary or backend-specific rule is involved. Concrete
 builtin cloning remains usable without the protocol import; only generic
 parameter evidence depends on canonical declared bounds.
 
+The sealed `std:io:OwnedFd` language item (`D-194`) is a canonical named leaf,
+not an empty allocated record. `sema_resource.rs` checks its nongeneric empty
+SDK declaration and exact private extern rows with std package provenance;
+package analysis rejects FD-bearing SDK exports before wrappers can expose raw
+adoption. Construction and record patterns are refused. Structural Clone's
+fixed point marks the leaf impossible, propagating only through stored fields.
+The compiler protocol is `9`, invalidating caches made before this ABI rule.
+
+MIR retains normal affine liveness and `D-185`'s initialized-owner flags. Zero
+is a valid active descriptor, never a heap-null test. A borrow is a slot address
+(or a field address in a borrowed aggregate), not the word itself; the private
+C number-access row loads that word. Shared lowering chooses `sl_rt_fd_drop`
+for cleanup independently of any struct helper. Both backends omit ordinary
+record glue for this leaf and omit clone helpers for transitive owner-bearing
+aggregates. Helper absence alone is not evidence that copying is legal: the
+shared clonability predicate and MIR clone/construction checks guard that split.
+Container drop callbacks still release every initialized element, including fd
+zero. Normal pattern consumption moves/drops fields then frees only the wrapper.
+
+Argument lowering stops immediately when an argument leaves its loop or
+function. The exit already releases abandoned temporary owners; neither a
+subsequent argument nor an arity-short direct/indirect call is emitted on that
+path. This also covers unit-valued arguments without inventing a missing word.
+
+Consuming operands also stay in guarded, stable slots while later operands
+are evaluated. Their flags are cleared only at the receiving call or aggregate
+construction, not when an earlier source binding is marked moved. An abandoned
+receiver releases its initialized arguments/fields/elements. Struct/enum
+construction opens a nested pending-owner region, without extending borrowed
+lifetimes. Only borrowed sites carry provenance for reference-valued breaks;
+a consuming operand cannot escape by borrowing its already moved binding.
+The last consuming operand requires no flag because no source expression is
+left to abandon that receiver before transfer.
+
+Resource drops remain observable under optimization. The dead closure allocation
+exception is restricted to `Fn`-typed, capture-free blocks, never descriptor or
+ordinary record locals; the existing owned-capture proof prevents erased owner
+captures. Native counter tests cover both profiles, aggregate/container drops,
+fd zero, overwritten and abandoned owners, normal exits and fallible close
+followed by number reuse. The runtime cleanup primitive preserves the previous
+error state rather than replacing an operation's error during temporary cleanup.
+
 Source indexing retains the source member's canonical identity even after its
 call becomes an implementation function. Trait qualifiers and member names
 have separate source ranges for navigation and rename; aliases keep their local

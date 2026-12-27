@@ -1,0 +1,26 @@
+(take std:io (OwnedFd :as Descriptor))
+
+; The spelling is not reserved outside the canonical SDK declaration.
+(struct OwnedFd ((number i64)))
+
+; Unbounded consuming functions and Fn signatures do not clone their arguments.
+(struct Envelope (T) ((value T)))
+(struct Phantom (T) ((tag i64)))
+
+(fn moved (T) ((value T)) -> T value)
+
+(fn consume ((value Descriptor)) -> unit
+  (do))
+
+(fn consume-envelope ((value (Envelope Descriptor))) -> unit
+  (do))
+
+(fn transform ((step (Fn (Descriptor) Descriptor)) (value Descriptor)) -> Descriptor
+  (step value))
+
+(fn main () -> i64
+  (let ordinary (OwnedFd :number 7))
+  (let ordinary-copy (clone &ordinary))
+  (let value (Phantom :tag 42) : (Phantom Descriptor))
+  (let copied (clone &value))
+  0)

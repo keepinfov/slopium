@@ -1,0 +1,6 @@
+(take std:io OwnedFd)
+(fn inspect ((fd &OwnedFd) (other i64)) -> unit (do))
+(fn conflict ((first OwnedFd) (second OwnedFd)) -> unit
+  (let mut value first)
+  (inspect &value (do (set value second) 0)))
+(fn main () -> i64 0)

@@ -75,6 +75,12 @@ name. Ordinary function calls still borrow explicitly. LSP package-context
 indexing keeps local navigation inside format arguments and hides generated
 helpers; no editor configuration change is needed for the protocol itself.
 
+`OwnedFd` is likewise a `std:io` library type, not a keyword or a snippet.
+Importing it with `take` gives the LSP a real bundled definition and completion;
+its private descriptor hooks are not offered as public imports. Constructors,
+record patterns, cloning and invalid C boundaries receive compiler diagnostics
+on their source ranges. Public acquisition and I/O operations remain separate.
+
 ## Project diagnostics and line text
 
 Saved project diagnostics use `slopium check --read-only --diagnostic-format json`:

@@ -1,0 +1,5 @@
+owned-fd-foreign-borrow.slp:2:35: error[SL0200]: `&std:io:OwnedFd` cannot cross the C boundary as the parameter `fd`
+  |
+ 2 | (extern "sl_rt_fd_number" (forged (fd &OwnedFd)) -> i64)
+  |                                   ^^^^^^^^^^^^^
+  = help: an `extern` parameter is an integer type, `f64`, `bool`, `(Ptr T)`, `(& String)`, `(& (Slice T))`, `(&mut (List T))`, `(&mut (Array T N))`, a `(&mut ...)` of a word-width scalar, or a `(Fn ...)` over scalars

@@ -1,0 +1,5 @@
+(take std:io OwnedFd)
+(fn consume ((fd OwnedFd)) -> i64 0)
+(fn inspect ((fd &OwnedFd) (other i64)) -> unit (do))
+(fn conflict ((fd OwnedFd)) -> unit (inspect &fd (consume fd)))
+(fn main () -> i64 0)

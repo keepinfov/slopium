@@ -27,6 +27,27 @@ and through the GNU AArch64 compiler/QEMU when available. Strict mode refuses
 missing memory/cross tools. Each probe is time-bounded so an accidental retry
 loop fails rather than hanging the check. Existing process/defer tests remain.
 
+## Sealed descriptor owner gate
+
+`crates/slopic-core/tests/owned_descriptors.rs` supplies a canonical test SDK
+with the three private descriptor hooks, rather than exposing acquisition to
+ordinary applications before the public I/O error contract. Its shared C
+oracle interposes close and runtime allocation, checks FD zero, moves,
+overwrite, explicit close on success and error with number reuse, aggregate
+and container cleanup, early/loop/try exits, direct/indirect calls, conditional
+borrowed temporaries and defers. It checks zero runtime allocations for the
+owner-only paths and final allocator balance for container paths. Both dev
+and release code run natively and under AArch64/QEMU; strict mode refuses
+missing cross tools. Every child execution is bounded to 30 seconds.
+
+`scripts/runtime-check.sh` also runs `scripts/owned-fd-check.sh` with that
+oracle under host ASan/UBSan and Valgrind. The cross gate reruns the same
+both-profile resource matrix. Missing Valgrind is explicitly reported and
+fails strict mode. Compile-fail snapshots exercise private SDK exports,
+provenance, construction/patterns, Clone/captures, C boundaries and active
+loans. Separate malformed-MIR controls reject resource clone, construction
+and heap free without relying on the source checker.
+
 ## Container consumer gate
 
 `scripts/container-check.sh` stages only tracked `registry/` and `consumer/`

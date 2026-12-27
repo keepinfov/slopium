@@ -926,6 +926,39 @@ the instance is decided: a parameter `&T` whose `T` was bound to `&String` by
 an earlier argument asks for `&&String`, and that is `SL0200` at the argument
 rather than a mismatch naming a type nobody could have meant.
 
+### Sealed descriptor ownership
+
+`(take std:io OwnedFd)` names the sealed hosted descriptor leaf (`D-194`). It is
+one non-`Copy`, non-`Clone` word, not a numeric alias or a heap record. The SDK's
+empty `struct` declaration names its protocol; `(OwnedFd)`, record patterns and
+integer casts cannot create or inspect an owner, including through aliases.
+An unrelated module's own type with that spelling is not this language item.
+
+Normal moves, returns, generic consuming functions and containers transfer its
+ownership. Implicit cleanup closes exactly once after defers on normal exits;
+explicit internal close consumes even on error and is never retried. Descriptor
+zero is valid. Only initialized borrowed temporaries are cleaned up, including
+when the enclosing function returns or a later argument breaks, continues or
+propagates an error. This does not allow `return` inside an argument expression
+(`D-163`). Earlier consuming arguments, fields and elements remain owned until
+all later operands finish and the receiving operation is actually reached;
+abandoning that operation cleans them up too. There is no cleanup unwinding
+on panic or process exit.
+
+Stored owners make records, enums, lists and arrays non-clonable transitively.
+A phantom parameter is not stored; a `Fn` signature taking or returning an owner
+is not its environment. Capturing an owned descriptor in any `Fn` is refused,
+including unused bodies. There is no implicit OS duplication or user `Drop`.
+
+The private canonical acquisition, borrowed-number and consuming-close hooks
+are checked with their package provenance and exact ABI signatures. Ordinary
+extern declarations cannot manufacture ownership or reinterpret its word.
+Public acquisition and close wait for the stable I/O error contract; SDK
+exports cannot expose these hooks through aliases, function values or aggregate
+wrappers. `Child`, explicit raw C descriptor interfaces and inherited standard
+streams retain their existing contracts. This phase allocates no owner box;
+it makes no zero-allocation claim for errors, acquisition or containers.
+
 ## Control flow
 
 ```lisp

@@ -501,12 +501,25 @@ impl<'a> Generator<'a> {
         self.asm.push(Item::Section(Section::TEXT));
         let structs = self.module.structs.clone();
         for structure in structs.iter().filter(|structure| structure.emit) {
-            self.struct_clone_helper(&structure.name, &structure.fields);
+            if Type::Named(structure.name.clone()).is_owned_fd() {
+                continue;
+            }
+            if crate::lowering::structurally_clonable(
+                self.module,
+                &Type::Named(structure.name.clone()),
+            ) {
+                self.struct_clone_helper(&structure.name, &structure.fields);
+            }
             self.struct_drop_helper(&structure.name, &structure.fields);
         }
         let enums = self.module.enums.clone();
         for enumeration in enums.iter().filter(|enumeration| enumeration.emit) {
-            self.enum_clone_helper(&enumeration.name, &enumeration.variants);
+            if crate::lowering::structurally_clonable(
+                self.module,
+                &Type::Named(enumeration.name.clone()),
+            ) {
+                self.enum_clone_helper(&enumeration.name, &enumeration.variants);
+            }
             self.enum_drop_helper(&enumeration.name, &enumeration.variants);
         }
         if self.options.test_harness {

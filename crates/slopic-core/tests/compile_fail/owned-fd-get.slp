@@ -1,0 +1,3 @@
+(take std:io OwnedFd)
+(fn copy ((items &(List OwnedFd))) -> OwnedFd (get items 0))
+(fn main () -> i64 0)

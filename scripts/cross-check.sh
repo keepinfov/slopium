@@ -955,4 +955,9 @@ done
 
 echo "cross-check: $abi_count ABI conformance programs ... ok"
 
+# This SDK fixture links private canonical resource hooks against an interposed
+# syscall oracle; ordinary project fixtures cannot acquire descriptors yet.
+cargo test -q --manifest-path "$workspace_dir/Cargo.toml" -p slopic-core \
+  --test owned_descriptors descriptor_paths_close_once_without_an_owner_box
+
 echo "cross-check: all cross-backend checks passed"

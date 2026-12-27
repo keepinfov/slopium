@@ -697,10 +697,10 @@ struct Builder {
     /// exactly as it does for the function itself.
     lifted: Vec<MirFunction>,
     layouts: Vec<MirStruct>,
-    /// Pending owners, grouped by the call that keeps their borrows alive
-    /// (`D-126`). An activation flag belongs to each site: visiting both arms
-    /// while lowering does not mean both owners exist at runtime.
-    temporaries: Vec<BorrowedTemporary>,
+    /// Owners pending a call or construction (`D-126`, `D-194`). Borrowed
+    /// temporaries live through the receiving call; consuming operands live
+    /// until actual transfer. Activation is runtime state, not branch traversal.
+    temporaries: Vec<PendingTemporary>,
     temporary_call_depth: usize,
     /// Shadow owner tags follow reference words through aliases and merges.
     /// They stay in MIR locals and never change the reference ABI.
@@ -714,11 +714,13 @@ struct Builder {
 }
 
 #[derive(Clone)]
-struct BorrowedTemporary {
+struct PendingTemporary {
     value: Value,
     initialized: LocalId,
     call_depth: usize,
-    owner: TemporaryOwner,
+    // Only borrowed temporaries can escape through a reference-valued break.
+    // Consuming operands have no reference provenance.
+    owner: Option<TemporaryOwner>,
 }
 
 /// One open scope: what it owns, and what it deferred (`D-133`).
@@ -884,28 +886,48 @@ impl Builder {
         self.local(ty, None, false)
     }
 
-    /// The one word a construction stores for one of its fields.
-    ///
-    /// A field initializer usually lowers to the value it answers. A `unit`
-    /// initializer answers nothing — almost nothing reads a unit value, which
-    /// is why `expr` hands back `None` for anything whose type is `unit` — but
-    /// a layout counts every field it names: `struct_size` allocates one word
-    /// per field and both backends store field `index` at `index * 8`, so an
-    /// aggregate built without that word was short by one local and tripped
-    /// `SL0700`. The initializer has already run either way, so its side
-    /// effects stand; what the slot wants is a defined zero rather than no
-    /// word at all (`D-162`).
-    fn field_word(&mut self, field: &TExpr) -> LocalId {
-        match self.expr(field) {
-            Some(value) => value.local,
-            None => {
-                let zero = self.temp(Type::Unit);
-                self.emit(Instruction::ConstInt {
-                    dst: zero,
-                    value: 0,
-                });
-                zero
-            }
+    /// Keep a consuming operand owned by its receiving expression until all
+    /// later operands answer. A move during evaluation is not yet a transfer
+    /// into a call or aggregate that might never be reached. The last operand
+    /// needs no guard: nothing else can leave before the receiving operation.
+    fn pending_operand(
+        &mut self,
+        value: Value,
+        later: bool,
+        transfers: &mut Vec<LocalId>,
+    ) -> Value {
+        if !later || !value.owned_temporary || self.is_copy(&value.ty) {
+            return value;
+        }
+        let pending = PendingTemporary {
+            value: Value {
+                local: self.temp(value.ty.clone()),
+                ty: value.ty.clone(),
+                owned_temporary: true,
+            },
+            initialized: self.temp(Type::Bool),
+            call_depth: self.temporary_call_depth,
+            owner: None,
+        };
+        self.emit(Instruction::Assign {
+            dst: pending.value.local,
+            src: value.local,
+        });
+        self.emit(Instruction::ConstBool {
+            dst: pending.initialized,
+            value: true,
+        });
+        transfers.push(pending.initialized);
+        self.temporaries.push(pending.clone());
+        pending.value
+    }
+
+    fn transfer_operands(&mut self, transfers: &[LocalId]) {
+        for initialized in transfers {
+            self.emit(Instruction::ConstBool {
+                dst: *initialized,
+                value: false,
+            });
         }
     }
 
@@ -1096,7 +1118,11 @@ impl Builder {
         let enclosing = std::mem::replace(&mut self.current_span, expr.span);
         let call = matches!(
             expr.kind,
-            TExprKind::Call { .. } | TExprKind::CallValue { .. } | TExprKind::GenericCall { .. }
+            TExprKind::Call { .. }
+                | TExprKind::CallValue { .. }
+                | TExprKind::GenericCall { .. }
+                | TExprKind::StructInit { .. }
+                | TExprKind::EnumInit { .. }
         );
         let temporaries = self.temporaries.len();
         let entry = self.current;
@@ -1119,8 +1145,8 @@ impl Builder {
             // built: that site may be in an arm the program never takes. Insert
             // only after lowering has discovered this call's sites. Nested
             // calls insert at or after this position, so it remains stable.
-            self.initialize_borrowed_temporaries(entry, entry_statement, &pending, expr.span);
-            self.drop_borrowed_temporaries(&pending);
+            self.initialize_pending_temporaries(entry, entry_statement, &pending, expr.span);
+            self.drop_pending_temporaries(&pending);
             self.temporary_call_depth -= 1;
         }
         self.current_span = enclosing;
@@ -1362,7 +1388,7 @@ impl Builder {
             TExprKind::BorrowTemporary { value, owner } => {
                 // Register before evaluating the owner: a `try` in its value
                 // can leave while earlier argument owners are still pending.
-                let pending = (!self.is_copy(&value.ty)).then(|| BorrowedTemporary {
+                let pending = (!self.is_copy(&value.ty)).then(|| PendingTemporary {
                     value: Value {
                         local: self.temp(value.ty.clone()),
                         ty: value.ty.clone(),
@@ -1370,7 +1396,7 @@ impl Builder {
                     },
                     initialized: self.temp(Type::Bool),
                     call_depth: self.temporary_call_depth,
-                    owner: *owner,
+                    owner: Some(*owner),
                 });
                 if let Some(pending) = &pending {
                     self.temporaries.push(pending.clone());
@@ -1382,7 +1408,7 @@ impl Builder {
                     // in aggregates or captured, so an earlier iteration's
                     // borrow cannot survive into this one. Release its owner
                     // before replacing the separate, stable owner slot.
-                    self.drop_borrowed_temporaries(std::slice::from_ref(&pending));
+                    self.drop_pending_temporaries(std::slice::from_ref(&pending));
                     self.emit(Instruction::Assign {
                         dst: pending.value.local,
                         src: inner.local,
@@ -1473,7 +1499,8 @@ impl Builder {
                 let mut lowered = Vec::new();
                 let mut arg_types = Vec::new();
                 let mut cloned_temporaries = Vec::new();
-                for arg in args {
+                let mut transfers = Vec::new();
+                for (index, arg) in args.iter().enumerate() {
                     let value = if callee == "clone" {
                         match &arg.kind {
                             TExprKind::Var(id) => Some(Value {
@@ -1486,7 +1513,17 @@ impl Builder {
                     } else {
                         self.value(arg)
                     };
+                    // An exit already released pending owners. Neither a later
+                    // argument nor an arity-short call exists on that path.
+                    if self.left {
+                        return None;
+                    }
                     if let Some(value) = value {
+                        let value = self.pending_operand(
+                            value,
+                            callee != "clone" && index + 1 < args.len(),
+                            &mut transfers,
+                        );
                         if callee == "clone" && value.owned_temporary {
                             cloned_temporaries.push(value.clone());
                         }
@@ -1494,6 +1531,7 @@ impl Builder {
                         lowered.push(value.local);
                     }
                 }
+                self.transfer_operands(&transfers);
                 let dst = self.temp(expr.ty.clone());
                 let op = match callee.as_str() {
                     "+" => Some(BinaryOp::Add),
@@ -1725,12 +1763,20 @@ impl Builder {
             TExprKind::CallValue { callee, args } => {
                 let mut lowered = Vec::new();
                 let mut arg_types = Vec::new();
-                for arg in args {
-                    if let Some(value) = self.value(arg) {
+                let mut transfers = Vec::new();
+                for (index, arg) in args.iter().enumerate() {
+                    let value = self.value(arg);
+                    if self.left {
+                        return None;
+                    }
+                    if let Some(value) = value {
+                        let value =
+                            self.pending_operand(value, index + 1 < args.len(), &mut transfers);
                         arg_types.push(value.ty);
                         lowered.push(value.local);
                     }
                 }
+                self.transfer_operands(&transfers);
                 // The callee is the block, not the code: word 0 is what to
                 // call, and the block itself goes along as a trailing argument
                 // so the body can reach its captures. A named function has no
@@ -1766,9 +1812,18 @@ impl Builder {
             }
             TExprKind::StructInit { name, fields } => {
                 let mut lowered = Vec::new();
-                for field in fields {
-                    lowered.push(self.field_word(field));
+                let mut transfers = Vec::new();
+                for (index, field) in fields.iter().enumerate() {
+                    let value = self.value(field)?;
+                    if self.left {
+                        return None;
+                    }
+                    lowered.push(
+                        self.pending_operand(value, index + 1 < fields.len(), &mut transfers)
+                            .local,
+                    );
                 }
+                self.transfer_operands(&transfers);
                 let dst = self.temp(expr.ty.clone());
                 self.emit(Instruction::StructNew {
                     dst,
@@ -1788,9 +1843,18 @@ impl Builder {
                 ..
             } => {
                 let mut lowered = Vec::new();
-                for field in fields {
-                    lowered.push(self.field_word(field));
+                let mut transfers = Vec::new();
+                for (index, field) in fields.iter().enumerate() {
+                    let value = self.value(field)?;
+                    if self.left {
+                        return None;
+                    }
+                    lowered.push(
+                        self.pending_operand(value, index + 1 < fields.len(), &mut transfers)
+                            .local,
+                    );
                 }
+                self.transfer_operands(&transfers);
                 let dst = self.temp(expr.ty.clone());
                 // A fieldless enum *is* its tag, so building one is writing a
                 // constant and there is no block (`D-140`).
@@ -2553,11 +2617,14 @@ impl Builder {
         let candidates = self
             .temporaries
             .iter()
-            .filter(|temporary| temporary.call_depth > depth && owners.contains(&temporary.owner))
+            .filter(|temporary| {
+                temporary.call_depth > depth
+                    && temporary.owner.is_some_and(|owner| owners.contains(&owner))
+            })
             .cloned()
             .collect::<Vec<_>>();
         for original in candidates {
-            let promoted = BorrowedTemporary {
+            let promoted = PendingTemporary {
                 value: Value {
                     local: self.temp(original.value.ty.clone()),
                     ty: original.value.ty.clone(),
@@ -2570,7 +2637,7 @@ impl Builder {
             let expected = self.temp(Type::I64);
             self.emit(Instruction::ConstInt {
                 dst: expected,
-                value: i64::from(original.owner.0) + 1,
+                value: i64::from(original.owner.expect("borrowed owner provenance").0) + 1,
             });
             let selected = self.temp(Type::Bool);
             self.emit(Instruction::Binary {
@@ -2598,7 +2665,7 @@ impl Builder {
             // An enclosing argument loop can revisit this transfer site before
             // its receiving call. The preceding iteration's borrow is dead,
             // but its promoted owner still needs releasing before replacement.
-            self.drop_borrowed_temporaries(std::slice::from_ref(&promoted));
+            self.drop_pending_temporaries(std::slice::from_ref(&promoted));
             self.emit(Instruction::Assign {
                 dst: promoted.value.local,
                 src: original.value.local,
@@ -2619,11 +2686,11 @@ impl Builder {
 
     /// Define every pending site's dormant slot and false activation flag at
     /// the point before its receiving call evaluates arguments.
-    fn initialize_borrowed_temporaries(
+    fn initialize_pending_temporaries(
         &mut self,
         block: BlockId,
         position: usize,
-        temporaries: &[BorrowedTemporary],
+        temporaries: &[PendingTemporary],
         span: Span,
     ) {
         // The verifier deliberately does not correlate a flag with its owner.
@@ -2655,7 +2722,7 @@ impl Builder {
     /// These flags describe runtime ownership, not the builder's traversal.
     /// Clear them after a drop so an exit can release a pending call without
     /// making another cleanup edge release the same owner again.
-    fn drop_borrowed_temporaries(&mut self, temporaries: &[BorrowedTemporary]) {
+    fn drop_pending_temporaries(&mut self, temporaries: &[PendingTemporary]) {
         for temporary in temporaries.iter().rev() {
             let drop_block = self.block();
             let next_block = self.block();
@@ -2685,7 +2752,7 @@ impl Builder {
             .filter(|temporary| temporary.call_depth > surviving_depth)
             .cloned()
             .collect::<Vec<_>>();
-        self.drop_borrowed_temporaries(&pending);
+        self.drop_pending_temporaries(&pending);
     }
 
     fn drop_temporary(&mut self, value: Option<Value>) {

@@ -4963,3 +4963,56 @@ stops at a syntax error, so `take` completion continues to offer dependency
 exports while the current file is being typed. Comments and string literals
 offer nothing; keywords and builtins keep their existing details, and the
 existing semantic detail and documentation win whenever they are available.
+
+## D-194 — own a descriptor word, and keep acquisition behind the SDK boundary
+
+Status: approved · 2026-12-27
+
+Recognize the canonical `std:io:OwnedFd` declaration as one sealed, non-`Copy`,
+non-`Clone` descriptor word, not an allocated record or a numeric alias. Its
+empty, nongeneric `struct` declaration supplies a resolvable library name;
+construction and record patterns are forbidden even inside its defining module.
+The declaration must belong to the supplied `std` package. An unrelated type
+named `OwnedFd` remains ordinary. This adds neither syntax nor a user-defined
+`Drop` facility. Narrow `D-084`, `D-133` and `D-148` only for this leaf: an active
+owner closes once at normal cleanup, recursively inside containers and records,
+after existing defers. Moves transfer ownership; borrows do not create it.
+Descriptor zero is valid, including inside borrowed temporaries guarded by
+`D-185`'s initialization flags. A zeroed dormant slot is not an active owner.
+There is no unwinding on panic or process exit, hidden flush, wait or shutdown.
+
+Admit three private canonical `std:io` extern declarations with exact package,
+name, C symbol and signature: `adopt-fd(i64) -> OwnedFd` maps to
+`sl_rt_fd_adopt`, `borrow-fd(&OwnedFd) -> i64` to `sl_rt_fd_number`, and
+`close-fd(OwnedFd) -> i64` to `sl_rt_fd_close`. C sees `int64_t` descriptor words,
+not pointers to owners. Adoption requires a fresh, valid, uniquely owned live
+number; checking a range cannot prove that obligation. The supplied SDK and C
+implementation are trusted, not sandboxed. An ordinary package cannot obtain
+this permission by spelling a symbol or a canonical declaration name. Borrowed
+calls retain their loans throughout argument evaluation and the call. Explicit
+close consumes before entering C on both success and failure, while implicit
+cleanup preserves both error slots through `D-190`'s drop primitive. No retry,
+implicit `dup`, safe public integer adoption, `FnOnce` or descriptor registry is
+introduced; `D-191` forbids an owned capture even in an unused `Fn` body.
+
+Keep these hooks private, including aliases and exported function-value or
+aggregate wrappers. Until a subsequent stable I/O error decision admits public
+acquisition and close, standard-library exports may name the type but may not
+expose function signatures carrying it, directly or through stored fields.
+Ordinary package functions may move or borrow it without a `Clone` bound.
+The existing `Child`, raw-pointer and legacy descriptor interfaces are not
+silently migrated. Only the owner wrapper itself avoids an allocation; this
+says nothing about acquisition, errors or container storage. Validate the SDK
+contract with `SL0453`, refuse record construction and patterns with `SL0300`,
+and retain `SL0200` for unsupported FFI shapes and `SL0452` for missing cloning
+capabilities. Both backends omit clone glue for this leaf and any aggregate
+that stores it, rather than treating an absent clone helper as permission to
+copy. Resource cleanup stays observable under release optimization.
+
+A consuming operand remains owned by its receiving call or aggregate until
+all later operands finish. Reuse initialized-owner flags for earlier arguments,
+fields and elements; clear them only at the actual call/construction transfer.
+An abandoned receiver releases those owners after defers. Constructors form
+nested pending-owner regions too; this does not extend borrowed lifetimes to
+function scope or add cleanup unwinding. The final consuming operand needs no
+extra guard because no later source expression can abandon its receiver.

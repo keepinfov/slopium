@@ -1,0 +1,3 @@
+(take std:io OwnedFd)
+(fn forge () -> OwnedFd (OwnedFd))
+(fn main () -> i64 0)

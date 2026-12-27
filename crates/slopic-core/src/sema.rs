@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 mod clone_capability;
 #[path = "sema_loans.rs"]
 mod loans;
+#[path = "sema_resource.rs"]
+mod resource;
 #[path = "sema_traits.rs"]
 mod traits;
 pub use loans::BorrowOrigin;
@@ -1422,6 +1424,7 @@ impl<'a> Analyzer<'a> {
     }
 
     fn validate_declarations(&mut self, program: &Program, implementations: &[Function]) {
+        self.validate_resource_protocol(program);
         let mut names = HashSet::new();
         for decl in &program.structs {
             self.active_type_params = decl.type_params.iter().cloned().collect();
@@ -1480,7 +1483,9 @@ impl<'a> Analyzer<'a> {
             for param in &declaration.params {
                 self.validate_type(&param.ty, param.span);
                 let ty = self.normalize_type(&param.ty, param.span);
-                if !extern_parameter_is_expressible(&ty) {
+                if !resource::trusted_extern(program, declaration)
+                    && !extern_parameter_is_expressible(&ty)
+                {
                     let mut diagnostic = Diagnostic::error(
                         codes::NAME_OR_TYPE,
                         self.file,
@@ -1499,7 +1504,9 @@ impl<'a> Analyzer<'a> {
             }
             self.validate_type(&declaration.return_type, declaration.span);
             let result = self.normalize_type(&declaration.return_type, declaration.span);
-            if !extern_result_is_expressible(&result) {
+            if !resource::trusted_extern(program, declaration)
+                && !extern_result_is_expressible(&result)
+            {
                 let diagnostic = Diagnostic::error(
                     codes::NAME_OR_TYPE,
                     self.file,
@@ -3755,6 +3762,13 @@ impl<'a> Analyzer<'a> {
                 }
             }
             PatternKind::Struct { path, fields } => {
+                if expected.is_owned_fd() || Type::Named(path.clone()).is_owned_fd() {
+                    self.error_with_code(
+                        codes::OWNERSHIP,
+                        pattern.span,
+                        "`OwnedFd` is sealed and cannot be taken apart as a record",
+                    );
+                }
                 // What the pattern names, and the fields it therefore has. A
                 // plain struct names itself; a monomorphized instance is
                 // written with the base name the declaration used and carries
@@ -4673,6 +4687,13 @@ impl<'a> Analyzer<'a> {
         args: &[Expr],
         expected: Option<&Type>,
     ) -> TExpr {
+        if Type::Named(name.into()).is_owned_fd() {
+            self.error_with_code(
+                codes::OWNERSHIP,
+                expr.span,
+                "`OwnedFd` is sealed; only trusted acquisition creates an owner",
+            );
+        }
         if let Some(info) = self.generic_structs.get(name).cloned() {
             return self.generic_struct_init(expr, name, args, expected, &info);
         }

@@ -577,6 +577,17 @@ int64_t sl_rt_process_close(int64_t descriptor) {
     return 0;
 }
 
+/* Private SDK hooks: the caller proves that adoption transfers one fresh,
+ * valid, uniquely owned descriptor. Neither a range check nor a registry can
+ * establish that obligation for arbitrary C. Borrowing transfers nothing. */
+int64_t sl_rt_fd_adopt(int64_t descriptor) {
+    return descriptor;
+}
+
+int64_t sl_rt_fd_number(int64_t descriptor) {
+    return descriptor;
+}
+
 /* Linux may already have released the number when close reports an error.
  * Retrying could close an unrelated descriptor opened in the meantime. */
 int64_t sl_rt_fd_close(int64_t descriptor) {

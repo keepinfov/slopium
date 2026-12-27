@@ -299,7 +299,34 @@ impl fmt::Display for IntLiteral {
     }
 }
 
+/// The sealed descriptor language item (`D-194`), after package resolution.
+pub const OWNED_FD_TYPE: &str = "std:io:OwnedFd";
+
+/// The exact private descriptor ABI rows. Provenance is checked before MIR;
+/// the verifier also checks this shape rather than widening all named types.
+pub(crate) fn descriptor_ffi(name: &str, symbol: &str, params: &[Type], result: &Type) -> bool {
+    let fd = Type::Named(OWNED_FD_TYPE.into());
+    let (expected_symbol, expected_params, expected_result) = match name {
+        "std:io:adopt-fd" => ("sl_rt_fd_adopt", vec![Type::I64], fd),
+        "std:io:borrow-fd" => (
+            "sl_rt_fd_number",
+            vec![Type::Ref {
+                mutable: false,
+                inner: Box::new(fd),
+            }],
+            Type::I64,
+        ),
+        "std:io:close-fd" => ("sl_rt_fd_close", vec![fd], Type::I64),
+        _ => return false,
+    };
+    symbol == expected_symbol && params == expected_params && result == &expected_result
+}
+
 impl Type {
+    pub fn is_owned_fd(&self) -> bool {
+        matches!(self, Type::Named(name) if name == OWNED_FD_TYPE)
+    }
+
     pub fn is_copy(&self) -> bool {
         matches!(
             self,
