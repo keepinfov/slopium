@@ -4190,6 +4190,9 @@ mod tests {
         assert_eq!(
             exports,
             [
+                "Error",
+                "ErrorKind",
+                "Operation",
                 "OwnedFd",
                 "print",
                 "print-bool",
@@ -4205,6 +4208,38 @@ mod tests {
         );
         assert!(exports.iter().all(|label| !label.contains(':')));
         assert!(!exports.iter().any(|label| label == "fn" || label == "let"));
+
+        let (_, byte_exports) = complete_marked(
+            &mut server,
+            &uri,
+            6,
+            "(take std:bytes <|>)\n(fn main () -> i32 0)\n",
+        );
+        assert_eq!(
+            labels(&byte_exports),
+            [
+                "Buffer",
+                "append-byte",
+                "append-string",
+                "byte-at",
+                "capacity",
+                "clear",
+                "limit",
+                "max-size",
+                "new",
+                "reserve",
+                "size",
+                "to-string",
+                "truncate",
+            ]
+        );
+        let (_, core_errors) = complete_marked(
+            &mut server,
+            &uri,
+            7,
+            "(take core:io <|>)\n(fn main () -> i32 0)\n",
+        );
+        assert_eq!(labels(&core_errors), ["Error", "ErrorKind", "Operation"]);
         fs::remove_dir_all(root).unwrap();
     }
 

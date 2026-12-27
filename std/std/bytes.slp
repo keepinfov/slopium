@@ -1,0 +1,8 @@
+; Hosted packages share the canonical core byte owner and its checked API.
+(export (core:bytes:Buffer :as Buffer) (core:bytes:new :as new)
+  (core:bytes:max-size :as max-size) (core:bytes:size :as size)
+  (core:bytes:capacity :as capacity) (core:bytes:limit :as limit)
+  (core:bytes:clear :as clear) (core:bytes:truncate :as truncate)
+  (core:bytes:reserve :as reserve) (core:bytes:append-byte :as append-byte)
+  (core:bytes:append-string :as append-string) (core:bytes:byte-at :as byte-at)
+  (core:bytes:to-string :as to-string))

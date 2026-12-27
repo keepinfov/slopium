@@ -1,0 +1,247 @@
+(take std:bytes Buffer new max-size size capacity limit clear truncate reserve
+  append-byte append-string byte-at to-string)
+(take core:bytes (size :as core-size))
+(take std:io Error Operation ErrorKind println)
+(take core:io (Error :as CoreError))
+(take std:result Result)
+(take std:string equals substring)
+(take std:panic assert panic)
+
+(fn make ((bound i64)) -> Buffer
+  (match (new bound)
+    ((Result:Ok buffer) buffer)
+    ((Result:Err _)
+      (panic &"unexpected buffer construction failure")
+      (Buffer :words (list) :used 0 :limit 0|)
+
+(fn accepted ((answer (Result unit Error))) -> bool
+  (match answer
+    ((Result:Ok _) true)
+    ((Result:Err _) false)))
+
+(fn rejected ((answer (Result unit Error)) (expected ErrorKind)) -> bool
+  (match answer
+    ((Result:Ok _) false)
+    ((Result:Err error)
+      (match error
+        ((Error :operation operation :kind kind :raw-code raw :completed completed)
+          (and (= operation (Operation:Buffer))
+               (= kind expected)
+               (= raw 0)
+               (= completed 0|)
+
+(fn invalid-limit ((bound i64)) -> bool
+  (match (new bound)
+    ((Result:Ok _) false)
+    ((Result:Err error)
+      (match error
+        ((Error :operation operation :kind kind :raw-code raw :completed completed)
+          (and (= operation (Operation:Buffer))
+               (= kind (ErrorKind:InvalidInput))
+               (= raw 0)
+               (= completed 0|)
+
+(fn empty-and-limits () -> bool
+  (let mut empty (make 0))
+  (let large (make (max-size)))
+  (and (= (size &empty) 0)
+       (= (core-size &empty) 0)
+       (= (capacity &empty) 0)
+       (= (limit &empty) 0)
+       (= (limit &large) 9223372036854775800)
+       (= (capacity &large) 0)
+       (accepted (append-string &mut empty &""))
+       (accepted (reserve &mut empty 0))
+       (accepted (truncate &mut empty 0))
+       (rejected (append-byte &mut empty 0) (ErrorKind:ResourceLimit))
+       (invalid-limit -1)
+       (invalid-limit -9223372036854775808)
+       (invalid-limit 9223372036854775801)
+       (invalid-limit 9223372036854775807)
+       (equals &(to-string &empty) &"")))
+
+(fn every-byte () -> bool
+  (let mut buffer (make 256))
+  (let mut good true)
+  (let mut index 0)
+  (while (< index 256)
+    (set good (and good (accepted (append-byte &mut buffer (as u8 index)))))
+    (set index (+ index 1)))
+  (let text (to-string &buffer))
+  (let mut bulk (make 256))
+  (set good
+    (and good
+         (accepted (append-string &mut bulk &text))
+         (equals &(to-string &bulk) &text)))
+  (set index 0)
+  (while (< index 256)
+    (set good
+      (and good
+           (= (byte-at &buffer index) index)
+           (= (core:string:byte-at &text index) index)))
+    (set index (+ index 1)))
+  (and good
+       (= (size &buffer) 256)
+       (= (capacity &buffer) 256)
+       (rejected (append-byte &mut buffer 0) (ErrorKind:ResourceLimit|)
+
+(fn mixed-offsets () -> bool
+  (let piece "\0\x80\xffé0123456789abcdefgh")
+  (let mut good true)
+  (let mut offset 0)
+  (while (< offset 8)
+    (let mut width 0)
+    (while (<= width (len &piece))
+      (let mut buffer (make 64))
+      (let mut index 0)
+      (while (< index offset)
+        (set good (and good (accepted (append-byte &mut buffer 255))))
+        (set index (+ index 1)))
+      (let part (substring &piece 0 width))
+      (set good (and good (accepted (append-string &mut buffer &part))))
+      (set index 0)
+      (while (< index offset)
+        (set good (and good (= (byte-at &buffer index) 255)))
+        (set index (+ index 1)))
+      (set index 0)
+      (while (< index width)
+        (set good
+          (and good
+            (= (byte-at &buffer (+ offset index)) (core:string:byte-at &part index))))
+        (set index (+ index 1)))
+      (set good (and good (= (size &buffer) (+ offset width))))
+      (let snapshot (to-string &buffer))
+      (set good (and good (= (len &snapshot) (+ offset width))))
+      (set width (+ width 1)))
+    (set offset (+ offset 1)))
+  good)
+
+(fn reuse-and-clone () -> bool
+  (let mut buffer (make 65))
+  (let mut good (accepted (reserve &mut buffer 65)))
+  (set good (and good (= (size &buffer) 0) (= (capacity &buffer) 65)))
+  (set good (and good (accepted (append-string &mut buffer &"abcdefghABCDEFGH\xff"))))
+  (let mut copied (clone buffer))
+  (let before (to-string &buffer))
+  (set good
+    (and good
+         (accepted (reserve &mut buffer 0))
+         (= (size &buffer) 17)
+         (= (capacity &buffer) 65)))
+  (clear &mut buffer)
+  (set good (and good (= (size &buffer) 0) (= (capacity &buffer) 65)))
+  (set good (and good (accepted (append-string &mut buffer &"\0\x80x"))))
+  (set good (and good (accepted (append-byte &mut copied 0))))
+  (set good
+    (and good
+         (equals &(to-string &buffer) &"\0\x80x")
+         (equals &before &"abcdefghABCDEFGH\xff")
+         (equals &(to-string &copied) &"abcdefghABCDEFGH\xff\0")))
+  (set good (and good (accepted (truncate &mut copied 3))))
+  (set good (and good (accepted (append-string &mut copied &"\0\xff"))))
+  (and good (equals &(to-string &copied) &"abc\0\xff") (= (capacity &copied) 65)))
+
+(fn rejected-inputs () -> bool
+  (let mut buffer (make 9))
+  (let mut good (accepted (append-string &mut buffer &"abcdefgh")))
+  (let old-capacity (capacity &buffer))
+  (set good
+    (and good
+         (rejected (reserve &mut buffer -9223372036854775808) (ErrorKind:InvalidInput))
+         (rejected (reserve &mut buffer 9223372036854775807) (ErrorKind:ResourceLimit))
+         (rejected (truncate &mut buffer -1) (ErrorKind:InvalidInput))
+         (rejected (truncate &mut buffer 9) (ErrorKind:InvalidInput))
+         (rejected (truncate &mut buffer 9223372036854775807) (ErrorKind:InvalidInput))
+         (rejected (append-string &mut buffer &"xy") (ErrorKind:ResourceLimit))
+         (= (size &buffer) 8)
+         (= (capacity &buffer) old-capacity)
+         (equals &(to-string &buffer) &"abcdefgh")))
+  (set good (and good (accepted (append-byte &mut buffer 255))))
+  (and good
+       (= (capacity &buffer) 9)
+       (rejected (append-byte &mut buffer 0) (ErrorKind:ResourceLimit))
+       (equals &(to-string &buffer) &"abcdefgh\xff")))
+
+(fn repeated-growth () -> bool
+  (let mut buffer (make 4097))
+  (let mut good true)
+  (let mut round 0)
+  (while (< round 3)
+    (clear &mut buffer)
+    (let mut index 0)
+    (while (< index 4097)
+      (set good (and good (accepted (append-byte &mut buffer (as u8 index)))))
+      (set index (+ index 1)))
+    (let text (to-string &buffer))
+    (set index 0)
+    (while (< index 4097)
+      (set good (and good (= (core:string:byte-at &text index) (bit-and index 255))))
+      (set index (+ index 1)))
+    (set good (and good (= (size &buffer) 4097) (= (capacity &buffer) 4097)))
+    (set round (+ round 1)))
+  good)
+
+(fn core-error-code ((error &CoreError)) -> i64
+  (match error
+    ((CoreError :operation _ :kind _ :raw-code code :completed _) (clone code|)
+
+(fn error-data () -> bool
+  (let original
+    (Error :operation (Operation:Write)
+           :kind (ErrorKind:Interrupted)
+           :raw-code 4
+           :completed 9223372036854775807))
+  (let copied (clone original))
+  (let wrapped (Result:Err copied) : (Result i64 Error))
+  (and (= (core-error-code &original) 4)
+    (match wrapped
+      ((Result:Ok _) false)
+      ((Result:Err error)
+        (match error
+          ((Error :operation operation :kind kind :raw-code code :completed completed)
+            (and (= operation (Operation:Write))
+                 (= kind (ErrorKind:Interrupted))
+                 (= code 4)
+                 (= completed 9223372036854775807|)
+
+(fn malformed-metadata-cleanup () -> bool
+  (let original (Buffer :words (list (as u64 255)) :used 9223372036854775807 :limit -1))
+  (let copied (clone original))
+  (match &copied
+    ((Buffer :words words :used used :limit bound)
+      (and (= (len words) 1)
+           (= (get words 0) (as u64 255))
+           (= (clone used) 9223372036854775807)
+           (= (clone bound) -1|)
+
+(test "structural clone and cleanup do not trust logical metadata"
+  (malformed-metadata-cleanup))
+
+(test "empty buffers and representable limits"
+  (empty-and-limits))
+
+(test "every byte round-trips"
+  (every-byte))
+
+(test "string appends cross every tail offset"
+  (mixed-offsets))
+
+(test "clear truncate clone and snapshots keep independent contents"
+  (reuse-and-clone))
+
+(test "recoverable errors preserve contents and capacity"
+  (rejected-inputs))
+
+(test "repeated growth and reuse"
+  (repeated-growth))
+
+(test "structured errors preserve raw code and completed bytes"
+  (error-data))
+
+(fn main () -> i32
+  (assert
+    (and (empty-and-limits) (every-byte) (mixed-offsets) (reuse-and-clone)
+      (rejected-inputs) (repeated-growth) (error-data) (malformed-metadata-cleanup))
+    &"byte buffer contract")
+  (println &"byte buffers ok")
+  0)

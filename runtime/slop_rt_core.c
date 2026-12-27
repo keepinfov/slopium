@@ -301,6 +301,27 @@ uint64_t sl_rt_builder_pack_words(uint64_t *words, int64_t count,
     return tail;
 }
 
+/* An exclusive, initialized payload loan, never a List header. Capacity may
+ * exceed logical length after clear; replacing each byte hides stale contents
+ * and preserves bytes outside the appended range (`D-195`). */
+void sl_rt_bytes_pack_words(uint64_t *words, int64_t count, int64_t used,
+                            const char *text, int64_t length) {
+    if (count < 0 || used < 0 || length < 0 || used > INT64_MAX - length)
+        RT_FAIL("byte buffer append bounds");
+    int64_t needed = used + length;
+    int64_t required = needed / 8 + (needed % 8 != 0);
+    if (count < required || (uint64_t)count > SIZE_MAX / sizeof(uint64_t) ||
+        (count && !words) || (length && !text))
+        RT_FAIL("byte buffer append bounds");
+    uint64_t position = (uint64_t)used;
+    for (int64_t i = 0; i < length; ++i, ++position) {
+        uint64_t shift = (position & 7) * 8;
+        uint64_t mask = UINT64_C(255) << shift;
+        words[position / 8] = (words[position / 8] & ~mask) |
+            ((uint64_t)(unsigned char)text[i] << shift);
+    }
+}
+
 uint64_t sl_rt_list_len(const SlList *list) {
     return list->len;
 }

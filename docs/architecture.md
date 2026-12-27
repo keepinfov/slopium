@@ -864,7 +864,7 @@ Cranelift, VM, or interpreter is involved.
 
 ## Compact builder storage
 
-`D-167` packs only `core:builder:Builder`: complete numeric words live in an
+`D-167` defines `core:builder:Builder`: complete numeric words live in an
 ordinary `List u64`, zero to seven remaining low-byte-first bytes in a scalar
 `tail`, and logical byte length in `used: i64`. Ordinary collection widths,
 headers, generic glue and the compiler's ownership rules are unchanged. The
@@ -940,3 +940,32 @@ verified store checkouts; source text accompanies every navigation URI. The
 compiler still receives explicit roots only. Saved-file fallback delegates project
 selection and offline resolution to manager `check --read-only`, and filters
 structured diagnostics by source file before mapping byte offsets into the buffer.
+
+
+## Bounded reusable byte storage
+
+`D-195` adds a library-owned `core:bytes:Buffer`, canonically re-exported by
+`std:bytes`, without compiler layout changes. Its ordinary `List u64` length
+counts initialized backing words, not visible bytes. Separate used/limit fields
+are checked before each public operation: `0 <= used <= limit <= max-size`,
+`ceil(used/8) <= words.len <= ceil(limit/8)`. Quotient/remainder rounding and the
+aligned signed maximum keep both word planning and capacity multiplication safe.
+The initialized public capacity is clamped to the limit, not the allocator's
+hidden geometric reserve.
+
+Clear/truncate retain initialized words; indexed reads still check logical
+length. Recoverable preflight errors occur before mutation or growth. Piece
+append lends only initialized exclusive payload to `sl_rt_bytes_pack_words` and
+publishes length afterward; the helper replaces numeric bytes while preserving
+prefix/spare data, never resizes the header or retains a pointer. Immutable
+snapshots mask stale tail bits and copy through the existing allocated Slice
+and String ABI. Normal structural Clone/drop handle retained storage and do not
+trust logical metadata to decide which memory to free. No new ownership rule,
+MIR primitive, aggregate loan view or generic narrow collection follows.
+
+`core:io` owns portable fieldless operation/category tags and a four-field Error
+record, canonically exported by `std:io`. Buffer failures are local (raw code
+zero, completed count zero); later hosted operations must snapshot raw OS cause
+and cumulative progress before allocation or cleanup. Records and Result keep
+normal heap costs. `D-194`'s private descriptor hook/export guard remains unchanged;
+this stage adds no syscall mapping, retry/deadline loop or public FD acquisition.

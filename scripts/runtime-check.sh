@@ -144,6 +144,9 @@ for failure in negative-count negative-length short-tail; do
 done
 echo "runtime-check: builder copy bounds and byte widening under ASan ... ok"
 "$workspace_dir/scripts/builder-pack-check.sh"
+"$workspace_dir/scripts/bytes-pack-check.sh"
+"$workspace_dir/scripts/bytes-cost-check.sh"
+"$workspace_dir/scripts/bytes-buffer-check.sh"
 "$workspace_dir/scripts/builder-finalize-check.sh"
 "$workspace_dir/scripts/fd-close-check.sh"
 "$workspace_dir/scripts/owned-fd-check.sh"

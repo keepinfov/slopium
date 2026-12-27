@@ -48,6 +48,37 @@ provenance, construction/patterns, Clone/captures, C boundaries and active
 loans. Separate malformed-MIR controls reject resource clone, construction
 and heap free without relying on the source checker.
 
+## Byte-buffer foundation gate
+
+`tests/projects/pass/byte-buffer` exercises binary round-trips, every append tail
+alignment, growth/reuse, capacity/limit separation, independent clone/snapshots,
+recoverable errors without mutation and canonical core/std error identities.
+The compiler API regression runs both profiles and checks both target objects;
+malformed constructible metadata and logical bounds are deliberate runtime
+failures. The project fixture is required by the cross gate and runs under the
+runtime memory checks. `scripts/bytes-buffer-check.sh` checks both main and all
+eight harness cases in dev/release, under host ASan/UBSan and Valgrind and through
+AArch64/QEMU; missing tools fail strict mode. The core gate links byte storage
+and error data without libc or a fifth freestanding hook.
+
+`scripts/bytes-pack-check.sh` independently checks the borrowed runtime helper
+against nonzero prefix/spare bytes and guards, all byte values, empty operations,
+word boundaries and nine invalid ABI shapes. It executes host O0/O2, ASan/UBSan,
+Valgrind and AArch64/QEMU rows; strict mode refuses missing tools. These are
+correctness/memory checks, not throughput or zero-copy claims.
+
+`scripts/bytes-cost-check.sh` measures ten paths through the real public API,
+including Result wrappers, clone of retained storage, snapshots, empty
+construction and recoverable errors. Its independent allocator ledger checks
+balance; native dev/release, memory tools and AArch64 must agree on counters. A
+controlled extra allocation must fail the cost assertion. Setup is reported
+separately, and a warmed backing buffer does not erase wrapper allocations.
+The measured per-call costs (allocation count/requested bytes) are append1/16,
+clear0/0, snapshot3/4145, limit-error2/48, reserve-noop1/16, truncate1/16,
+clone10/8232, new-empty3/88 and invalid-new2/48 for the 4096-byte retained owner.
+Cold setup costs 13 allocations; requested bytes are summed requests, not RSS.
+The separate `bench/byte-storage` study retains its baseline and interpretation.
+
 ## Container consumer gate
 
 `scripts/container-check.sh` stages only tracked `registry/` and `consumer/`

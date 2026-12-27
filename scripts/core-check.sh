@@ -56,6 +56,10 @@ allowed_undefined="sl_rt_abort sl_rt_alloc sl_rt_free sl_rt_panic"
 # itself (`D-097`, `D-098`).
 cat > "$work/program.slp" <<'SLP'
 (take core:option Option)
+(take core:bytes (new :as bytes-new) append-string append-byte to-string clear
+  reserve capacity (size :as bytes-size))
+(take core:result Result)
+(take core:io Error ErrorKind Operation)
 (take core:clone Clone)
 (take core:string from-i64 to-i64 from-u64 to-u64 hash equals
   hex-from-u64 hex-prefixed-from-u64 concat)
@@ -163,6 +167,30 @@ cat > "$work/program.slp" <<'SLP'
       (as i64 (volatile-read cell))
       0)))
 
+(fn byte-buffer-answer () -> i64
+  (match (bytes-new 17)
+    ((Result:Err _) 0)
+    ((Result:Ok buffer)
+      (let mut storage buffer)
+      (let reservation (reserve &mut storage 17))
+      (let filled (append-string &mut storage &"abcdefgh\0\xff"))
+      (let snapshot (to-string &storage))
+      (clear &mut storage)
+      (let one (append-byte &mut storage 128))
+      (let invalid (reserve &mut storage 18))
+      (let invalid-kind
+        (match invalid
+          ((Result:Ok _) false)
+          ((Result:Err error)
+            (match error
+              ((Error :operation operation :kind kind :raw-code code :completed count)
+                (and (= operation (Operation:Buffer)) (= kind (ErrorKind:ResourceLimit))
+                     (= code 0) (= count 0)))))))
+      (if (and (core:result:is-ok &reservation) (core:result:is-ok &filled)
+               (core:result:is-ok &one) invalid-kind (= (bytes-size &storage) 1)
+               (= (capacity &storage) 17) (equals &snapshot &"abcdefgh\0\xff")
+               (equals &(to-string &storage) &"\x80")) 42 0))))
+
 (fn twice ((value i64)) -> i64 (* value 2))
 (fn digit ((total i64) (value i64)) -> i64 (+ (* total 10) value))
 
@@ -206,7 +234,8 @@ cat > "$work/program.slp" <<'SLP'
                   ((Option:Some held)
                     (if (and (= held 2) (= (narrow-answer) 42) (= (pointer-answer) 42)
                         (= (builder-answer) 42) (= (packed-builder-answer) 42)
-                        (= (list-answer) 42) (= (display-answer) 42) (= (clone-answer) 42))
+                        (= (list-answer) 42) (= (display-answer) 42) (= (clone-answer) 42)
+                        (= (byte-buffer-answer) 42))
                       (do
                         ; And unsigned text, which is the one thing `D-107`
                         ; added to the library.
