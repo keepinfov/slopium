@@ -17,6 +17,7 @@ SlString *sl_rt_read_line(void);
 void sl_rt_string_drop(SlString *string);
 
 static int close_calls;
+static int real_close_calls;
 static int close_error;
 static int reuse_from = -1;
 static int closed_descriptor = -1;
@@ -24,6 +25,13 @@ static int closed_descriptor = -1;
 int sl_test_close(int descriptor) {
     close_calls++;
     closed_descriptor = descriptor;
+    /* EBADF exercises error capture without an intentional bad close that
+     * descriptor-tracking tools correctly diagnose as a test bug. */
+    if (close_error == EBADF) {
+        errno = EBADF;
+        return -1;
+    }
+    real_close_calls++;
     int result = close(descriptor);
     if (result == 0 && close_error != 0) {
         if (reuse_from >= 0) {
@@ -37,6 +45,7 @@ int sl_test_close(int descriptor) {
 
 static void reset_close(void) {
     close_calls = 0;
+    real_close_calls = 0;
     close_error = 0;
     reuse_from = -1;
     closed_descriptor = -1;
@@ -71,9 +80,13 @@ static void explicit_success_and_bad_fd(void) {
     assert(close_calls == 1 && closed_descriptor == channel[0]);
     assert_closed(channel[0]);
     reset_close();
+    close_error = EBADF;
+    errno = E2BIG;
     assert(sl_rt_fd_close(channel[0]) == -1);
     assert(sl_rt_last_error() == EBADF);
-    assert(close_calls == 1);
+    assert(close_calls == 1 && closed_descriptor == channel[0]);
+    assert(real_close_calls == 0);
+    assert_closed(channel[0]);
     assert(close(channel[1]) == 0);
 }
 

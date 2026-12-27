@@ -16,7 +16,11 @@ hosted runtime, with only its test object's `close` symbol redirected to
 its number before reporting `EINTR` or `EIO`; a retry must not close that new
 descriptor. Other cases check close success, `EBADF`, integer-width guards and
 preservation of the runtime error slot and `errno` through fallback cleanup.
-These are raw ABI checks, not proof of an owned Slopium resource type.
+`EBADF` is injected before a syscall on the already closed number: an actual
+second close would be an intentional error to descriptor-tracking tools, rather
+than an error in the runtime. Closure is still verified with `fcntl`, and the
+`EINTR`/`EIO` cases still release and reuse real descriptor numbers. These are
+raw ABI checks, not proof of an owned Slopium resource type.
 
 The same probe runs unoptimized and optimized, under ASan/UBSan and Valgrind,
 and through the GNU AArch64 compiler/QEMU when available. Strict mode refuses
