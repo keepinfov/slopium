@@ -9,6 +9,7 @@
  * two copies of it agreeing. */
 
 #include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -574,4 +575,29 @@ int64_t sl_rt_process_close(int64_t descriptor) {
         return -1;
     }
     return 0;
+}
+
+/* Linux may already have released the number when close reports an error.
+ * Retrying could close an unrelated descriptor opened in the meantime. */
+int64_t sl_rt_fd_close(int64_t descriptor) {
+    sl_last_error = 0;
+    if (descriptor < 0 || descriptor > INT_MAX) {
+        sl_last_error = EBADF;
+        return -1;
+    }
+    if (close((int)descriptor) != 0) {
+        sl_last_error = errno;
+        return -1;
+    }
+    return 0;
+}
+
+/* A temporary may die before the caller reads a preceding failure's slot.
+ * Cleanup must not replace that failure with the result of its own close. */
+void sl_rt_fd_drop(int64_t descriptor) {
+    int previous_errno = errno;
+    int64_t previous_error = sl_last_error;
+    (void)sl_rt_fd_close(descriptor);
+    sl_last_error = previous_error;
+    errno = previous_errno;
 }
