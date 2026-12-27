@@ -1,0 +1,2 @@
+; The same structural capability through the hosted dependency.
+(export (core:clone:Clone :as Clone))

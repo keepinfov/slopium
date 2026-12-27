@@ -1,9 +1,10 @@
 ; Reading through a borrow. `match` looks through a shared borrow and binds
 ; every payload as a borrow of itself (`D-099`), and `clone` reads one out for
-; any type at all, scalars included (`D-100`). Together they are the
+; clonable referents, scalars included (`D-100`, `D-191`). Together they are the
 ; dereference the language had been missing, and neither adds a form.
 
 (take std:io println println-i64)
+(take std:clone Clone)
 (take std:string concat equals from-i64)
 (take std:option Option is-some is-none unwrap-or)
 (take std:result Result is-ok is-err)
@@ -19,11 +20,11 @@
 ; borrowed element, instantiated once at a scalar and once at a `String`. Asking
 ; the *generic* `T` whether a clone had anything to do answered no, and the
 ; scalar instance returned a pointer.
-(fn first-of (T) ((items &(List T))) -> T
+(fn first-of ((T : Clone)) ((items &(List T))) -> T
   (clone (get-ref items 0)))
 
 ; A borrow is what a payload binds to, so this reads a `(& T)` and not a `T`.
-(fn payload-or (T) ((value &(Option T)) (fallback T)) -> T
+(fn payload-or ((T : Clone)) ((value &(Option T)) (fallback T)) -> T
   (match value
     ((Option:Some inner) (clone inner))
     ((Option:None) fallback)))

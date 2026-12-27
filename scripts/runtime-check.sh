@@ -145,6 +145,7 @@ done
 echo "runtime-check: builder copy bounds and byte widening under ASan ... ok"
 "$workspace_dir/scripts/builder-pack-check.sh"
 "$workspace_dir/scripts/builder-finalize-check.sh"
+"$workspace_dir/scripts/fd-close-check.sh"
 
 # The C an `extern` reaches. Under ASan this is where a borrow handed across
 # the boundary is checked for real: the pointer must be live, and a `String`'s
@@ -684,9 +685,10 @@ fi
 # generic unit list ownership in both profiles under the real memory tools.
 # List traversal additionally moves nested/string/captured owners in order.
 # Conditional temporaries cover selected owners and abandoned receiving calls.
-for fixture in generic-try unit-value-slots linear-list static-traits conditional-temporaries display literal-format call-argument-loans; do
+# Clone capability exercises core-owned generic helpers and cloned Fn environments.
+for fixture in generic-try unit-value-slots linear-list static-traits clone-capability conditional-temporaries display literal-format call-argument-loans; do
   modules=()
-  [[ "$fixture" != static-traits && "$fixture" != literal-format && "$fixture" != display && "$fixture" != call-argument-loans ]] || modules=(
+  [[ "$fixture" != clone-capability && "$fixture" != static-traits && "$fixture" != literal-format && "$fixture" != display && "$fixture" != call-argument-loans ]] || modules=(
     --source-root "$workspace_dir/tests/projects/pass/$fixture/src"
     --toolchain-dependency std)
   for profile in dev release; do

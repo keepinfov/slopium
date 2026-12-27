@@ -198,6 +198,8 @@ compiler="$workspace_dir/target/debug/slopic"
   fail "the Display fixture is missing"
 [[ -f "$projects_dir/pass/static-traits/src/main.slp" ]] ||
   fail "the static trait fixture is missing"
+[[ -f "$projects_dir/pass/clone-capability/src/main.slp" ]] ||
+  fail "the structural Clone fixture is missing"
 [[ -f "$projects_dir/pass/generic-try/src/main.slp" ]] ||
   fail 'generic try regression fixture is missing'
 [[ -f "$projects_dir/pass/unit-value-slots/src/main.slp" ]] ||
@@ -251,6 +253,8 @@ for profile in dev release; do
         fail "Display must compile in $profile"
       [[ "$name" != static-traits ]] ||
         fail "static traits must compile in $profile"
+      [[ "$name" != clone-capability ]] ||
+        fail "structural Clone must compile in $profile"
       [[ "$name" != unit-value-slots ]] ||
         fail "unit value slots must compile in $profile"
       [[ "$name" != linear-list ]] ||

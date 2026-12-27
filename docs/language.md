@@ -516,7 +516,9 @@ is inferred, for example
 `(let reader Value:value : (Fn ((& i64)) i64))`. Without an argument or expected
 function type to determine that receiver, the compiler refuses the ambiguity.
 Calls still spell their borrows explicitly; traits add no automatic borrowing,
-conversion or resource duplication and do not change structural `clone` or `=`.
+conversion or resource duplication. Ordinary traits do not change structural
+`clone` or `=`; the canonical `Clone` capability below has compiler-proved
+structural meaning.
 
 This first scope supports concrete receivers, including ground generic
 applications such as `(Box i64)`. It does not yet support generic implementation
@@ -525,6 +527,45 @@ types, overlapping implementations or `dyn`. `trait` and `impl` have no
 annotation slot yet; an implementation method accepts `inline`, while target
 selection belongs to its module. Formatting protocols and generic printing are
 separate library additions, not builtins introduced by this mechanism.
+
+### Structural Clone
+
+`core:clone` exports `Clone`; `std:clone` re-exports the same capability
+(`D-191`). Generic cloning requires a written bound, not a conveniently clonable
+concrete caller:
+
+```lisp
+(take std:clone Clone)
+
+(fn duplicate ((T : Clone)) ((value &T)) -> T
+  (clone value))
+
+(fn copied ((T : Clone)) ((value &T)) -> T
+  (Clone:clone value))
+```
+
+Both forms copy the referent and leave its owner intact. A method value such as
+`(let copier Clone:clone : (Fn ((& String)) String))` uses the same structural
+operation. Calls still spell their borrows explicitly. An unbounded `(T)` body
+that clones `T` is refused as `SL0452`, even if unused. A user `impl Clone` is
+also refused; an unrelated trait with that name supplies no structural proof.
+Concrete builtin `clone` and borrowed scalar reads work without a new import.
+
+Structures and enums require evidence only for their stored fields. For example,
+a `(Tag T)` storing just an integer can be cloned without `T : Clone`; a `(Box T)`
+storing `T` cannot. Lists and arrays require `Clone` for their element type.
+Recursive nominal requirements are solved without unfolding their instances
+forever. This is eligibility to clone, not an implicit clone or a promise that
+cloning is allocation-free.
+
+Every `Fn` environment must remain clonable. Capturing a generic owned `T`
+therefore requires `T : Clone` at the capture site even when the lambda never
+clones it. A function's parameter and result types are not captures: storing a
+`(Fn (T) T)` does not itself require `T : Clone`. Borrowed captures remain
+forbidden. Slices clone descriptors, not elements; pointers copy addresses.
+Their referent types gain no `Clone` requirement, but no borrow-escape or storage
+rule is relaxed. References themselves do not satisfy an owned generic `Clone`
+bound: the builtin reads through one borrow rather than returning that borrow.
 
 Scalar types are `unit`, `bool`, `f64`, and the eight integers `i8`, `i16`,
 `i32`, `i64`, `u8`, `u16`, `u32` and `u64` (`D-107`). Other built-in types are
@@ -761,6 +802,9 @@ the result type, the body — is the same.
 `offset` is gone, exactly as if it had been passed to a function. Nothing is
 inferred: a name the body uses and the capture list does not name is an error
 that says so. To keep a copy, `clone` it first.
+Each owned capture must support structural `Clone`; generic captures need a
+written bound, as described above. This preserves clonability of every `Fn`
+without constraining the argument or result types in its signature.
 
 Inside the body a capture keeps its own name and its own type, so the body reads
 as it would have read in place. What it may not do is give a capture away: the

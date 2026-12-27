@@ -1,0 +1,4 @@
+clone-library-user-impl.slp:2:1: error[SL0452]: structural `Clone` implementations are supplied by the compiler
+  |
+ 2 | (impl Clone String
+  | ^^^^^^^^^^^^^^^^^^

@@ -7,6 +7,8 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 
+#[path = "sema_clone.rs"]
+mod clone_capability;
 #[path = "sema_loans.rs"]
 mod loans;
 #[path = "sema_traits.rs"]
@@ -744,6 +746,8 @@ struct Analyzer<'a> {
     active_type_params: HashSet<String>,
     active_bounds: HashSet<(String, String)>,
     trait_names: HashSet<String>,
+    clone_protocol: bool,
+    clone_requirements: HashMap<String, clone_capability::CloneRequirement>,
     trait_impls: HashMap<(String, Type), Span>,
     trait_dispatch: HashMap<(String, Type), String>,
     /// How many argument lists are being typed around the expression in hand.
@@ -988,6 +992,8 @@ impl<'a> Analyzer<'a> {
                 .iter()
                 .map(|item| item.name.clone())
                 .collect(),
+            clone_protocol: false,
+            clone_requirements: clone_capability::requirements(program),
             trait_impls: HashMap::new(),
             trait_dispatch: HashMap::new(),
             argument_depth: 0,
@@ -2410,7 +2416,7 @@ impl<'a> Analyzer<'a> {
             expr,
             ty,
             TExprKind::FnRef {
-                name: name.to_owned(),
+                name: self.clone_target(name).to_owned(),
                 type_args,
             },
         )
@@ -4170,6 +4176,9 @@ impl<'a> Analyzer<'a> {
                     ),
                 );
             }
+            if !contains_borrowed_type(&value.ty) {
+                self.require_clone(&value.ty, capture.span, "a clonable Fn capture");
+            }
             taken.push((capture, from, value.ty));
         }
 
@@ -4535,7 +4544,7 @@ impl<'a> Analyzer<'a> {
             expr,
             result,
             TExprKind::GenericCall {
-                callee: callee.to_owned(),
+                callee: self.clone_target(callee).to_owned(),
                 type_args,
                 args: typed_args,
             },
@@ -4646,6 +4655,7 @@ impl<'a> Analyzer<'a> {
                 .with_help("a scalar is copied by using it; drop the `clone`"),
             );
         }
+        self.require_clone(&result, args[0].span, "`clone`");
         self.typed(
             expr,
             result,

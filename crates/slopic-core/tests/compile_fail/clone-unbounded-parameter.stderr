@@ -1,0 +1,5 @@
+clone-unbounded-parameter.slp:2:10: error[SL0452]: `clone` requires structural `Clone` for `T`
+  |
+ 2 |   (clone value))
+  |          ^^^^^
+  = help: import `core:clone:Clone` (or its std reexport) and declare the required `(T : Clone)` bounds; concrete callers cannot provide an undeclared capability
