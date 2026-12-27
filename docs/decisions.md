@@ -193,6 +193,8 @@ of what was believed at the time is the part worth keeping.
 
 - [D-190 — descriptor cleanup closes once, and preserves the original error](#d-190--descriptor-cleanup-closes-once-and-preserves-the-original-error)
 
+- [D-195 — reuse bounded bytes, and carry I/O errors without formatting](#d-195--reuse-bounded-bytes-and-carry-io-errors-without-formatting)
+
 ## D-001 — a native compiler, without LLVM
 
 Status: approved · 2026-07-29
@@ -5016,3 +5018,59 @@ An abandoned receiver releases those owners after defers. Constructors form
 nested pending-owner regions too; this does not extend borrowed lifetimes to
 function scope or add cleanup unwinding. The final consuming operand needs no
 extra guard because no later source expression can abandon its receiver.
+
+
+## D-195 — reuse bounded bytes, and carry I/O errors without formatting
+
+Status: approved · 2026-12-27
+
+Add `core:bytes:Buffer`, canonically re-exported by `std:bytes`, as a bounded
+reusable owner over initialized ordinary `(List u64)` words. Each numeric word
+packs eight low-byte-first bytes; this neither changes narrow collection storage
+deferred by `D-165` nor replaces `D-167`'s Builder. The comparison under
+`bench/byte-storage` distinguishes fresh immutable chunks, Builder finalization,
+retained words and snapshots: retained words avoid warmed backing growth but
+pay setup and retained memory, while snapshots still copy. No timing, zero-copy
+or zero-allocation whole-I/O claim follows. Keep the public contract independent
+of the current backing representation.
+
+Separate logical byte length, initialized usable capacity and an explicit limit.
+`new(limit)` grows lazily; limits range from zero through `max-size()`,
+`9223372036854775800`. Quotient/remainder rounding cannot overflow. `reserve`
+takes an absolute desired capacity, never publishes bytes and never shrinks;
+capacity is initialized word storage clamped to the limit, not hidden allocator
+reserve. `clear` and successful `truncate` retain that storage without securely
+erasing it. `append-byte` and `append-string` check the entire request before
+growth or writes and publish length only after copying. Invalid lengths return
+`InvalidInput`; limit exhaustion returns `ResourceLimit`; local errors carry raw
+code and completed count zero and leave contents and capacity unchanged.
+Allocation failure remains a panic, not a recoverable resource error.
+
+Records remain constructible, so each operation validates metadata before access
+or mutation; malformed state panics, as for Builder. `byte-at` panics outside
+logical length even when spare bytes remain initialized. `to-string` returns an
+independent immutable copy through the existing allocated Slice ABI; structural
+Clone copies retained initialized storage independently and ordinary drop frees
+it. Export neither a raw pointer nor a public set-length/initialization operation.
+Add only the sized exclusive-payload `sl_rt_bytes_pack_words` helper: it validates
+length arithmetic, count and pointers before reads or writes, preserves bytes
+outside the appended range, allocates nothing, retains no pointer and cannot
+resize an owner. Existing ABI symbols and FFI admission rules stay unchanged.
+
+Add core-only `Error`, `Operation` and `ErrorKind` data, canonically re-exported
+by `std:io`. The four Error fields are operation, category, raw signed OS code
+and nonnegative cumulative completed count. Fieldless categories include
+`WouldBlock`, `Interrupted`, `TimedOut`, `Cancelled`, `Closed`, `Reset`,
+`InvalidInput`, `ResourceLimit`, `WriteZero` and `Other`; EOF is not an error.
+Raw zero identifies a local failure and positive values preserve the OS cause.
+Record the code and progress before allocating a wrapper, formatting, cleanup
+or another fallible call. Ordinary records and `Result` retain their existing
+allocation cost; no strings are stored in the error. Publicly constructed data
+is not proof that its fields were captured by a syscall.
+
+This decision adds data and byte storage, not POSIX mappings or descriptor I/O.
+The later operation layer must distinguish EOF from a zero-length no-op, treat
+zero progress on a nonempty write as `WriteZero`, preserve cumulative partial
+progress and use one absolute monotonic deadline for retries. `D-194`'s private
+descriptor acquisition/close export guard remains in force. Legacy filesystem
+and process errors are not migrated implicitly.

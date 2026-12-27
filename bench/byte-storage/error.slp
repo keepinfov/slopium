@@ -1,0 +1,76 @@
+; Private core-only data-layout/cost probe, not accepted public names or API.
+(take core:result Result)
+(export error-probe)
+(enum Operation Read Write Close Buffer)
+(enum Kind WouldBlock Interrupted TimedOut Cancelled Closed Reset InvalidInput ResourceLimit WriteZero Other)
+(enum ReadState Data Eof NoOp)
+(struct Failure ((operation Operation) (kind Kind) (raw i64) (completed i64)))
+(struct Progress ((state ReadState) (count i64)))
+
+(fn failure ((code i64) (completed i64)) -> Failure
+  (Failure :operation (Operation:Write) :kind (Kind:Interrupted)
+           :raw code :completed completed))
+
+(fn check-error ((error &Failure) (code i64) (completed i64)) -> bool
+  (match error
+    ((Failure :operation operation :kind kind :raw raw :completed count)
+      (and (= (clone operation) (Operation:Write))
+           (= (clone kind) (Kind:Interrupted))
+           (= (clone raw) code) (= (clone count) completed)))))
+
+(fn ok-count ((completed i64)) -> (Result i64 Failure)
+  (Result:Ok completed))
+
+(fn err-count ((code i64) (completed i64)) -> (Result i64 Failure)
+  (Result:Err (failure code completed)))
+
+(fn check-count
+  ((result &(Result i64 Failure)) (code i64) (completed i64) (want-error bool)) -> bool
+  (match result
+    ((Result:Ok count) (and (not want-error) (= (clone count) completed)))
+    ((Result:Err error) (and want-error (check-error error code completed)))))
+
+(fn no-op () -> (Result ReadState Failure)
+  (Result:Ok (ReadState:NoOp)))
+
+(fn progress ((completed i64)) -> (Result Progress Failure)
+  (Result:Ok (Progress :state (ReadState:Data) :count completed)))
+
+(fn error-probe ((mode i64) (code i64) (completed i64)) -> i64
+  (let mut good false)
+  (if (= mode 0)
+    (set good (!= (ReadState:Eof) (ReadState:NoOp)))
+    (if (= mode 1)
+      (do
+        (let error (failure code completed))
+        (set good (check-error &error code completed)))
+      (if (= mode 2)
+        (do
+          (let result (ok-count completed))
+          (set good (check-count &result code completed false)))
+        (if (= mode 3)
+          (do
+            (let result (err-count code completed))
+            (set good (check-count &result code completed true)))
+          (if (= mode 4)
+            (do
+              (let result (no-op))
+              (set good (match &result
+                ((Result:Ok state) (= (clone state) (ReadState:NoOp)))
+                ((Result:Err _) false))))
+            (if (= mode 5)
+              (do
+                (let error (failure code completed))
+                (let copied (clone error))
+                (set good (and (check-error &error code completed)
+                               (check-error &copied code completed))))
+              (do
+                (let result (progress completed))
+                (set good (match &result
+                  ((Result:Ok value)
+                    (match value
+                      ((Progress :state state :count count)
+                        (and (= (clone state) (ReadState:Data))
+                             (= (clone count) completed)))))
+                  ((Result:Err _) false))))))))))
+  (if good 42 -1))

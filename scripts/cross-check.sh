@@ -194,6 +194,8 @@ compiler="$workspace_dir/target/debug/slopic"
   fail 'concrete generic field regression fixture is missing'
 [[ -f "$projects_dir/pass/literal-format/src/main.slp" ]] ||
   fail "the literal format fixture is missing"
+[[ -f "$projects_dir/pass/byte-buffer/src/main.slp" ]] ||
+  fail "the bounded byte buffer fixture is missing"
 [[ -f "$projects_dir/pass/display/src/main.slp" ]] ||
   fail "the Display fixture is missing"
 [[ -f "$projects_dir/pass/static-traits/src/main.slp" ]] ||
@@ -249,6 +251,8 @@ for profile in dev release; do
         fail "generic try must compile in $profile"
       [[ "$name" != literal-format ]] ||
         fail "literal format must compile in $profile"
+      [[ "$name" != byte-buffer ]] ||
+        fail "byte buffers must compile in $profile"
       [[ "$name" != display ]] ||
         fail "Display must compile in $profile"
       [[ "$name" != static-traits ]] ||

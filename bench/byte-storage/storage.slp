@@ -1,0 +1,183 @@
+; Private measurement only: existing ordinary-word ownership, no public API.
+(take core:builder (new :as builder-new) write-str build)
+(take core:string byte-at substring)
+(take core:panic panic)
+(export answer self-check)
+(extern "r3_source" (source (width i64)) -> String)
+(extern "r3_stage" (stage (number i64)) -> unit)
+(extern "r3_copy_words"
+  (copy-words (words &mut (List u64)) (offset i64) (text &String) (length i64))
+  -> unit)
+(extern "sl_rt_string_from_words"
+  (snapshot-words (words &(Slice u64)) (tail u64) (used i64)) -> String)
+
+; List length means initialized backing words, not logical bytes. All words
+; remain initialized across reset, but readers check used before indexing.
+(struct Slab ((words (List u64)) (used i64) (limit i64)))
+
+(fn range-ok ((length i64) (offset i64) (count i64)) -> bool
+  (and (>= length 0) (>= offset 0) (>= count 0)
+       (<= offset length) (<= count (- length offset))))
+
+(fn slab-new ((limit i64)) -> Slab
+  (Slab :words (list) :used 0 :limit limit))
+
+(fn slab-valid ((storage &Slab)) -> bool
+  (match storage
+    ((Slab :words words :used used :limit limit)
+      (and (>= (clone limit) 0) (<= (clone limit) 65536)
+           (>= (clone used) 0) (<= (clone used) (clone limit))
+           (>= (len words) (shr (+ (clone used) 7) 3))
+           (<= (len words) (shr (+ (clone limit) 7) 3))))))
+
+(fn slab-append ((storage &mut Slab) (text &String)) -> bool
+  (if (not (slab-valid storage))
+    false
+    (match storage
+      ((Slab :words words :used used :limit limit)
+        (let width (len text))
+        (if (not (range-ok (clone limit) (clone used) width))
+          false
+          (do
+            (let needed (+ (clone used) width))
+            (let count (shr (+ needed 7) 3))
+            (while (< (len words) count)
+              (push words (as u64 0)))
+            (copy-words words (clone used) text width)
+            (set used needed)
+            true))))))
+
+(fn slab-reset ((storage &mut Slab)) -> unit
+  (match storage ((Slab :words _ :used used :limit _) (set used 0))))
+
+(fn slab-byte ((storage &Slab) (index i64)) -> i64
+  (if (not (slab-valid storage))
+    -1
+    (match storage
+      ((Slab :words words :used used :limit _)
+        (if (not (range-ok (clone used) index 1))
+          -1
+          (let word (get words (shr index 3)))
+          (as i64 (bit-and (shr word (as u64 (* (bit-and index 7) 8))) 255)))))))
+
+(fn slab-string ((storage &Slab)) -> String
+  (match storage
+    ((Slab :words words :used used :limit _)
+      (let complete (shr (clone used) 3))
+      (let remainder (bit-and (clone used) 7))
+      (let tail (if (= remainder 0)
+        (as u64 0)
+        (bit-and (get words complete) (- (shl (as u64 1) (as u64 (* remainder 8))) 1))))
+      (let view (slice words 0 complete))
+      (snapshot-words &view tail (clone used)))))
+
+(fn string-checksum ((text &String)) -> i64
+  (let mut sum 0)
+  (let mut index 0)
+  (while (< index (len text))
+    (when (!= (byte-at text index) (bit-and (+ (* index 73) 19) 255))
+      (panic &"byte study: String differs from source pattern"))
+    (set sum (+ sum (* (byte-at text index) (+ 1 (bit-and index 127)))))
+    (set index (+ index 1)))
+  sum)
+
+(fn slab-checksum ((storage &Slab)) -> i64
+  (let mut sum 0)
+  (let mut index 0)
+  (let length (match storage ((Slab :words _ :used used :limit _) (clone used))))
+  (while (< index length)
+    (when (!= (slab-byte storage index) (bit-and (+ (* index 73) 19) 255))
+      (panic &"byte study: slab differs from source pattern"))
+    (set sum (+ sum (* (slab-byte storage index) (+ 1 (bit-and index 127)))))
+    (set index (+ index 1)))
+  sum)
+
+; 0 fresh String; 1 real Builder+build; 2 retained words; 3 retained words
+; with owned String snapshots; 4 fresh words. Input creation is outside both
+; windows. Retained setup is reported separately, never hidden as free.
+(fn answer ((mode i64) (width i64) (rounds i64)) -> i64
+  (let text (source width))
+  (let mut sum 0)
+  (stage 0)
+  (if (or (= mode 2) (= mode 3))
+    (do
+      (let mut storage (slab-new 65536))
+      (slab-append &mut storage &text)
+      (stage 1)
+      (let mut round 0)
+      (while (< round rounds)
+        (slab-reset &mut storage)
+        (slab-append &mut storage &text)
+        (if (= mode 3)
+          (do
+            (let result (slab-string &storage))
+            (set sum (+ sum (string-checksum &result))))
+          (set sum (+ sum (slab-checksum &storage))))
+        (set round (+ round 1))))
+    (do
+      (stage 1)
+      (let mut round 0)
+      (while (< round rounds)
+        (if (= mode 0)
+          (do
+            (let result (substring &text 0 width))
+            (set sum (+ sum (string-checksum &result))))
+          (if (= mode 1)
+            (do
+              (let mut builder (builder-new))
+              (write-str &mut builder &text)
+              (let result (build builder))
+              (set sum (+ sum (string-checksum &result))))
+            (do
+              (let mut storage (slab-new 65536))
+              (slab-append &mut storage &text)
+              (set sum (+ sum (slab-checksum &storage))))))
+        (set round (+ round 1)))))
+  (stage 2)
+  sum)
+
+; Source data spans all 256 byte values; splitting at every tail offset proves
+; numeric packing independently of host byte views. Reset must hide old bytes.
+(fn self-check () -> i64
+  (let text (source 257))
+  (let mut good true)
+  (let mut offset 0)
+  (while (< offset 8)
+    (let mut storage (slab-new 257))
+    (let prefix (substring &text 0 offset))
+    (let suffix (substring &text offset 257))
+    (set good (and good (slab-append &mut storage &prefix)))
+    (set good (and good (slab-append &mut storage &suffix)))
+    (set good (and good (= (slab-checksum &storage) (string-checksum &text))))
+    (set good (and good (= (slab-byte &storage -1) -1)
+                         (= (slab-byte &storage 257) -1)))
+    (let original (clone storage))
+    (slab-reset &mut storage)
+    (let short (substring &text 0 3))
+    (set good (and good (slab-append &mut storage &short)))
+    (let small (slab-string &storage))
+    (set good (and good (= (len &small) 3)
+                         (= (slab-byte &storage 3) -1)
+                         (= (slab-checksum &storage) (string-checksum &short))
+                         (= (slab-checksum &original) (string-checksum &text))))
+    (let before (slab-checksum &storage))
+    (set good (and good (not (slab-append &mut storage &text))
+                         (= (slab-checksum &storage) before)))
+    (slab-reset &mut storage)
+    (set good (and good (slab-append &mut storage &"")))
+    (set good (and good (= (slab-byte &storage 0) -1)))
+    (set offset (+ offset 1)))
+  (set good (and good
+    (range-ok 0 0 0)
+    (range-ok 9223372036854775807 9223372036854775807 0)
+    (not (range-ok 9223372036854775807 9223372036854775807 1))
+    (not (range-ok 9223372036854775807 1 9223372036854775807))
+    (not (range-ok 5 -9223372036854775808 1))
+    (not (range-ok -1 0 0))
+    (not (range-ok 5 0 -1))
+    (not (slab-valid &(Slab :words (list) :used -1 :limit 8)))
+    (not (slab-valid &(Slab :words (list) :used 1 :limit 8)))
+    (not (slab-valid &(Slab :words (list) :used 0 :limit -1)))
+    (not (slab-valid &(Slab :words (list) :used 0 :limit 65537)))
+    (not (slab-valid &(Slab :words (list (as u64 0)) :used 0 :limit 0)))))
+  (if good 42 -1))

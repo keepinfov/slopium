@@ -1,0 +1,61 @@
+; Whole API costs, including ordinary Result and retained-capacity Clone.
+(take core:bytes Buffer new reserve append-string append-byte clear truncate size
+  to-string)
+(take core:result Result)
+(take core:io Error)
+(take core:panic panic)
+(export answer)
+(extern "sl_test_bytes_source" (source) -> String)
+(extern "sl_test_bytes_stage" (stage (number i64)) -> unit)
+
+(fn make ((bound i64)) -> Buffer
+  (match (new bound)
+    ((Result:Ok buffer) buffer)
+    ((Result:Err _)
+      (panic &"byte cost constructor")
+      (Buffer :words (list) :used 0 :limit 0|)
+
+(fn success ((result (Result unit Error))) -> unit
+  (when (not (core:result:is-ok &result))
+    (panic &"byte cost success")))
+
+(fn answer ((mode i64)) -> i64
+  (let text (source))
+  (stage 0)
+  (let mut buffer (make 4096))
+  (success (reserve &mut buffer 4096))
+  (success (append-string &mut buffer &text))
+  (stage 1)
+  (let mut round 0)
+  (while (< round 8)
+    (match mode
+      (0 (clear &mut buffer)
+         (success (append-string &mut buffer &text)))
+      (1 (clear &mut buffer)
+         (success (append-byte &mut buffer 255)))
+      (2 (clear &mut buffer))
+      (3
+        (let snapshot (to-string &buffer))
+        (when (!= (len &snapshot) 4096)
+          (panic &"snapshot length")))
+      (4
+        (let error (reserve &mut buffer 4097))
+        (when (not (core:result:is-err &error))
+          (panic &"limit error")))
+      (5 (success (reserve &mut buffer 4096)))
+      (6 (success (truncate &mut buffer 0)))
+      (7
+        (let copied (clone buffer))
+        (when (!= (size &copied) 4096)
+          (panic &"clone length")))
+      (8
+        (let empty (make 0))
+        (when (!= (size &empty) 0)
+          (panic &"empty length")))
+      (_
+        (let error (new -1))
+        (when (not (core:result:is-err &error))
+          (panic &"invalid limit"))))
+    (set round (+ round 1)))
+  (stage 2)
+  42)

@@ -2,6 +2,9 @@
 ; and renders into an owned String before crossing the existing byte ABI.
 ; Typed helpers keep their concrete function types and historical spelling.
 
+(export (core:io:Error :as Error) (core:io:Operation :as Operation)
+  (core:io:ErrorKind :as ErrorKind))
+
 (take core:option Option)
 (take core:fmt Display render)
 (take core:string from-i64 from-u64 to-i64 trim)

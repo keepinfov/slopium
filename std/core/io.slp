@@ -1,0 +1,23 @@
+; Portable I/O data, not syscalls. Capture the raw code and cumulative progress
+; before cleanup or allocation; formatting an Error is a separate operation.
+(export Error Operation ErrorKind)
+
+(enum Operation
+  Buffer
+  Open
+  Read
+  Write
+  Close
+  Wait)
+(enum ErrorKind
+  WouldBlock
+  Interrupted
+  TimedOut
+  Cancelled
+  Closed
+  Reset
+  InvalidInput
+  ResourceLimit
+  WriteZero
+  Other)
+(struct Error ((operation Operation) (kind ErrorKind) (raw-code i64) (completed i64)))

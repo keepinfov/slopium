@@ -1,0 +1,6 @@
+(take std:bytes Buffer byte-at clear)
+
+(fn main () -> i32
+  (let mut buffer (Buffer :words (list (as u64 255)) :used 0 :limit 8))
+  (byte-at &buffer 0)
+  0)

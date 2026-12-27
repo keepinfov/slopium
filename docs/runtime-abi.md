@@ -150,7 +150,23 @@ void sl_rt_builder_write_bytes(int64_t *elements, int64_t count,
 uint64_t sl_rt_builder_pack_words(uint64_t *words, int64_t count,
                                  uint64_t tail, int64_t used,
                                  const char *text, int64_t length);
+void sl_rt_bytes_pack_words(uint64_t *words, int64_t count, int64_t used,
+                            const char *text, int64_t length);
 ```
+
+`sl_rt_bytes_pack_words` borrows initialized numeric words exclusively for a
+bounded reusable byte buffer (`D-195`). Unlike the builder helper, `count` can
+include spare initialized words after a logical reset. Reject negative count,
+used or length, overflowing `used + length`, a count smaller than the required
+quotient/remainder-rounded word count, a byte span exceeding `SIZE_MAX`, a null
+word pointer with nonzero count or null source with nonzero length. Failure is
+`byte buffer append bounds`, before any source read or destination write.
+Replace exactly `[used, used + length)` in low-byte-first numeric order, preserving
+prefix and spare bytes even when old contents are nonzero. Empty input validates
+but touches no payload. The caller supplies real, disjoint, initialized word and
+source spans and owns both throughout; this helper does not allocate, resize,
+retain pointers or publish logical byte length. It is an additive ABI-v1 symbol,
+not permission to lend owner headers or a zero-copy read interface.
 
 A list owns its elements. `sl_rt_list_new` returns an empty list the caller
 owns; `sl_rt_list_push` copies `elem_size` bytes in and the list owns the

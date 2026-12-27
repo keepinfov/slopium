@@ -1350,11 +1350,11 @@ ordinary modules of the bundled library, written in Slopium over `extern`
 declarations, and a program that uses one says so.
 
 The library is two packages. `core` is what a program with no C library under
-it can have — `option`, `result`, `list`, `string`, `builder`, `float`, `map`,
+it can have — `option`, `result`, `list`, `string`, `builder`, `bytes`, `io`, `float`, `map`,
 `set` and `panic`. `std` is `core` plus what needs an operating system — `io`,
 `process`, `fs`, `time`, `random` and `test` — and it re-exports `core`
 through `std:prelude`, `std:option`, `std:result`, `std:list`, `std:string`,
-`std:builder`, `std:float`, `std:map`, `std:set` and `std:panic`, so a package
+`std:builder`, `std:bytes`, `std:float`, `std:map`, `std:set` and `std:panic`, so a package
 that depends on `std` alone reaches everything by that name. The combinators
 live in modules of their own rather than in `prelude` because `option` and
 `result` both call theirs `map`.
@@ -1468,6 +1468,54 @@ signed value is rendered by its bit pattern — `(hex-from-u64 (as u64 value) 16
 `(h * 31 + byte)` kept under 2^31 - 1, which is a prime rather than a power of
 two because arithmetic traps here: the usual mixing constants are written for a
 language where overflow wraps.
+
+### Reusable bytes and portable I/O errors
+
+`core:bytes` and its canonical `std:bytes` re-exports provide `Buffer` (`D-195`).
+It owns initialized packed words with separate logical byte length and explicit
+limit. This is a library type, not a narrow-list representation or raw-pointer
+owner. Bytes include NUL and high values without UTF-8 interpretation.
+
+| operation | result and contract |
+| --- | --- |
+| `max-size()` | largest accepted bound, `9223372036854775800` |
+| `new(bound)` | `Result Buffer Error`; lazy backing storage, explicit nonnegative bound |
+| `size(&buffer)` | logical byte length |
+| `capacity(&buffer)` | initialized usable bytes clamped to the limit |
+| `limit(&buffer)` | configured maximum logical length |
+| `reserve(&mut buffer, desired)` | `Result unit Error`; absolute capacity target, no shrinking or new visible bytes |
+| `clear(&mut buffer)` | `unit`; retain capacity with length zero |
+| `truncate(&mut buffer, length)` | `Result unit Error`; shorten to a nonnegative existing length |
+| `append-byte(&mut buffer, byte)` | `Result unit Error`; append one `u8` |
+| `append-string(&mut buffer, text)` | `Result unit Error`; append borrowed String bytes |
+| `byte-at(&buffer, index)` | `i64` in `0..255`; panic outside logical length |
+| `to-string(&buffer)` | independent owned String snapshot with an explicit copy |
+
+Negative lengths and invalid constructor bounds return `InvalidInput`; requests
+beyond the configured limit return `ResourceLimit`. Recoverable errors leave
+contents, length and capacity unchanged and report zero completed bytes. Checks
+precede growth and mutation. Invalid constructible record metadata panics before
+access; allocation failure retains the runtime panic contract. Capacity can
+round up to a word boundary but never exposes hidden allocator reserve or exceeds
+the configured limit. Reset/truncation do not securely erase data. Ordinary
+structural Clone copies retained initialized storage independently; ordinary drop
+releases it even if manually constructed logical metadata is invalid.
+
+`core:io` contains only data, also canonically exported by `std:io`:
+`Error(operation: Operation, kind: ErrorKind, raw-code: i64, completed: i64)`.
+Operations are `Buffer`, `Open`, `Read`, `Write`, `Close` and `Wait`. Categories
+are `WouldBlock`, `Interrupted`, `TimedOut`, `Cancelled`, `Closed`, `Reset`,
+`InvalidInput`, `ResourceLimit`, `WriteZero` and `Other`. The contract uses raw
+zero for a local failure, positive raw codes for OS causes and a nonnegative
+cumulative completed count. Public record construction does not validate those
+claims. Capture OS cause/progress before cleanup, formatting or wrapper
+allocation. EOF is not an error, nor is an empty request proof of EOF.
+
+Fieldless tags are scalar; records and `Result` keep ordinary heap ownership and
+allocation costs. No zero-copy view, zero-allocation whole-I/O guarantee, POSIX
+mapping, descriptor acquisition/close export, retry loop or migration of legacy
+filesystem/process errors is introduced. Actual descriptor operations and their
+read/EOF/no-op outcomes are a later layer. `D-194` remains in force.
 
 `std:builder` — `core:builder` for a freestanding program — is how a string is
 built out of many pieces. `concat` allocates a fresh `String` and copies both

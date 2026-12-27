@@ -1,0 +1,169 @@
+; A bounded reusable owner, not a byte view of the List header. List length
+; counts initialized words; used counts visible bytes. Clear keeps the words.
+(take core:io Error Operation ErrorKind)
+(take core:result Result)
+(take core:panic panic)
+(export Buffer new max-size size capacity limit clear truncate reserve append-byte
+  append-string byte-at to-string)
+
+(struct Buffer ((words (List u64)) (used i64) (limit i64)))
+(extern "sl_rt_bytes_pack_words"
+  (pack-words (words &mut (List u64)) (used i64) (text &String) (length i64))
+  -> unit)
+(extern "sl_rt_string_from_words"
+  (snapshot-words (words &(Slice u64)) (tail u64) (used i64))
+  -> String)
+
+; Leave rounding room while keeping every public byte count signed.
+(fn max-size () -> i64 9223372036854775800)
+
+(fn word-count ((bytes i64)) -> i64
+  (+ (shr bytes 3) (if (= (bit-and bytes 7) 0) 0 1)))
+
+(fn valid-parts ((count i64) (used i64) (bound i64)) -> bool
+  (and (>= bound 0)
+       (<= bound (max-size))
+       (>= used 0)
+       (<= used bound)
+       (>= count (word-count used))
+       (<= count (word-count bound|)
+
+(fn check ((buffer &Buffer)) -> unit
+  (match buffer
+    ((Buffer :words words :used used :limit bound)
+      (when (not (valid-parts (len words) (clone used) (clone bound)))
+        (panic &"byte buffer: invalid state"|)
+
+(fn buffer-error ((kind ErrorKind)) -> Error
+  (Error :operation (Operation:Buffer) :kind kind :raw-code 0 :completed 0))
+
+(fn new ((bound i64)) -> (Result Buffer Error)
+  (if (or (< bound 0) (> bound (max-size)))
+    (Result:Err (buffer-error (ErrorKind:InvalidInput)))
+    (Result:Ok (Buffer :words (list) :used 0 :limit bound|)
+
+(fn size ((buffer &Buffer)) -> i64
+  (check buffer)
+  (match buffer
+    ((Buffer :words _ :used used :limit _) (clone used|)
+
+(fn capacity ((buffer &Buffer)) -> i64
+  (check buffer)
+  (match buffer
+    ((Buffer :words words :used _ :limit bound)
+      (let initialized (* (len words) 8))
+      (if (< initialized (clone bound)) initialized (clone bound|)
+
+(fn limit ((buffer &Buffer)) -> i64
+  (check buffer)
+  (match buffer
+    ((Buffer :words _ :used _ :limit bound) (clone bound|)
+
+(fn clear ((buffer &mut Buffer)) -> unit
+  (check buffer)
+  (match buffer
+    ((Buffer :words _ :used used :limit _) (set used 0|)
+
+(fn truncate ((buffer &mut Buffer) (length i64)) -> (Result unit Error)
+  (check buffer)
+  (match buffer
+    ((Buffer :words _ :used used :limit _)
+      (if (or (< length 0) (> length (clone used)))
+        (Result:Err (buffer-error (ErrorKind:InvalidInput)))
+        (do
+          (set used length)
+          (Result:Ok (|)
+
+; Initialize capacity without publishing any bytes. Allocation failure keeps
+; the runtime's panic contract; an ordinary limit error is checked before growth.
+(fn grow ((words &mut (List u64)) (bytes i64)) -> unit
+  (let count (word-count bytes))
+  (while (< (len words) count)
+    (push words (as u64 0|)
+
+(fn reserve ((buffer &mut Buffer) (desired i64)) -> (Result unit Error)
+  (check buffer)
+  (match buffer
+    ((Buffer :words words :used _ :limit bound)
+      (if (< desired 0)
+        (Result:Err (buffer-error (ErrorKind:InvalidInput)))
+        (if (> desired (clone bound))
+          (Result:Err (buffer-error (ErrorKind:ResourceLimit)))
+          (do
+            (grow words desired)
+            (Result:Ok (|)
+
+(fn append-byte ((buffer &mut Buffer) (byte u8)) -> (Result unit Error)
+  (check buffer)
+  (match buffer
+    ((Buffer :words words :used used :limit bound)
+      (if (= (clone used) (clone bound))
+        (Result:Err (buffer-error (ErrorKind:ResourceLimit)))
+        (do
+          (let position (clone used))
+          (grow words (+ position 1))
+          (let shift (as u64 (* (bit-and position 7) 8)))
+          (let mask (shl (as u64 255) shift))
+          (let old (get words (shr position 3)))
+          (let replaced
+            (replace words
+              (shr position 3)
+              (bit-or (bit-and old (bit-xor mask 18446744073709551615))
+                      (shl (as u64 byte) shift))))
+          (set used (+ position 1))
+          (Result:Ok (|)
+
+(fn append-string ((buffer &mut Buffer) (text &String)) -> (Result unit Error)
+  (check buffer)
+  (match buffer
+    ((Buffer :words words :used used :limit bound)
+      (let width (len text))
+      (if (> width (- (clone bound) (clone used)))
+        (Result:Err (buffer-error (ErrorKind:ResourceLimit)))
+        (do
+          (let needed (+ (clone used) width))
+          (grow words needed)
+          (pack-words words (clone used) text width)
+          (set used needed)
+          (Result:Ok (|)
+
+; Match String's reader: invalid indices are programming errors, not EOF.
+(fn byte-at ((buffer &Buffer) (index i64)) -> i64
+  (check buffer)
+  (match buffer
+    ((Buffer :words words :used used :limit _)
+      (when (or (< index 0) (>= index (clone used)))
+        (panic &"byte buffer: index out of bounds"))
+      (as i64
+        (bit-and (shr (get words (shr index 3)) (as u64 (* (bit-and index 7) 8)))
+                 255|)
+
+; The borrowed Slice and owned String allocate. Mask stale spare bytes out of
+; the partial tail before using the existing immutable snapshot ABI.
+(fn to-string ((buffer &Buffer)) -> String
+  (check buffer)
+  (match buffer
+    ((Buffer :words words :used used :limit _)
+      (let complete (shr (clone used) 3))
+      (let remainder (bit-and (clone used) 7))
+      (let tail
+        (if (= remainder 0)
+          (as u64 0)
+          (bit-and (get words complete)
+                   (- (shl (as u64 1) (as u64 (* remainder 8))) 1))))
+      (let view (slice words 0 complete))
+      (snapshot-words &view tail (clone used|)
+
+(test "byte count planning does not round through signed overflow"
+  (and (= (word-count 0) 0)
+       (= (word-count 1) 1)
+       (= (word-count 8) 1)
+       (= (word-count 9) 2)
+       (= (word-count (max-size)) 1152921504606846975)
+       (valid-parts 0 0 (max-size))
+       (valid-parts 1 1 1)
+       (not (valid-parts 1 0 0))
+       (not (valid-parts 0 1 8))
+       (not (valid-parts 1 -1 8))
+       (not (valid-parts 1 0 -1))
+       (not (valid-parts 0 0 9223372036854775807|)

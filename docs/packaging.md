@@ -826,3 +826,17 @@ normal functions may still move or borrow the exported type. This is a trusted
 SDK contract, not package discovery inside the compiler or validation of
 arbitrary native C. Compiler protocol `9` invalidates pre-contract build caches;
 manifest and release versions do not change for this implementation step.
+
+
+### Byte storage and error data modules
+
+The bundled `core` package includes `bytes` and data-only `io` (`D-195`). `std`
+adds `bytes` as canonical re-exports and exports `core:io`'s `Error`, `Operation`
+and `ErrorKind` through `std:io`; importing both spellings does not create duplicate
+types. Core byte storage needs the allocator hooks, not an operating system.
+Its additive sized-payload packing helper is part of the runtime ABI, not a new
+compiler language item or manifest field. The normal bundled archive checksums
+and module inputs invalidate changed library bytes; no compiler protocol or
+release version is changed. SDKs exposing byte storage must ship the matching
+core source and runtime helper. `D-194`'s private FD exports remain closed even
+though the portable error record is now available.
