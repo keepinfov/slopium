@@ -701,6 +701,13 @@ column.
 
 A `;;` documentation block is left exactly as it was written.
 
+A top-level `fn` or `test` that follows another entry starts one blank line
+below it, whether the entry before it is a function, a test, a `take`, an
+`extern` or a type declaration. Comments written directly above the declaration
+belong to it, so the blank line goes before that comment block rather than
+between the comments and the declaration they describe. Other blank lines the
+author wrote are kept, and several in a row collapse to one.
+
 ## Function types
 
 ```lisp
@@ -921,7 +928,7 @@ rather than a mismatch naming a type nobody could have meant.
 
 ### Sealed descriptor ownership
 
-`(take std:io OwnedFd)` names the sealed hosted descriptor leaf (`D-192`). It is
+`(take std:io OwnedFd)` names the sealed hosted descriptor leaf (`D-194`). It is
 one non-`Copy`, non-`Clone` word, not a numeric alias or a heap record. The SDK's
 empty `struct` declaration names its protocol; `(OwnedFd)`, record patterns and
 integer casts cannot create or inspect an owner, including through aliases.

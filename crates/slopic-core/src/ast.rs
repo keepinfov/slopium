@@ -299,7 +299,7 @@ impl fmt::Display for IntLiteral {
     }
 }
 
-/// The sealed descriptor language item (`D-192`), after package resolution.
+/// The sealed descriptor language item (`D-194`), after package resolution.
 pub const OWNED_FD_TYPE: &str = "std:io:OwnedFd";
 
 /// The exact private descriptor ABI rows. Provenance is checked before MIR;

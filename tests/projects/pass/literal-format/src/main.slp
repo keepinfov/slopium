@@ -14,6 +14,7 @@
         (write out id|)
 
 (struct Event ((id i64)))
+
 (fn event ((id i64)) -> Event
   (print &"argument")
   (println-i64 id)
@@ -28,14 +29,19 @@
 
 (fn bracket ((T : Display)) ((value &T)) -> String
   (format "<{}>" value))
+
 (fn exclusive ((value &mut i64)) -> String
   (format "{}" value))
+
 (fn label ((id i64)) -> Label
   (Label :id id :name "item"))
+
 (fn word ((ready bool)) -> (Result String i64)
   (if ready (Ok "ok") (Err 7)))
+
 (fn attempt ((ready bool) (id i64)) -> (Result String i64)
   (Ok (format "{}{}" (event id) (try (word ready|)
+
 (fn exclusive-pair ((value &mut i64)) -> String
   (format "{} {}" value value))
 

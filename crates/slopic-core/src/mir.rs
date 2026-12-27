@@ -697,7 +697,7 @@ struct Builder {
     /// exactly as it does for the function itself.
     lifted: Vec<MirFunction>,
     layouts: Vec<MirStruct>,
-    /// Owners pending a call or construction (`D-126`, `D-192`). Borrowed
+    /// Owners pending a call or construction (`D-126`, `D-194`). Borrowed
     /// temporaries live through the receiving call; consuming operands live
     /// until actual transfer. Activation is runtime state, not branch traversal.
     temporaries: Vec<PendingTemporary>,

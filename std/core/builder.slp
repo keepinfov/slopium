@@ -10,6 +10,7 @@
   -> String)
 
 (extern "sl_rt_string_from_bytes" (reference-bytes (bytes &(Slice u8))) -> String)
+
 (fn core-byte-string ((byte u8)) -> String
   (let bytes (list byte))
   (let view (slice &bytes 0 1))
@@ -17,25 +18,31 @@
 
 (struct Builder ((words (List u64)) (tail u64) (used i64)))
 (extern "sl_rt_panic" (storage-panic (message &String)) -> unit)
+
 (fn new () -> Builder
   (Builder :words (list) :tail 0 :used 0))
+
 (fn (inline) storage-valid-parts ((count i64) (tail u64) (used i64)) -> bool
   (and (>= used 0)
        (= count (shr used 3))
        (= (shr tail (as u64 (* (bit-and used 7) 8))) 0)))
+
 (fn storage-valid ((storage &Builder)) -> bool
   (match storage
     ((Builder :words words :tail tail :used used)
       (storage-valid-parts (len words) (clone tail) (clone used|)
+
 (fn storage-check ((storage &Builder)) -> unit
   (when (not (storage-valid storage))
     (storage-panic &"builder storage: invalid state")))
+
 (fn storage-length ((used i64) (extra i64)) -> i64
   (when (or (< used 0) (< extra 0))
     (storage-panic &"builder storage: negative length"))
   (when (> used (- 9223372036854775807 extra))
     (storage-panic &"builder storage: length overflow"))
   (+ used extra))
+
 ; Extend initialized bytes with zero, preserving a valid owner at both ends.
 ; A full tail becomes the first new word; capacity remains the List's concern.
 (fn storage-grow-zero ((storage &mut Builder) (extra i64)) -> unit
@@ -53,10 +60,12 @@
         (push words (as u64 0))
         (set count (+ count 1)))
       (set used needed|)
+
 (test "packed storage starts empty and survives zero growth"
   (let mut storage (new))
   (storage-grow-zero &mut storage 0)
   (storage-valid &storage))
+
 (test "packed storage preserves a partial tail without completing a word"
   (let mut storage (Builder :words (list) :tail 0x4241 :used 2))
   (storage-grow-zero &mut storage 5)
@@ -66,6 +75,7 @@
            (= (clone tail) 0x4241)
            (= (clone used) 7)
            (storage-valid &storage|)
+
 (test "packed storage completes a tail into initialized words"
   (let mut storage (Builder :words (list) :tail 0x4241 :used 2))
   (storage-grow-zero &mut storage 15)
@@ -77,6 +87,7 @@
            (= (clone tail) 0)
            (= (clone used) 17)
            (storage-valid &storage|)
+
 (test "packed storage crosses repeated capacity boundaries"
   (let mut storage (new))
   (let mut length 0)
@@ -86,6 +97,7 @@
     (set length (+ length 1))
     (set valid (and valid (storage-valid &storage))))
   valid)
+
 (test "packed storage clone keeps an independent owner"
   (let mut original
     (Builder :words (list (as u64 0x4847464544434241)) :tail 0x4a49 :used 10))
@@ -102,15 +114,18 @@
         (and (= (len words) 10)
              (= (get words 1) (as u64 0x4a49))
              (= (clone used) 80|)
+
 (test "packed length planning reaches the signed limit without rounding overflow"
   (and (= (storage-length 0 9223372036854775807) 9223372036854775807)
        (= (storage-length 9223372036854775800 7) 9223372036854775807)
        (= (shr (storage-length 9223372036854775807 0) 3) 1152921504606846975)))
+
 (test "packed storage rejects invalid metadata before growth"
   (and (not (storage-valid &(Builder :words (list) :tail 0 :used -1)))
        (not (storage-valid &(Builder :words (list) :tail 0 :used 8)))
        (not (storage-valid &(Builder :words (list) :tail 256 :used 1)))
        (not (storage-valid &(Builder :words (list) :tail 1 :used 0|)
+
 (test "packed growth preserves every starting tail offset"
   (let mut offset 0)
   (let mut valid true)
@@ -162,11 +177,13 @@
           (set tail 0))
         (set tail combined))
       (set used (+ (clone used) 1|)
+
 (fn write-byte ((storage &mut Builder) (byte u8)) -> unit
   (storage-check storage)
   (match storage
     ((Builder :words _ :tail _ :used used) (storage-length (clone used) 1)))
   (storage-byte-unchecked storage byte))
+
 ; Keep checked scalar metadata live through growth, so even one-byte pieces
 ; avoid repeated owner traversals. C sees sized words only during its borrow.
 (fn write-str ((storage &mut Builder) (text &String)) -> unit
@@ -196,6 +213,7 @@
   (when (>= value 10)
     (storage-digits storage (/ value 10)))
   (storage-byte-unchecked storage (as u8 (+ 48 (as i64 (% value 10|)
+
 (fn storage-integer-room ((used i64) (value u64) (sign i64)) -> unit
   (when (> used 9223372036854775787)
     (let mut remaining value)
@@ -204,11 +222,13 @@
       (set remaining (/ remaining 10))
       (set width (+ width 1)))
     (storage-length used width)))
+
 (fn write-u64 ((storage &mut Builder) (value u64)) -> unit
   (storage-check storage)
   (match storage
     ((Builder :words _ :tail _ :used used) (storage-integer-room (clone used) value 0)))
   (storage-digits storage value))
+
 (fn write-i64 ((storage &mut Builder) (value i64)) -> unit
   (storage-check storage)
   (let magnitude (if (< value 0) (+ (as u64 (- (+ value 1))) 1) (as u64 value)))
@@ -234,6 +254,7 @@
                (byte-raw text (len text) index))))
         (set index (+ index 1)))
       valid)))
+
 (test "packed append bytes and pieces across all tail offsets"
   (let text "\0\x80\xfféabcdef0123456789")
   (let mut valid true)
@@ -256,6 +277,7 @@
       (set width (+ width 1)))
     (set offset (+ offset 1)))
   valid)
+
 (test "packed append keeps integer extremes and zero"
   (let mut storage (new))
   (write-i64 &mut storage -9223372036854775808)
@@ -287,6 +309,7 @@
   (and (storage-test-equal &storage &expected)
        (storage-test-equal &(new) &"")
        (= (len &piece) 15)))
+
 (test "packed append clones an independent tail and complete words"
   (let mut original (new))
   (write-str &mut original &"abcdefgh\0\xff")
@@ -295,6 +318,7 @@
   (write-u64 &mut copied 18446744073709551615)
   (and (storage-test-equal &original &"abcdefgh\0\xffé")
        (storage-test-equal &copied &"abcdefgh\0\xff18446744073709551615")))
+
 (test "packed integer preflight accepts exact available room"
   (storage-integer-room 9223372036854775806 0 0)
   (storage-integer-room 9223372036854775805 1 1)
@@ -306,6 +330,7 @@
   (storage-check builder)
   (match builder
     ((Builder :words _ :tail _ :used used) (clone used|)
+
 ; A fresh String owns its bytes; the consumed word list drops after the copy.
 (fn build ((builder Builder)) -> String
   (storage-check &builder)

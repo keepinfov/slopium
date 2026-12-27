@@ -1,3 +1,6 @@
+mod completion;
+
+use completion::{DocumentIndex, Site};
 use crossbeam_channel::Sender;
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::request::{
@@ -9,7 +12,7 @@ use slopic_core::analysis::{analyze_source, doc_comment, Analysis, AnalysisSymbo
 use slopic_core::ast::{Expr, ExprKind, PatternKind, Program, Type};
 use slopic_core::diagnostic::Span;
 use slopic_core::package::{
-    analyze_package, DeclarationKind, ModuleSummary, PackageInput, PackageSource,
+    analyze_package, DeclarationKind, ModuleBinding, ModuleSummary, PackageInput, PackageSource,
 };
 use slopic_core::syntax::SyntaxKind;
 use slopic_core::CompileOptions;
@@ -122,6 +125,7 @@ struct Document {
     version: i32,
     text: String,
     analysis: Analysis,
+    completion: DocumentIndex,
 }
 
 #[derive(Clone)]
@@ -213,6 +217,8 @@ struct Workspace {
     symbols: HashMap<String, WorkspaceSymbol>,
     visible: HashMap<String, Vec<(String, String)>>,
     local_symbols: HashMap<String, LocalSymbolIndex>,
+    module_names: Vec<String>,
+    module_exports: HashMap<String, Vec<ModuleBinding>>,
 }
 
 #[derive(Default)]
@@ -222,6 +228,10 @@ struct Server {
     contexts: HashMap<String, Arc<Workspace>>,
     document_contexts: HashMap<String, String>,
     context_errors: HashMap<String, String>,
+    /// The last workspace index built for each context. Completion keeps using
+    /// it while a file is half-written and package analysis cannot run, so the
+    /// project's modules and imported names do not vanish during an edit.
+    completion_contexts: HashMap<String, Arc<Workspace>>,
 }
 
 fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
@@ -386,12 +396,14 @@ impl Server {
                 ..CompileOptions::default()
             },
         );
+        let completion = DocumentIndex::build(&text, &analysis.syntax);
         self.documents.insert(
             uri.clone(),
             Document {
                 version,
                 text,
                 analysis,
+                completion,
             },
         );
         self.refresh_workspace(&uri);
@@ -411,6 +423,19 @@ impl Server {
     fn workspace_for(&self, uri: &str) -> Option<&Workspace> {
         if let Some(key) = self.document_contexts.get(uri) {
             return self.contexts.get(key).map(Arc::as_ref);
+        }
+        self.workspace
+            .as_deref()
+            .filter(|workspace| workspace.files.contains_key(uri))
+    }
+
+    fn completion_workspace_for(&self, uri: &str) -> Option<&Workspace> {
+        if let Some(key) = self.document_contexts.get(uri) {
+            return self
+                .contexts
+                .get(key)
+                .or_else(|| self.completion_contexts.get(key))
+                .map(Arc::as_ref);
         }
         self.workspace
             .as_deref()
@@ -443,6 +468,8 @@ impl Server {
             Ok(workspace) => {
                 let workspace = Arc::new(workspace);
                 self.contexts.insert(key.clone(), workspace.clone());
+                self.completion_contexts
+                    .insert(key.clone(), workspace.clone());
                 self.context_errors.remove(&key);
                 self.workspace = Some(workspace.clone());
                 for (document_uri, document) in &mut self.documents {
@@ -712,64 +739,44 @@ impl Server {
     fn completion(&self, params: &Value) -> Result<Value, String> {
         let (uri, document) = self.document(params)?;
         let offset = request_offset(params, &document.text)?;
-        let mut seen = HashSet::new();
-        let mut items = Vec::new();
-        for symbol in document.analysis.visible_symbols(offset) {
-            if seen.insert(symbol.name.clone()) {
-                let detail = match symbol.kind {
-                    AnalysisSymbolKind::Function => {
-                        written_function_detail(&document.analysis, &symbol.name)
-                            .unwrap_or_else(|| symbol.detail.clone())
-                    }
-                    _ => symbol.detail.clone(),
-                };
-                let mut item = json!({
-                    "label": symbol.name,
-                    "kind": completion_kind(symbol.kind),
-                    "detail": detail
-                });
-                if let Some(doc) = &symbol.doc {
-                    item["documentation"] =
-                        documentation_markdown(&symbol.name, Some(doc), &detail);
-                }
-                items.push(item);
+        let tokens = &document.analysis.syntax.tokens;
+        let word = completion::word_at(&document.text, tokens, offset);
+        let site = completion::site_at(&document.text, &document.analysis.syntax, &word, offset);
+        let workspace = self.completion_workspace_for(uri);
+        let candidates = completion_candidates(uri, document, workspace, &word, &site, offset);
+        let range = span_range(
+            &document.text,
+            Span {
+                start: word.start,
+                end: word.end,
+                line: 0,
+                column: 0,
+            },
+        );
+        let mut items = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            let kind = match candidate.kind {
+                CandidateKind::Symbol(kind) => completion_kind(kind),
+                CandidateKind::Keyword => 14,
+                CandidateKind::Module => 9,
+                CandidateKind::TypeParameter => 25,
+            };
+            let mut item = json!({
+                "label": candidate.label,
+                "kind": kind,
+                "textEdit": {
+                    "range": range,
+                    "newText": candidate.label,
+                },
+            });
+            if !candidate.detail.is_empty() {
+                item["detail"] = json!(candidate.detail);
             }
-        }
-        if let Some(workspace) = self.workspace_for(uri) {
-            for (label, canonical) in workspace.visible.get(uri).into_iter().flatten() {
-                let Some(symbol) = workspace.symbols.get(canonical) else {
-                    continue;
-                };
-                if seen.insert(label.clone()) {
-                    // The heading carries the word that was completed: an
-                    // alias is spelled as it was taken, even when the
-                    // declaration spells its own name differently.
-                    let mut item = json!({
-                        "label": label,
-                        "kind": completion_kind(symbol.kind),
-                        "detail": symbol.detail
-                    });
-                    if let Some(doc) = &symbol.doc {
-                        item["documentation"] =
-                            documentation_markdown(label, Some(doc), &symbol.detail);
-                    }
-                    items.push(item);
-                }
+            if let Some(doc) = &candidate.doc {
+                item["documentation"] =
+                    documentation_markdown(&candidate.label, Some(doc), &candidate.detail);
             }
-        }
-        // The whole `KEYWORDS` table and the three sigils, so the editor's
-        // scanner loses no word by standing down while a server is attached.
-        // A word `BUILTINS` already offered as a symbol stays a symbol: `seen`
-        // was fed first.
-        for keyword in KEYWORDS.iter().copied().chain(["&", "&mut", "$"]) {
-            if seen.insert(keyword.to_owned()) {
-                let mut item = json!({ "label": keyword, "kind": 14 });
-                if keyword == "format" {
-                    item["detail"] =
-                        json!("literal Display formatting -> String; arguments before callbacks");
-                }
-                items.push(item);
-            }
+            items.push(item);
         }
         Ok(json!({ "isIncomplete": false, "items": items }))
     }
@@ -1205,6 +1212,8 @@ fn index_context(
         symbols: HashMap::new(),
         visible: HashMap::new(),
         local_symbols: HashMap::new(),
+        module_names: Vec::new(),
+        module_exports: HashMap::new(),
     };
     if let Some(program) = &package.program {
         for (source, base) in input
@@ -1233,8 +1242,199 @@ fn index_context(
             }
         }
     }
-    index_workspace_symbols(&mut workspace, &package.modules, &parsed);
+    let modules = if package.modules.is_empty() {
+        synthesized_module_summaries(&input, &parsed)
+    } else {
+        package.modules
+    };
+    index_workspace_symbols(&mut workspace, &modules, &parsed);
     workspace
+}
+
+/// Module summaries rebuilt from the files that did parse when package
+/// analysis stopped at a syntax error. Completion still needs the project's
+/// module names and exported names while the file under the cursor is only
+/// half-written, and the other modules already have ordinary trees.
+fn synthesized_module_summaries(
+    input: &PackageInput,
+    parsed: &HashMap<String, ParsedWorkspaceFile>,
+) -> Vec<ModuleSummary> {
+    struct Draft {
+        path: String,
+        module: String,
+        declarations: Vec<slopic_core::package::ModuleDeclaration>,
+        local: HashMap<String, String>,
+        exports: Vec<(String, String)>,
+        takes: Vec<(String, String, String)>,
+    }
+    let mut drafts = Vec::new();
+    for source in &input.files {
+        let full_module = source.namespace.as_ref().map_or_else(
+            || source.module.clone(),
+            |namespace| format!("{namespace}:{}", source.module),
+        );
+        let mut draft = Draft {
+            path: source.path.clone(),
+            module: full_module.clone(),
+            declarations: Vec::new(),
+            local: HashMap::new(),
+            exports: Vec::new(),
+            takes: Vec::new(),
+        };
+        let Some(file) = parsed.get(&full_module) else {
+            drafts.push(draft);
+            continue;
+        };
+        let mut add = |name: &str, canonical: String, kind: DeclarationKind, span: Span| {
+            draft.local.insert(name.to_owned(), canonical.clone());
+            draft
+                .declarations
+                .push(slopic_core::package::ModuleDeclaration {
+                    name: name.to_owned(),
+                    canonical,
+                    kind,
+                    span,
+                });
+        };
+        let canonical_for = |name: &str| {
+            if full_module == input.entry_module && name == "main" {
+                "main".to_owned()
+            } else {
+                format!("{full_module}:{name}")
+            }
+        };
+        for function in &file.program.functions {
+            add(
+                &function.name,
+                canonical_for(&function.name),
+                DeclarationKind::Function,
+                function.span,
+            );
+        }
+        for structure in &file.program.structs {
+            add(
+                &structure.name,
+                canonical_for(&structure.name),
+                DeclarationKind::Struct,
+                structure.span,
+            );
+        }
+        for enumeration in &file.program.enums {
+            add(
+                &enumeration.name,
+                canonical_for(&enumeration.name),
+                DeclarationKind::Enum,
+                enumeration.span,
+            );
+        }
+        for declaration in &file.program.externs {
+            add(
+                &declaration.name,
+                canonical_for(&declaration.name),
+                DeclarationKind::Extern,
+                declaration.span,
+            );
+        }
+        for constant in &file.program.consts {
+            add(
+                &constant.name,
+                canonical_for(&constant.name),
+                DeclarationKind::Const,
+                constant.span,
+            );
+        }
+        for declaration in &file.program.traits {
+            add(
+                &declaration.name,
+                canonical_for(&declaration.name),
+                DeclarationKind::Trait,
+                declaration.span,
+            );
+        }
+        for export in &file.program.exports {
+            for item in &export.items {
+                let canonical = if item.path.contains(':') {
+                    if let Some((head, tail)) = item.path.split_once(':') {
+                        draft
+                            .local
+                            .get(head)
+                            .map_or_else(|| item.path.clone(), |base| format!("{base}:{tail}"))
+                    } else {
+                        item.path.clone()
+                    }
+                } else {
+                    draft
+                        .local
+                        .get(&item.path)
+                        .cloned()
+                        .unwrap_or_else(|| item.path.clone())
+                };
+                draft.exports.push((item.alias.clone(), canonical));
+            }
+        }
+        for take in &file.program.takes {
+            for item in &take.items {
+                draft
+                    .takes
+                    .push((take.module.clone(), item.path.clone(), item.alias.clone()));
+            }
+        }
+        drafts.push(draft);
+    }
+    let export_maps = drafts
+        .iter()
+        .map(|draft| (draft.module.clone(), draft.exports.clone()))
+        .collect::<HashMap<_, _>>();
+    drafts
+        .into_iter()
+        .map(|draft| {
+            let mut export_bindings = draft
+                .exports
+                .into_iter()
+                .map(|(alias, canonical)| ModuleBinding {
+                    name: alias,
+                    canonical,
+                })
+                .collect::<Vec<_>>();
+            export_bindings.sort_by(|left, right| left.name.cmp(&right.name));
+            let mut exports = export_bindings
+                .iter()
+                .map(|binding| binding.name.clone())
+                .collect::<Vec<_>>();
+            exports.sort();
+            let imports = draft
+                .takes
+                .into_iter()
+                .map(|(module, path, alias)| {
+                    let canonical = export_maps
+                        .get(&module)
+                        .and_then(|bindings| {
+                            bindings
+                                .iter()
+                                .find(|(name, _)| *name == path)
+                                .map(|(_, canonical)| canonical.clone())
+                        })
+                        .unwrap_or_else(|| format!("{module}:{path}"));
+                    ModuleBinding {
+                        name: alias,
+                        canonical,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut imports = imports;
+            imports.sort_by(|left, right| left.name.cmp(&right.name));
+            let mut declarations = draft.declarations;
+            declarations.sort_by(|left, right| left.name.cmp(&right.name));
+            ModuleSummary {
+                path: draft.path,
+                module: draft.module,
+                exports,
+                export_bindings,
+                imports,
+                declarations,
+            }
+        })
+        .collect()
 }
 
 /// Turn a resolved graph into the flat source list `analyze_package` wants.
@@ -1345,6 +1545,16 @@ fn index_workspace_symbols(
     modules: &[ModuleSummary],
     parsed: &HashMap<String, ParsedWorkspaceFile>,
 ) {
+    workspace.module_names = modules
+        .iter()
+        .map(|module| module.module.clone())
+        .collect::<Vec<_>>();
+    workspace.module_names.sort();
+    workspace.module_names.dedup();
+    workspace.module_exports = modules
+        .iter()
+        .map(|module| (module.module.clone(), module.export_bindings.clone()))
+        .collect();
     for module in modules {
         let uri = path_file_uri(Path::new(&module.path));
         let Some(file) = parsed.get(&module.module) else {
@@ -2158,6 +2368,691 @@ fn symbol_kind(kind: AnalysisSymbolKind) -> u32 {
         AnalysisSymbolKind::Constructor => 22,
         AnalysisSymbolKind::Field => 8,
         AnalysisSymbolKind::Constant => 14,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CandidateKind {
+    Symbol(AnalysisSymbolKind),
+    Keyword,
+    Module,
+    TypeParameter,
+}
+
+struct CompletionCandidate {
+    label: String,
+    kind: CandidateKind,
+    detail: String,
+    doc: Option<String>,
+    priority: u8,
+    scope_len: usize,
+    order_rev: usize,
+}
+
+const BUILTIN_TYPE_NAMES: &[&str] = &[
+    "unit", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f64", "String", "List",
+    "Array", "Slice", "Fn", "Ptr", "Self",
+];
+
+fn is_type_kind(kind: AnalysisSymbolKind) -> bool {
+    matches!(
+        kind,
+        AnalysisSymbolKind::Struct | AnalysisSymbolKind::Trait | AnalysisSymbolKind::Enum
+    )
+}
+
+fn local_visible(index: &DocumentIndex, symbol: &completion::LocalSymbol, offset: usize) -> bool {
+    let hidden_by_lambda = index.lambda_scopes.iter().any(|scope| {
+        scope.start <= offset
+            && offset < scope.end
+            && !(symbol.scope.start >= scope.start && symbol.scope.end <= scope.end)
+    });
+    !hidden_by_lambda
+        && symbol.scope.start <= offset
+        && offset < symbol.scope_end
+        && symbol.visible_from <= offset
+        && symbol.definition.start <= offset
+}
+
+fn analysis_symbol_match<'a>(
+    document: &'a Document,
+    local: &completion::LocalSymbol,
+) -> Option<&'a slopic_core::analysis::AnalysisSymbol> {
+    document.analysis.symbols.iter().find(|symbol| {
+        symbol.name == local.name
+            && symbol.definition.start == local.definition.start
+            && symbol.definition.end == local.definition.end
+    })
+}
+
+fn resolve_import_canonical(
+    import: &completion::ImportBinding,
+    workspace: Option<&Workspace>,
+) -> Option<String> {
+    let workspace = workspace?;
+    if let Some(bindings) = workspace.module_exports.get(&import.module) {
+        if let Some(binding) = bindings
+            .iter()
+            .find(|binding| binding.name == import.path || binding.name == import.alias)
+        {
+            return Some(binding.canonical.clone());
+        }
+    }
+    let direct = format!("{}:{}", import.module, import.path);
+    if workspace.symbols.contains_key(&direct) {
+        return Some(direct);
+    }
+    if workspace.symbols.contains_key(&import.path) {
+        return Some(import.path.clone());
+    }
+    None
+}
+
+fn visible_completion_entries(
+    uri: &str,
+    document: &Document,
+    workspace: Option<&Workspace>,
+) -> Vec<(String, String)> {
+    let mut entries = workspace
+        .and_then(|workspace| workspace.visible.get(uri))
+        .cloned()
+        .unwrap_or_default();
+    for import in &document.completion.imports {
+        let Some(canonical) = resolve_import_canonical(import, workspace) else {
+            continue;
+        };
+        entries.push((import.alias.clone(), canonical.clone()));
+        if let Some(workspace) = workspace {
+            let prefix = format!("{canonical}:");
+            for key in workspace.symbols.keys() {
+                if let Some(member) = key.strip_prefix(&prefix) {
+                    entries.push((format!("{}:{member}", import.alias), key.clone()));
+                }
+            }
+        }
+    }
+    entries.sort();
+    entries.dedup();
+    entries
+}
+
+fn workspace_symbol_candidate(
+    label: String,
+    canonical: &str,
+    workspace: Option<&Workspace>,
+    priority: u8,
+) -> Option<CompletionCandidate> {
+    let symbol = workspace?.symbols.get(canonical)?;
+    Some(CompletionCandidate {
+        label,
+        kind: CandidateKind::Symbol(symbol.kind),
+        detail: symbol.detail.clone(),
+        doc: symbol.doc.clone(),
+        priority,
+        scope_len: 0,
+        order_rev: 0,
+    })
+}
+
+fn local_symbol_candidate(
+    label: String,
+    document: &Document,
+    index: &DocumentIndex,
+    priority: u8,
+    scope_len: usize,
+    order_rev: usize,
+) -> Option<CompletionCandidate> {
+    if let Some(symbol) = index
+        .symbols
+        .iter()
+        .chain(index.qualified.iter())
+        .find(|symbol| symbol.name == label)
+    {
+        let (mut detail, doc) = if let Some(analysis) = analysis_symbol_match(document, symbol) {
+            (analysis.detail.clone(), analysis.doc.clone())
+        } else {
+            (symbol.detail.clone(), symbol.doc.clone())
+        };
+        if symbol.kind == AnalysisSymbolKind::Function && !label.contains(':') {
+            detail = written_function_detail(&document.analysis, &label).unwrap_or(detail);
+        }
+        return Some(CompletionCandidate {
+            label,
+            kind: CandidateKind::Symbol(symbol.kind),
+            detail,
+            doc,
+            priority,
+            scope_len,
+            order_rev,
+        });
+    }
+    let analysis = document
+        .analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == label)?;
+    Some(CompletionCandidate {
+        label,
+        kind: CandidateKind::Symbol(analysis.kind),
+        detail: analysis.detail.clone(),
+        doc: analysis.doc.clone(),
+        priority,
+        scope_len,
+        order_rev,
+    })
+}
+
+fn finish_candidates(mut candidates: Vec<CompletionCandidate>) -> Vec<CompletionCandidate> {
+    candidates.sort_by(|left, right| {
+        (
+            left.priority,
+            left.scope_len,
+            left.order_rev,
+            left.label.as_str(),
+        )
+            .cmp(&(
+                right.priority,
+                right.scope_len,
+                right.order_rev,
+                right.label.as_str(),
+            ))
+    });
+    let mut seen = HashSet::new();
+    candidates.retain(|candidate| seen.insert(candidate.label.clone()));
+    candidates
+}
+
+fn expression_candidates(
+    document: &Document,
+    index: &DocumentIndex,
+    workspace: Option<&Workspace>,
+    visible: &[(String, String)],
+    offset: usize,
+    prefix: &str,
+) -> Vec<CompletionCandidate> {
+    let mut candidates = Vec::new();
+    for symbol in &index.symbols {
+        if symbol.top_level || symbol.name.contains(':') || !local_visible(index, symbol, offset) {
+            continue;
+        }
+        if !symbol.name.starts_with(prefix) {
+            continue;
+        }
+        let (detail, doc) = if let Some(analysis) = analysis_symbol_match(document, symbol) {
+            (analysis.detail.clone(), analysis.doc.clone())
+        } else {
+            (symbol.detail.clone(), symbol.doc.clone())
+        };
+        let scope_len = symbol.scope_end.saturating_sub(symbol.scope.start);
+        candidates.push(CompletionCandidate {
+            label: symbol.name.clone(),
+            kind: CandidateKind::Symbol(symbol.kind),
+            detail,
+            doc,
+            priority: 0,
+            scope_len,
+            order_rev: usize::MAX.saturating_sub(symbol.order),
+        });
+    }
+    for symbol in document.analysis.visible_symbols(offset) {
+        if symbol.name.contains(':') || !symbol.name.starts_with(prefix) {
+            continue;
+        }
+        match symbol.kind {
+            AnalysisSymbolKind::Builtin | AnalysisSymbolKind::Field => continue,
+            AnalysisSymbolKind::Variable | AnalysisSymbolKind::Parameter => {
+                if index.symbols.iter().any(|local| {
+                    !local.top_level
+                        && local.name == symbol.name
+                        && local_visible(index, local, offset)
+                }) {
+                    continue;
+                }
+                candidates.push(CompletionCandidate {
+                    label: symbol.name.clone(),
+                    kind: CandidateKind::Symbol(symbol.kind),
+                    detail: symbol.detail.clone(),
+                    doc: symbol.doc.clone(),
+                    priority: 1,
+                    scope_len: 1,
+                    order_rev: 1,
+                });
+            }
+            AnalysisSymbolKind::Function
+            | AnalysisSymbolKind::Struct
+            | AnalysisSymbolKind::Trait
+            | AnalysisSymbolKind::Enum
+            | AnalysisSymbolKind::Constructor
+            | AnalysisSymbolKind::Constant => {
+                let detail = if symbol.kind == AnalysisSymbolKind::Function {
+                    written_function_detail(&document.analysis, &symbol.name)
+                        .unwrap_or_else(|| symbol.detail.clone())
+                } else {
+                    symbol.detail.clone()
+                };
+                candidates.push(CompletionCandidate {
+                    label: symbol.name.clone(),
+                    kind: CandidateKind::Symbol(symbol.kind),
+                    detail,
+                    doc: symbol.doc.clone(),
+                    priority: 2,
+                    scope_len: 0,
+                    order_rev: 0,
+                });
+            }
+        }
+    }
+    for symbol in index.symbols.iter().filter(|symbol| symbol.top_level) {
+        if symbol.name.contains(':') || !symbol.name.starts_with(prefix) {
+            continue;
+        }
+        let (mut detail, doc) = if let Some(analysis) = analysis_symbol_match(document, symbol) {
+            (analysis.detail.clone(), analysis.doc.clone())
+        } else {
+            (symbol.detail.clone(), symbol.doc.clone())
+        };
+        if symbol.kind == AnalysisSymbolKind::Function && !symbol.name.contains(':') {
+            detail = written_function_detail(&document.analysis, &symbol.name).unwrap_or(detail);
+        }
+        candidates.push(CompletionCandidate {
+            label: symbol.name.clone(),
+            kind: CandidateKind::Symbol(symbol.kind),
+            detail,
+            doc,
+            priority: 2,
+            scope_len: 0,
+            order_rev: 0,
+        });
+    }
+    for (label, canonical) in visible {
+        if label.contains(':') || !label.starts_with(prefix) {
+            continue;
+        }
+        if let Some(candidate) = workspace_symbol_candidate(label.clone(), canonical, workspace, 2)
+        {
+            candidates.push(candidate);
+        }
+    }
+    for (name, detail) in slopic_core::analysis::BUILTINS {
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        candidates.push(CompletionCandidate {
+            label: (*name).to_owned(),
+            kind: CandidateKind::Symbol(AnalysisSymbolKind::Builtin),
+            detail: (*detail).to_owned(),
+            doc: None,
+            priority: 3,
+            scope_len: 0,
+            order_rev: 0,
+        });
+    }
+    for keyword in KEYWORDS.iter().copied().chain(["&", "&mut", "$"]) {
+        if !keyword.starts_with(prefix) {
+            continue;
+        }
+        let detail = if keyword == "format" {
+            "literal Display formatting -> String; arguments before callbacks".to_owned()
+        } else {
+            String::new()
+        };
+        candidates.push(CompletionCandidate {
+            label: keyword.to_owned(),
+            kind: CandidateKind::Keyword,
+            detail,
+            doc: None,
+            priority: 4,
+            scope_len: 0,
+            order_rev: 0,
+        });
+    }
+    finish_candidates(candidates)
+}
+
+fn qualified_candidates(
+    document: &Document,
+    index: &DocumentIndex,
+    workspace: Option<&Workspace>,
+    visible: &[(String, String)],
+    prefix: &str,
+) -> Vec<CompletionCandidate> {
+    let mut candidates = Vec::new();
+    for (label, canonical) in visible {
+        if !label.contains(':') || !label.starts_with(prefix) {
+            continue;
+        }
+        if let Some(candidate) = workspace_symbol_candidate(label.clone(), canonical, workspace, 1)
+        {
+            candidates.push(candidate);
+        }
+    }
+    for symbol in &index.qualified {
+        if !symbol.name.starts_with(prefix) {
+            continue;
+        }
+        let (detail, doc) = if let Some(analysis) = analysis_symbol_match(document, symbol) {
+            (analysis.detail.clone(), analysis.doc.clone())
+        } else {
+            (symbol.detail.clone(), symbol.doc.clone())
+        };
+        candidates.push(CompletionCandidate {
+            label: symbol.name.clone(),
+            kind: CandidateKind::Symbol(symbol.kind),
+            detail,
+            doc,
+            priority: 0,
+            scope_len: 0,
+            order_rev: symbol.order,
+        });
+    }
+    finish_candidates(candidates)
+}
+
+fn type_candidates(
+    document: &Document,
+    index: &DocumentIndex,
+    workspace: Option<&Workspace>,
+    visible: &[(String, String)],
+    prefix: &str,
+    offset: usize,
+) -> Vec<CompletionCandidate> {
+    let mut candidates = Vec::new();
+    if prefix.contains(':') {
+        for (label, canonical) in visible {
+            if !label.contains(':') || !label.starts_with(prefix) {
+                continue;
+            }
+            let Some(workspace) = workspace else { continue };
+            let Some(symbol) = workspace.symbols.get(canonical) else {
+                continue;
+            };
+            if !is_type_kind(symbol.kind) {
+                continue;
+            }
+            candidates.push(CompletionCandidate {
+                label: label.clone(),
+                kind: CandidateKind::Symbol(symbol.kind),
+                detail: symbol.detail.clone(),
+                doc: symbol.doc.clone(),
+                priority: 1,
+                scope_len: 0,
+                order_rev: 0,
+            });
+        }
+        return finish_candidates(candidates);
+    }
+    for name in BUILTIN_TYPE_NAMES {
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        candidates.push(CompletionCandidate {
+            label: (*name).to_owned(),
+            kind: CandidateKind::Keyword,
+            detail: "type".to_owned(),
+            doc: None,
+            priority: 3,
+            scope_len: 0,
+            order_rev: 0,
+        });
+    }
+    for parameter in &index.type_params {
+        if parameter.scope.start <= offset
+            && offset < parameter.scope_end
+            && parameter.name.starts_with(prefix)
+        {
+            candidates.push(CompletionCandidate {
+                label: parameter.name.clone(),
+                kind: CandidateKind::TypeParameter,
+                detail: "type parameter".to_owned(),
+                doc: None,
+                priority: 0,
+                scope_len: parameter.scope_end.saturating_sub(parameter.scope.start),
+                order_rev: 0,
+            });
+        }
+    }
+    for symbol in &index.symbols {
+        if !symbol.top_level || !is_type_kind(symbol.kind) || !symbol.name.starts_with(prefix) {
+            continue;
+        }
+        let (detail, doc) = if let Some(analysis) = analysis_symbol_match(document, symbol) {
+            (analysis.detail.clone(), analysis.doc.clone())
+        } else {
+            (symbol.detail.clone(), symbol.doc.clone())
+        };
+        candidates.push(CompletionCandidate {
+            label: symbol.name.clone(),
+            kind: CandidateKind::Symbol(symbol.kind),
+            detail,
+            doc,
+            priority: 1,
+            scope_len: 0,
+            order_rev: 0,
+        });
+    }
+    for symbol in document.analysis.visible_symbols(offset) {
+        if !is_type_kind(symbol.kind) || !symbol.name.starts_with(prefix) {
+            continue;
+        }
+        candidates.push(CompletionCandidate {
+            label: symbol.name.clone(),
+            kind: CandidateKind::Symbol(symbol.kind),
+            detail: symbol.detail.clone(),
+            doc: symbol.doc.clone(),
+            priority: 1,
+            scope_len: 0,
+            order_rev: 0,
+        });
+    }
+    for (label, canonical) in visible {
+        if label.contains(':') || !label.starts_with(prefix) {
+            continue;
+        }
+        let Some(workspace) = workspace else { continue };
+        let Some(symbol) = workspace.symbols.get(canonical) else {
+            continue;
+        };
+        if !is_type_kind(symbol.kind) {
+            continue;
+        }
+        candidates.push(CompletionCandidate {
+            label: label.clone(),
+            kind: CandidateKind::Symbol(symbol.kind),
+            detail: symbol.detail.clone(),
+            doc: symbol.doc.clone(),
+            priority: 2,
+            scope_len: 0,
+            order_rev: 0,
+        });
+    }
+    finish_candidates(candidates)
+}
+
+fn take_module_candidates(workspace: Option<&Workspace>, prefix: &str) -> Vec<CompletionCandidate> {
+    let Some(workspace) = workspace else {
+        return Vec::new();
+    };
+    let mut candidates = workspace
+        .module_names
+        .iter()
+        .filter(|module| module.starts_with(prefix))
+        .map(|module| CompletionCandidate {
+            label: module.clone(),
+            kind: CandidateKind::Module,
+            detail: "module".to_owned(),
+            doc: None,
+            priority: 0,
+            scope_len: 0,
+            order_rev: 0,
+        })
+        .collect::<Vec<_>>();
+    candidates = finish_candidates(candidates);
+    candidates
+}
+
+fn take_export_candidates(
+    module: &str,
+    prefix: &str,
+    workspace: Option<&Workspace>,
+) -> Vec<CompletionCandidate> {
+    let Some(workspace) = workspace else {
+        return Vec::new();
+    };
+    let Some(bindings) = workspace.module_exports.get(module) else {
+        return Vec::new();
+    };
+    let mut candidates = Vec::new();
+    for binding in bindings {
+        if !binding.name.starts_with(prefix) {
+            continue;
+        }
+        match workspace.symbols.get(&binding.canonical) {
+            Some(symbol) => candidates.push(CompletionCandidate {
+                label: binding.name.clone(),
+                kind: CandidateKind::Symbol(symbol.kind),
+                detail: symbol.detail.clone(),
+                doc: symbol.doc.clone(),
+                priority: 0,
+                scope_len: 0,
+                order_rev: 0,
+            }),
+            None => candidates.push(CompletionCandidate {
+                label: binding.name.clone(),
+                kind: CandidateKind::Symbol(AnalysisSymbolKind::Function),
+                detail: "export".to_owned(),
+                doc: None,
+                priority: 0,
+                scope_len: 0,
+                order_rev: 0,
+            }),
+        }
+    }
+    finish_candidates(candidates)
+}
+
+fn export_candidates(
+    document: &Document,
+    index: &DocumentIndex,
+    workspace: Option<&Workspace>,
+    visible: &[(String, String)],
+    prefix: &str,
+) -> Vec<CompletionCandidate> {
+    let mut candidates = Vec::new();
+    for name in &index.top_level_names {
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        if let Some(candidate) = local_symbol_candidate(name.clone(), document, index, 0, 0, 0) {
+            candidates.push(candidate);
+            continue;
+        }
+        if let Some((_, canonical)) = visible.iter().find(|(label, _)| label == name) {
+            if let Some(candidate) =
+                workspace_symbol_candidate(name.clone(), canonical, workspace, 0)
+            {
+                candidates.push(candidate);
+            }
+        }
+    }
+    finish_candidates(candidates)
+}
+
+fn field_candidates(
+    document: &Document,
+    index: &DocumentIndex,
+    offset: usize,
+    base: &str,
+    prefix: &str,
+) -> Vec<CompletionCandidate> {
+    if base.is_empty() {
+        return Vec::new();
+    }
+    let mut details = Vec::new();
+    let mut locals = index
+        .symbols
+        .iter()
+        .filter(|symbol| {
+            !symbol.top_level && symbol.name == base && local_visible(index, symbol, offset)
+        })
+        .collect::<Vec<_>>();
+    locals.sort_by_key(|symbol| {
+        (
+            symbol.scope_end.saturating_sub(symbol.scope.start),
+            usize::MAX.saturating_sub(symbol.order),
+        )
+    });
+    for symbol in locals {
+        let detail = analysis_symbol_match(document, symbol)
+            .map_or_else(|| symbol.detail.clone(), |analysis| analysis.detail.clone());
+        details.push(detail);
+    }
+    for symbol in document.analysis.visible_symbols(offset) {
+        if symbol.name == base {
+            details.push(symbol.detail.clone());
+        }
+    }
+    let mut candidates = Vec::new();
+    for detail in details {
+        let mut type_name = detail.trim();
+        loop {
+            if let Some(rest) = type_name.strip_prefix("&mut ") {
+                type_name = rest.trim();
+            } else if let Some(rest) = type_name.strip_prefix('&') {
+                type_name = rest.trim();
+            } else {
+                break;
+            }
+        }
+        let type_name = type_name
+            .split_once('<')
+            .map_or(type_name, |(base, _)| base);
+        let type_name = type_name.rsplit(':').next().unwrap_or(type_name);
+        let Some(fields) = index.struct_fields.get(type_name) else {
+            continue;
+        };
+        for (field, ty) in fields {
+            if !field.starts_with(prefix) {
+                continue;
+            }
+            candidates.push(CompletionCandidate {
+                label: field.clone(),
+                kind: CandidateKind::Symbol(AnalysisSymbolKind::Field),
+                detail: ty.clone(),
+                doc: None,
+                priority: 0,
+                scope_len: 0,
+                order_rev: 0,
+            });
+        }
+    }
+    finish_candidates(candidates)
+}
+
+fn completion_candidates(
+    uri: &str,
+    document: &Document,
+    workspace: Option<&Workspace>,
+    word: &completion::Word,
+    site: &Site,
+    offset: usize,
+) -> Vec<CompletionCandidate> {
+    if word.in_literal_or_comment || matches!(site, Site::None) {
+        return Vec::new();
+    }
+    let prefix = word.prefix.as_str();
+    let index = &document.completion;
+    let visible = visible_completion_entries(uri, document, workspace);
+    match site {
+        Site::TakeModule => take_module_candidates(workspace, prefix),
+        Site::TakeExport { module } => take_export_candidates(module, prefix, workspace),
+        Site::ExportItem => export_candidates(document, index, workspace, &visible, prefix),
+        Site::Qualified => qualified_candidates(document, index, workspace, &visible, prefix),
+        Site::Type => type_candidates(document, index, workspace, &visible, prefix, offset),
+        Site::Field { base } => field_candidates(document, index, offset, base, prefix),
+        Site::Expression => {
+            expression_candidates(document, index, workspace, &visible, offset, prefix)
+        }
+        Site::None => Vec::new(),
     }
 }
 
@@ -3178,6 +4073,343 @@ mod tests {
         };
         assert!(!text.is_char_boundary(span.start));
         let _ = span_range(text, span);
+    }
+
+    fn completion_project(name: &str) -> (PathBuf, String, String) {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("slopium-lsp-{name}-{}-{id}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Slopium.toml"),
+            "[package]\nname = \"completion\"\nversion = \"0.1.0\"\nentry = \"src/main.slp\"\nsource = \"src\"\n\n[dependencies]\nstd = { toolchain = true }\n",
+        )
+        .unwrap();
+        let path = root.join("src/main.slp");
+        fs::write(&path, "(fn main () -> i32 0)\n").unwrap();
+        let uri = path_file_uri(&path.canonicalize().unwrap());
+        (root, uri, "(fn main () -> i32 0)\n".to_owned())
+    }
+
+    fn complete_marked(
+        server: &mut Server,
+        uri: &str,
+        version: i32,
+        marked: &str,
+    ) -> (String, Vec<Value>) {
+        let marker = "<|>";
+        let offset = marked.find(marker).expect("cursor marker is present");
+        let source = marked.replace(marker, "");
+        assert!(server.update(uri.to_owned(), version, source.clone()));
+        let completion = server
+            .completion(&json!({
+                "textDocument": { "uri": uri },
+                "position": offset_position(&source, offset),
+            }))
+            .unwrap();
+        (source, completion["items"].as_array().unwrap().clone())
+    }
+
+    fn labels(items: &[Value]) -> Vec<String> {
+        items
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn completion_filters_take_to_the_named_module_and_unqualified_exports() {
+        let (root, uri, initial) = completion_project("take-context");
+        let mut server = Server::default();
+        assert!(server.update(uri.clone(), 1, initial));
+
+        let (source, items) = complete_marked(
+            &mut server,
+            &uri,
+            2,
+            "(take std:io prin<|>)\n(fn main () -> i32 0)\n",
+        );
+        let found = labels(&items);
+        assert_eq!(
+            found,
+            [
+                "print",
+                "print-bool",
+                "print-i64",
+                "print-u64",
+                "println",
+                "println-bool",
+                "println-i64",
+                "println-u64",
+            ]
+        );
+        assert!(found.iter().all(|label| !label.contains(':')));
+        let println = items
+            .iter()
+            .find(|item| item["label"] == "println")
+            .expect("println is offered");
+        assert_eq!(println["textEdit"]["newText"], "println");
+        assert_eq!(
+            println["textEdit"]["range"],
+            span_range(
+                &source,
+                Span {
+                    start: source.find("prin").unwrap(),
+                    end: source.find("prin").unwrap() + 4,
+                    line: 1,
+                    column: 1,
+                }
+            )
+        );
+
+        // The same form is still half-written: no closing paren and no valid
+        // package analysis. The module's exports are still the only offer.
+        let (_, unfinished) = complete_marked(&mut server, &uri, 3, "(take std:io prin<|>");
+        assert_eq!(labels(&unfinished), found);
+
+        let (_, modules) = complete_marked(
+            &mut server,
+            &uri,
+            4,
+            "(take std:f<|>)\n(fn main () -> i32 0)\n",
+        );
+        let module_labels = labels(&modules);
+        assert_eq!(module_labels, ["std:float", "std:fmt", "std:fs"]);
+        assert!(modules.iter().all(|item| item["kind"] == 9));
+
+        let (_, all_exports) = complete_marked(
+            &mut server,
+            &uri,
+            5,
+            "(take std:io <|>)\n(fn main () -> i32 0)\n",
+        );
+        let exports = labels(&all_exports);
+        assert_eq!(
+            exports,
+            [
+                "OwnedFd",
+                "print",
+                "print-bool",
+                "print-i64",
+                "print-u64",
+                "println",
+                "println-bool",
+                "println-i64",
+                "println-u64",
+                "read-i64",
+                "read-line",
+            ]
+        );
+        assert!(exports.iter().all(|label| !label.contains(':')));
+        assert!(!exports.iter().any(|label| label == "fn" || label == "let"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn completion_scopes_qualified_names_types_and_fields() {
+        let (root, uri, initial) = completion_project("context-sites");
+        let mut server = Server::default();
+        assert!(server.update(uri.clone(), 1, initial));
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            2,
+            "(take std:io println)\n(fn main () -> i32 (std:io:pri<|>))\n",
+        );
+        let qualified = labels(&items);
+        assert_eq!(qualified.len(), 8);
+        assert!(qualified.iter().all(|label| label.starts_with("std:io:")));
+        assert!(qualified.iter().any(|label| label == "std:io:println"));
+        assert!(qualified
+            .iter()
+            .all(|label| !label.starts_with("std:float:")));
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            3,
+            "(take std:option Option)\n(fn main () -> i32 (let o (Option:So<|>)) 0)\n",
+        );
+        assert_eq!(labels(&items), ["Option:Some"]);
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            4,
+            "(enum Tree (Leaf ((value i64))) (Node ((left Tree))))\n(fn main () -> i32 (let t (Tree:Le<|>)) 0)\n",
+        );
+        assert_eq!(labels(&items), ["Tree:Leaf"]);
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            5,
+            "(fn build ((depth i6<|>4)) -> i64 0)\n(fn main () -> i32 0)\n",
+        );
+        let types = labels(&items);
+        assert_eq!(types, ["i64"]);
+        assert_eq!(items[0]["detail"], "type");
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            6,
+            "(fn build () -> T<|>ree 0)\n(enum Tree (Leaf))\n(fn main () -> i32 0)\n",
+        );
+        assert_eq!(labels(&items), ["Tree"]);
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            7,
+            "(struct Point ((x i64) (y i64)))\n(fn main () -> i32\n  (let point (Point :x 1 :y 2))\n  (. point <|>)\n  0)\n",
+        );
+        assert_eq!(labels(&items), ["x", "y"]);
+        let (_, prefixed) = complete_marked(
+            &mut server,
+            &uri,
+            8,
+            "(struct Point ((x i64) (y i64)))\n(fn main () -> i32\n  (let point (Point :x 1 :y 2))\n  (. point x<|>)\n  0)\n",
+        );
+        assert_eq!(labels(&prefixed), ["x"]);
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            9,
+            "(struct Point ((x i64) (y i64)))\n(fn f ((p &Point)) -> i64\n  (. p <|>y))\n(fn main () -> i32 0)\n",
+        );
+        assert_eq!(labels(&items), ["x", "y"]);
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            10,
+            "(fn build () -> i64 1)\n(fn main () -> i32 0)\n(export bui<|>)\n",
+        );
+        assert_eq!(labels(&items), ["build"]);
+        assert_eq!(items[0]["detail"], "fn build() -> i64");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn completion_tracks_local_scopes_and_shadowing_while_typing() {
+        let (root, uri, initial) = completion_project("local-context");
+        let mut server = Server::default();
+        assert!(server.update(uri.clone(), 1, initial));
+        let program = "(take std:io println-i64)\n(fn build ((depth i64)) -> i64\n  (let outer 1)\n  (do\n    (let inner 2)\n    (+ inner outer))\n  (let shadow \"outer\")\n  (do\n    (let shadow 2)\n    shadow)\n  (let value 41)\n  val<|>ue)\n(fn main () -> i32 0)\n";
+        let (_, items) = complete_marked(&mut server, &uri, 2, program);
+        let value = items
+            .iter()
+            .find(|item| item["label"] == "value")
+            .expect("the local binding is offered");
+        assert_eq!(value["detail"], "i64");
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            3,
+            "(take std:io println-i64)\n(fn build () -> i64\n  (let outer 1)\n  (do\n    (let inner 2)\n    (+ inn<|>er outer)))\n(fn main () -> i32 0)\n",
+        );
+        let inner = labels(&items);
+        assert!(inner.contains(&"inner".to_owned()), "{inner:?}");
+        assert!(!inner.contains(&"let".to_owned()));
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            4,
+            "(take std:io println-i64)\n(fn build () -> i64\n  (do\n    (let inner 2)\n    inner)\n  inn<|>er)\n(fn main () -> i32 0)\n",
+        );
+        assert!(!labels(&items).contains(&"inner".to_owned()));
+
+        let (_, inner_shadow) = complete_marked(
+            &mut server,
+            &uri,
+            5,
+            "(take std:io println-i64)\n(fn build () -> i64\n  (let shadow \"outer\")\n  (do\n    (let shadow 2)\n    shadow<|>))\n(fn main () -> i32 0)\n",
+        );
+        let shadow = inner_shadow
+            .iter()
+            .find(|item| item["label"] == "shadow")
+            .unwrap();
+        assert_eq!(shadow["detail"], "i64");
+
+        let (_, outer_shadow) = complete_marked(
+            &mut server,
+            &uri,
+            6,
+            "(take std:io println-i64)\n(fn build () -> i64\n  (let shadow \"outer\")\n  (do\n    (let shadow 2)\n    shadow)\n  shadow<|>)\n(fn main () -> i32 0)\n",
+        );
+        let shadow = outer_shadow
+            .iter()
+            .find(|item| item["label"] == "shadow")
+            .unwrap();
+        assert_eq!(shadow["detail"], "String");
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            7,
+            "(take std:option Option)\n(fn f ((o &(Option i64))) -> i64\n  (match o\n    ((Option:Some value) val<|>ue)))\n(fn main () -> i32 0)\n",
+        );
+        assert!(labels(&items).contains(&"value".to_owned()));
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            8,
+            "(take std:option Option)\n(fn f ((o &(Option i64))) -> i64\n  (match o\n    ((Option:Some value) value))\n  val<|>ue)\n(fn main () -> i32 0)\n",
+        );
+        assert!(!labels(&items).contains(&"value".to_owned()));
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            9,
+            "(fn main () -> i32\n  (let outer 1)\n  (let f (lambda () () -> i64 out<|>er))\n  0)\n",
+        );
+        assert!(!labels(&items).contains(&"outer".to_owned()));
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            10,
+            "(take std:string from-i64)\n(fn main () -> i32\n  (from-i6<|>",
+        );
+        assert_eq!(labels(&items), ["from-i64"]);
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            11,
+            "(take std:string from-i64)\n(fn main () -> i32\n  (std:string:from-i6<|>",
+        );
+        assert_eq!(labels(&items), ["std:string:from-i64"]);
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            12,
+            "(fn main () -> i32\n  (let len 5)\n  le<|>n)\n",
+        );
+        let len = items
+            .iter()
+            .find(|item| item["label"] == "len")
+            .expect("the local shadow of the builtin wins");
+        assert_eq!(len["detail"], "i64");
+        assert_eq!(items[0]["label"], "len");
+
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            13,
+            "(fn main () -> i32\n  le<|>t x 1\n  x)\n",
+        );
+        assert!(!labels(&items).contains(&"x".to_owned()));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

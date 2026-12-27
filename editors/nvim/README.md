@@ -13,7 +13,8 @@
   `nvim-cmp`; при подключённом `slopium-lsp` собственный источник отдаёт
   только snippets — остальное приходит от сервера;
 - `omnifunc` fallback без `nvim-cmp`;
-- semantic tokens, scoped completion, hover, definition, references и rename
+- semantic tokens, контекстное completion (форма, namespace, префикс и локальная
+  область), hover, definition, references и rename
   через `slopium-lsp`;
 - асинхронные project-aware diagnostics после сохранения, если LSP недоступен;
 - buffer-команда `:SlopiumCheck` доступна независимо от наличия LSP. При

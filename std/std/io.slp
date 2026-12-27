@@ -6,7 +6,7 @@
 (take core:fmt Display render)
 (take core:string from-i64 from-u64 to-i64 trim)
 
-; D-192: the empty declaration names a sealed word, not a constructible record.
+; D-194: the empty declaration names a sealed word, not a constructible record.
 ; Raw adoption is private and requires a fresh, valid, uniquely owned descriptor.
 ; Public acquisition and close wait for the stable I/O error contract.
 (struct OwnedFd ())

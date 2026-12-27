@@ -971,6 +971,57 @@ fn render_entry(entry: &Entry, indent: usize, options: &FormatOptions) -> String
     out
 }
 
+/// Whether a top-level entry is a `fn` or `test` declaration, annotations and
+/// all.
+///
+/// A declaration starts with its keyword, so the first child decides it without
+/// looking at the name or the body. That keeps the rule about a declaration's
+/// shape from duplicating what the parser already knows.
+fn heads_a_function_or_test(entry: &Entry) -> bool {
+    matches!(
+        &entry.item,
+        Item::List(items)
+            if matches!(
+                items.first(),
+                Some(Entry {
+                    item: Item::Atom(name),
+                    ..
+                }) if name == "fn" || name == "test"
+            )
+    )
+}
+
+/// Which top-level entries are owed a blank line above them.
+///
+/// Every top-level function or test after the first entry gets one, including
+/// one that follows a `take`, `extern` or type declaration rather than another
+/// function: those are the same boundary between two declarations, and the
+/// standard library and examples already write it that way. The blank belongs
+/// above a run of comments directly attached to the declaration, not between
+/// the comments and the declaration they describe.
+fn blank_line_before(entries: &[Entry]) -> Vec<bool> {
+    let mut blank = entries
+        .iter()
+        .map(|entry| entry.blank_before)
+        .collect::<Vec<_>>();
+    for index in 0..entries.len() {
+        if !heads_a_function_or_test(&entries[index]) {
+            continue;
+        }
+        let mut start = index;
+        while start > 0
+            && matches!(entries[start - 1].item, Item::Comment(_))
+            && !entries[start].blank_before
+        {
+            start -= 1;
+        }
+        if start > 0 {
+            blank[start] = true;
+        }
+    }
+    blank
+}
+
 /// Lay a source file out again from the tree the lossless parse built.
 ///
 /// The front half is what makes `fmt --check` a statement about whitespace: a
@@ -981,11 +1032,12 @@ pub fn format_source(file: &str, source: &str, options: &FormatOptions) -> Compi
     parser::parse(file, &semantic_tokens)?;
     let syntax = parse_lossless(source);
     let entries = entries_of(&syntax.root.children, false);
+    let blank = blank_line_before(&entries);
     let mut output = String::new();
     for (index, entry) in entries.iter().enumerate() {
         if index > 0 {
             output.push('\n');
-            if entry.blank_before {
+            if blank[index] {
                 output.push('\n');
             }
         }
@@ -1056,14 +1108,58 @@ mod tests {
         // `;;` means documentation now (`D-134`), and the formatter has no
         // opinion about it: what hover reads is the bytes the author wrote, so
         // a pass that reflowed or re-indented one would change the sentence.
+        // The blank line goes between the two functions, after the block.
         let source = concat!(
             ";; The answer.\n",
             ";; Two lines of it.\n",
             "(fn answer () -> i64 42)\n",
             "(fn main () -> i32 0)\n",
         );
+        let expected = concat!(
+            ";; The answer.\n",
+            ";; Two lines of it.\n",
+            "(fn answer () -> i64 42)\n",
+            "\n",
+            "(fn main () -> i32 0)\n",
+        );
         let formatted = format_source("test.slp", source, &FormatOptions::default()).unwrap();
-        assert_eq!(formatted, source);
+        assert_eq!(formatted, expected);
+    }
+
+    #[test]
+    fn top_level_functions_and_tests_are_separated_by_one_blank_line() {
+        let source = concat!(
+            "; A file header.\n",
+            "(take std:io println)\n",
+            "(fn first () -> i64 1)\n",
+            "; This comment belongs to `second`.\n",
+            "(fn second () -> i64 2)\n",
+            "(test \"first\" true)\n",
+            "(test \"second\" false)\n",
+            "(fn main () -> i32 0)\n",
+        );
+        let expected = concat!(
+            "; A file header.\n",
+            "(take std:io println)\n",
+            "\n",
+            "(fn first () -> i64 1)\n",
+            "\n",
+            "; This comment belongs to `second`.\n",
+            "(fn second () -> i64 2)\n",
+            "\n",
+            "(test \"first\" true)\n",
+            "\n",
+            "(test \"second\" false)\n",
+            "\n",
+            "(fn main () -> i32 0)\n",
+        );
+        let options = FormatOptions::default();
+        let formatted = format_source("test.slp", source, &options).unwrap();
+        assert_eq!(formatted, expected);
+        assert_eq!(
+            format_source("test.slp", &formatted, &options).unwrap(),
+            expected
+        );
     }
 
     /// Every `.slp` the crate can reach: the bundled library, and the sources

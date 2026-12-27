@@ -818,7 +818,7 @@ failures remain explicit command failures. Ordinary `check` defaults are unchang
 ### Descriptor language-item contract
 
 A supplied SDK defining `std:io:OwnedFd` must provide its empty nongeneric
-canonical declaration and the three private hooks of `D-192`, with their exact
+canonical declaration and the three private hooks of `D-194`, with their exact
 Slopium/C signatures and std namespace provenance. Replacing the spelling or
 C symbol alone is not an ownership declaration. Public FD-bearing SDK wrappers
 are deliberately not admitted until the stable I/O error contract. A caller's

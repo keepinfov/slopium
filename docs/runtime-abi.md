@@ -281,7 +281,7 @@ void sl_rt_fd_drop(int64_t descriptor);
 
 These remain raw hosted ABI operations (`D-190`). The sealed Slopium
 `std:io:OwnedFd` leaf uses them through private, validated SDK declarations
-(`D-192`), rather than making every integer a resource. A caller of close owns
+(`D-194`), rather than making every integer a resource. A caller of close owns
 the descriptor and relinquishes ownership on both success and failure. Repeating
 a close is never safe: a released number may identify an unrelated descriptor.
 No implicit `dup`, handle registry or user-defined destructor is introduced.

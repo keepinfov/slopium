@@ -6,13 +6,18 @@
 ; Unbounded consuming functions and Fn signatures do not clone their arguments.
 (struct Envelope (T) ((value T)))
 (struct Phantom (T) ((tag i64)))
+
 (fn moved (T) ((value T)) -> T value)
+
 (fn consume ((value Descriptor)) -> unit
   (do))
+
 (fn consume-envelope ((value (Envelope Descriptor))) -> unit
   (do))
+
 (fn transform ((step (Fn (Descriptor) Descriptor)) (value Descriptor)) -> Descriptor
   (step value))
+
 (fn main () -> i64
   (let ordinary (OwnedFd :number 7))
   (let ordinary-copy (clone &ordinary))

@@ -265,7 +265,7 @@ locations and definitions name readable store sources with source-text ranges.
 
 ### Sealed descriptors
 
-`D-192` uses the existing code families: `SL0300` refuses construction and record
+`D-194` uses the existing code families: `SL0300` refuses construction and record
 patterns for the sealed canonical `std:io:OwnedFd`, with the attempted expression
 or pattern span. `SL0452` refuses direct or transitive cloning and owned `Fn`
 captures; unbounded generic evidence stays separate from ordinary consuming

@@ -223,6 +223,7 @@ cat >"$check_dir/server-completion.lua" <<'LUA'
 -- bounded by `timeout` in the shell.
 local body = function()
   local project = vim.env.SLOPIUM_COMPLETION_PROJECT
+  vim.g.slopium_lsp = vim.env.SLOPIUM_LSP_SERVER
   vim.cmd("edit " .. project .. "/src/main.slp")
   assert(vim.bo.filetype == "slopium", "filetype did not become `slopium`")
   local bufnr = vim.api.nvim_get_current_buf()
@@ -246,7 +247,7 @@ local body = function()
   local client = assert(vim.lsp.get_client_by_id(client_id))
   local response = client:request_sync("textDocument/completion", {
     textDocument = { uri = vim.uri_from_bufnr(bufnr) },
-    position = { line = 3, character = 8 },
+    position = { line = 2, character = 0 },
   }, 30000)
   assert(response ~= nil, "the completion request timed out")
   assert(response.err == nil, "completion failed: " .. tostring(response.err))
@@ -371,6 +372,81 @@ SLOPIUM_LSP_SERVER="$server" SLOPIUM_COMPLETION_PROJECT="$check_dir/completion" 
     fail "the language-server completion check failed"
   }
 echo "nvim-check: the server's popup completes with the block and the signature ... ok"
+
+# The popup has to respect the form it is opened inside. In a `take` form the
+# module is already written, so the menu offers that module's exports without
+# qualification and replaces only the typed word. This is the shape a real
+# client receives, including the text edit that keeps the labels short.
+mkdir -p "$check_dir/context/src"
+cat > "$check_dir/context/Slopium.toml" <<TOML
+[package]
+name = "context"
+version = "$version"
+entry = "src/main.slp"
+source = "src"
+
+[dependencies]
+std = { toolchain = true }
+TOML
+cat > "$check_dir/context/src/main.slp" <<'SLOPIUM'
+(take std:io prin)
+
+(fn main () -> i32 0)
+SLOPIUM
+
+cat > "$check_dir/context-completion.lua" <<'LUA'
+local body = function()
+  local project = vim.env.SLOPIUM_COMPLETION_PROJECT
+  vim.g.slopium_lsp = vim.env.SLOPIUM_LSP_SERVER
+  vim.cmd("edit " .. project .. "/src/main.slp")
+  local bufnr = vim.api.nvim_get_current_buf()
+  if not vim.wait(30000, function()
+    local clients = vim.lsp.get_clients({ bufnr = bufnr, name = "slopium-lsp" })
+    return #clients > 0 and clients[1].initialized
+  end) then
+    error("the language server never finished initializing")
+  end
+  local client = vim.lsp.get_clients({ bufnr = bufnr, name = "slopium-lsp" })[1]
+  local response = client:request_sync("textDocument/completion", {
+    textDocument = { uri = vim.uri_from_bufnr(bufnr) },
+    position = { line = 0, character = 17 },
+  }, 30000)
+  assert(response ~= nil, "the completion request timed out")
+  assert(response.err == nil, "completion failed: " .. tostring(response.err))
+  local found = false
+  for _, item in ipairs(response.result.items) do
+    assert(not item.label:find(":", 1, true),
+      "take completion kept a namespace qualifier: " .. item.label)
+    assert(item.label ~= "fn" and item.label ~= "let",
+      "take completion offered a keyword: " .. item.label)
+    if item.label == "println" then
+      found = true
+      assert(item.textEdit and item.textEdit.newText == "println",
+        "the text edit did not insert the unqualified name")
+      assert(item.textEdit.range.start.character == 13
+        and item.textEdit.range["end"].character == 17,
+        "the text edit did not replace only the typed word")
+    end
+  end
+  assert(found, "the server did not offer `println` from `std:io`")
+  io.write("nvim-check: take completion offers only the named module's exports\n")
+end
+
+local ok, err = pcall(body)
+if not ok then
+  io.stderr:write(tostring(err) .. "\n")
+  vim.cmd("cquit 1")
+end
+vim.cmd("qa!")
+LUA
+
+SLOPIUM_LSP_SERVER="$server" SLOPIUM_COMPLETION_PROJECT="$check_dir/context" \
+  timeout 180 nvim --headless -u "$check_dir/init.lua" -S "$check_dir/context-completion.lua" \
+  >"$check_dir/nvim.context.stdout" 2>"$check_dir/nvim.context.stderr" || {
+    cat "$check_dir/nvim.context.stdout" "$check_dir/nvim.context.stderr" >&2
+    fail "the language server take-context completion check failed"
+  }
+cat "$check_dir/nvim.context.stdout"
 
 SLOPIUM_COMPLETION_PROJECT="$check_dir/completion" \
   timeout 180 nvim --headless -u "$check_dir/init.lua" -S "$check_dir/scanner-completion.lua" \

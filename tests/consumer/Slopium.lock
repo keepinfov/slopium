@@ -14,7 +14,7 @@ dependencies = [
 name = "core"
 version = "0.18.2"
 source = "toolchain"
-checksum = "1521c7edbfe3a39caed042d01f87599b91dbc5ac99f06fb83374e1b9c13d5aae"
+checksum = "b4559102a7f61fececeddcae9f0988babd21c956ae63e2028752f265d4b128f1"
 dependencies = []
 
 [[package]]
@@ -28,7 +28,7 @@ dependencies = []
 name = "std"
 version = "0.18.2"
 source = "toolchain"
-checksum = "aa68bafa67ec2fbb4fd6a5cbfccea441d5f889991f357c24a430390071ea1c6f"
+checksum = "bad929b87e3e08d8469c3c4d9242edb2fe83a9d50b8bdb45a50bd70c97cad11b"
 dependencies = [
     "core",
 ]
