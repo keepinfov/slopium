@@ -157,4 +157,4 @@ PYTHON
   done
 done
 cat "$work/costs.csv"
-echo 'descriptor-io-check: all available descriptor I/O checks passed' 
+echo 'descriptor-io-check: all available descriptor I/O checks passed'
