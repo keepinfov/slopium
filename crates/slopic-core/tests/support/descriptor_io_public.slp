@@ -1,0 +1,161 @@
+; Injected native failures and whole public-operation allocation costs (D-196).
+(take std:io Pipe ReadOutcome Error Operation ErrorKind pipe close read write)
+(take std:bytes Buffer new reserve append-string size capacity byte-at)
+(take std:result Result)
+(take std:panic panic)
+(export answer)
+(extern "sl_test_io_stage" (stage (number i64)) -> unit)
+(extern "sl_test_io_errno" (native-code) -> i64)
+
+(fn check ((condition bool)) -> unit
+  (when (not condition)
+    (panic &"public descriptor I/O assertion")))
+
+(fn success ((result (Result unit Error))) -> unit
+  (check
+    (match result
+      ((Result:Ok _) true)
+      ((Result:Err _) false|)
+
+(fn failure (T) ((result (Result T Error)) (operation Operation) (kind ErrorKind))
+  -> unit
+  (check
+    (match result
+      ((Result:Ok _) false)
+      ((Result:Err error)
+        (match error
+          ((Error :operation op :kind category :raw-code raw :completed completed)
+            (and (= op operation)
+                 (= category kind)
+                 (= raw (native-code))
+                 (= completed 0|)
+
+(fn make-pipe () -> Pipe
+  (match (pipe)
+    ((Result:Ok value) value)
+    ((Result:Err _)
+      (panic &"public pipe setup")
+      (loop
+        (do|)
+
+(fn make-buffer () -> Buffer
+  (match (new 64)
+    ((Result:Ok value) value)
+    ((Result:Err _)
+      (panic &"public buffer setup")
+      (Buffer :words (list) :used 0 :limit 0|)
+
+(fn answer ((mode i64)) -> i64
+  (when (= mode 16)
+    (stage 0)
+    (failure (pipe) (Operation:Open) (ErrorKind:ResourceLimit))
+    (stage 1)
+    (return 42))
+  (when (= mode 21)
+    (stage 0)
+    (let pair (make-pipe))
+    (stage 1)
+    (return 42))
+  (when (or (= mode 17) (= mode 22))
+    (match (make-pipe)
+      ((Pipe :reader reader :writer writer)
+        (stage 0)
+        (if (= mode 17)
+          (failure (close writer) (Operation:Close) (ErrorKind:Interrupted))
+          (success (close writer)))
+        (stage 1)))
+    (return 42))
+  (match (make-pipe)
+    ((Pipe :reader reader :writer writer)
+      (let mut bytes (make-buffer))
+      (success (append-string &mut bytes &"pre"))
+      (when (and (!= mode 15) (!= mode 18))
+        (success (reserve &mut bytes 64)))
+      (let before (capacity &bytes))
+      (let text "abc")
+      (stage 0)
+      (match mode
+        (0
+          (check
+            (match (write &writer &text 0 3)
+              ((Result:Ok n) (= n 3))
+              (_ false))))
+        (1
+          (check
+            (match (write &writer &text 0 3)
+              ((Result:Ok n) (= n 2))
+              (_ false))))
+        (2 (failure (write &writer &text 0 3) (Operation:Write) (ErrorKind:WriteZero)))
+        (3
+          (failure (write &writer &text 0 3) (Operation:Write) (ErrorKind:Interrupted)))
+        (4 (failure (write &writer &text 0 3) (Operation:Write) (ErrorKind:WouldBlock)))
+        (5 (failure (write &writer &text 0 3) (Operation:Write) (ErrorKind:Closed)))
+        (6
+          (failure (write &writer &text 2 2)
+                   (Operation:Write)
+                   (ErrorKind:InvalidInput)))
+        (7
+          (check
+            (match (write &writer &text 3 0)
+              ((Result:Ok n) (= n 0))
+              (_ false))))
+        (8
+          (check
+            (match (read &reader &mut bytes 40)
+              ((Result:Ok state)
+                (match state
+                  ((ReadOutcome:Data n) (= n 2))
+                  (_ false)))
+              (_ false)))
+          (check (= (size &bytes) 5))
+          (check (and (= (byte-at &bytes 3) 0) (= (byte-at &bytes 4) 255))))
+        (9
+          (check
+            (match (read &reader &mut bytes 1)
+              ((Result:Ok state)
+                (match state
+                  ((ReadOutcome:Eof) true)
+                  (_ false)))
+              (_ false))))
+        (10
+          (failure (read &reader &mut bytes 1)
+                   (Operation:Read)
+                   (ErrorKind:Interrupted)))
+        (11
+          (failure (read &reader &mut bytes 1) (Operation:Read) (ErrorKind:WouldBlock)))
+        (12
+          (failure (read &reader &mut bytes -1)
+                   (Operation:Read)
+                   (ErrorKind:InvalidInput)))
+        (13
+          (failure (read &reader &mut bytes 62)
+                   (Operation:Read)
+                   (ErrorKind:ResourceLimit)))
+        (14
+          (check
+            (match (read &reader &mut bytes 0)
+              ((Result:Ok state)
+                (match state
+                  ((ReadOutcome:NoOp) true)
+                  (_ false)))
+              (_ false))))
+        (15 (failure (read &reader &mut bytes 40) (Operation:Read) (ErrorKind:Other)))
+        (18
+          (check
+            (match (read &reader &mut bytes 40)
+              ((Result:Ok state)
+                (match state
+                  ((ReadOutcome:Data n) (= n 2))
+                  (_ false)))
+              (_ false))))
+        (19 (failure (write &writer &text 0 3) (Operation:Write) (ErrorKind:Other)))
+        (20 (failure (write &writer &text 0 3) (Operation:Write) (ErrorKind:Other)))
+        (_ (panic &"unknown public descriptor I/O case")))
+      (stage 1)
+      (when (and (!= mode 8) (!= mode 18))
+        (check (= (size &bytes) 3)))
+      (check (= (byte-at &bytes 0) 112))
+      (if (or (= mode 15) (= mode 18))
+        (check (> (capacity &bytes) before))
+        (check (= (capacity &bytes) before)))))
+  42)

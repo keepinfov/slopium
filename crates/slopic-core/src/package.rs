@@ -333,7 +333,7 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
 }
 
 // SDK wrappers cannot turn a private raw-adoption hook into a public operation.
-// This phase deliberately leaves public FD-bearing APIs for the I/O error contract.
+// D-196 admits only the exact reviewed public operations below.
 fn validate_resource_exports(
     units: &[ModuleUnit],
     exports: &[HashMap<String, String>],
@@ -411,20 +411,44 @@ fn validate_resource_exports(
             .program
             .functions
             .iter()
-            .map(|item| (&item.name, &item.params, &item.return_type, item.span))
-            .chain(
-                unit.program
-                    .externs
-                    .iter()
-                    .map(|item| (&item.name, &item.params, &item.return_type, item.span)),
-            );
-        for (name, params, result, span) in signatures {
-            if public.contains(name)
-                && params
-                    .iter()
-                    .map(|param| &param.ty)
-                    .chain([result])
-                    .any(|ty| carries_fd(ty, &fields, &mut HashSet::new()))
+            .map(|item| {
+                (
+                    &item.name,
+                    &item.params,
+                    &item.return_type,
+                    item.span,
+                    item.type_params.is_empty() && item.bounds.is_empty(),
+                )
+            })
+            .chain(unit.program.externs.iter().map(|item| {
+                (
+                    &item.name,
+                    &item.params,
+                    &item.return_type,
+                    item.span,
+                    false,
+                )
+            }));
+        for (name, params, result, span, ordinary) in signatures {
+            if !public.contains(name) {
+                continue;
+            }
+            let types = params
+                .iter()
+                .map(|param| param.ty.clone())
+                .collect::<Vec<_>>();
+            if let Some(valid) = ast::descriptor_public_api(name, &types, result) {
+                if !valid || !ordinary {
+                    diagnostics.push(Diagnostic::error(codes::STANDARD_LIBRARY, &unit.path, span,
+                        "public descriptor operations require their exact nongeneric SDK function signatures"));
+                }
+                continue;
+            }
+            if params
+                .iter()
+                .map(|param| &param.ty)
+                .chain([result])
+                .any(|ty| carries_fd(ty, &fields, &mut HashSet::new()))
             {
                 diagnostics.push(Diagnostic::error(codes::STANDARD_LIBRARY, &unit.path, span,
                     "descriptor hooks and FD-bearing SDK wrappers remain private until the public I/O error contract"));

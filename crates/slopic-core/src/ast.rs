@@ -317,9 +317,79 @@ pub(crate) fn descriptor_ffi(name: &str, symbol: &str, params: &[Type], result: 
             Type::I64,
         ),
         "std:io:close-fd" => ("sl_rt_fd_close", vec![fd], Type::I64),
+        "std:io:read-raw" => (
+            "sl_rt_io_read",
+            vec![
+                Type::Ref {
+                    mutable: false,
+                    inner: Box::new(fd),
+                },
+                Type::Ref {
+                    mutable: true,
+                    inner: Box::new(Type::List(Box::new(Type::U64))),
+                },
+                Type::I64,
+                Type::I64,
+            ],
+            Type::I64,
+        ),
+        "std:io:write-raw" => (
+            "sl_rt_io_write",
+            vec![
+                Type::Ref {
+                    mutable: false,
+                    inner: Box::new(fd),
+                },
+                Type::Ref {
+                    mutable: false,
+                    inner: Box::new(Type::String),
+                },
+                Type::I64,
+                Type::I64,
+                Type::I64,
+            ],
+            Type::I64,
+        ),
         _ => return false,
     };
     symbol == expected_symbol && params == expected_params && result == &expected_result
+}
+
+/// Only reviewed public SDK operations may carry the sealed owner (`D-196`).
+/// None means this name has no public resource exception.
+pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) -> Option<bool> {
+    let fd = Type::Named(OWNED_FD_TYPE.into());
+    let borrow = |ty: Type, mutable| Type::Ref {
+        mutable,
+        inner: Box::new(ty),
+    };
+    let outcome = |payload| Type::Apply {
+        name: "core:result:Result".into(),
+        args: vec![payload, Type::Named("core:io:Error".into())],
+    };
+    let (expected, output) = match name {
+        "std:io:pipe" => (vec![], outcome(Type::Named("std:io:Pipe".into()))),
+        "std:io:close" => (vec![fd], outcome(Type::Unit)),
+        "std:io:read" => (
+            vec![
+                borrow(fd, false),
+                borrow(Type::Named("core:bytes:Buffer".into()), true),
+                Type::I64,
+            ],
+            outcome(Type::Named("std:io:ReadOutcome".into())),
+        ),
+        "std:io:write" => (
+            vec![
+                borrow(fd, false),
+                borrow(Type::String, false),
+                Type::I64,
+                Type::I64,
+            ],
+            outcome(Type::I64),
+        ),
+        _ => return None,
+    };
+    Some(params == expected && result == &output)
 }
 
 impl Type {

@@ -11,7 +11,7 @@
 
 ; D-194: the empty declaration names a sealed word, not a constructible record.
 ; Raw adoption is private and requires a fresh, valid, uniquely owned descriptor.
-; Public acquisition and close wait for the stable I/O error contract.
+; D-196 adds reviewed public acquisition/I/O below; these hooks stay private.
 (struct OwnedFd ())
 (extern "sl_rt_fd_adopt" (adopt-fd (descriptor i64)) -> OwnedFd)
 (extern "sl_rt_fd_number" (borrow-fd (descriptor &OwnedFd)) -> i64)
@@ -77,3 +77,117 @@
       (let text (trim &line))
       (to-i64 &text))
     ((Option:None) (Option:None|)
+
+; Immediate byte I/O. Waiting belongs to a later std:io:wait module, not a
+; hidden loop here. Pipe acquisition never exposes an adoptable integer.
+(take core:io Error Operation ErrorKind)
+(take core:result Result)
+(take core:bytes Buffer (size :as buffer-size) (capacity :as buffer-capacity)
+  (limit :as buffer-limit) reserve)
+(take core:panic panic)
+(export Pipe ReadOutcome pipe close read write)
+
+(struct Pipe ((reader OwnedFd) (writer OwnedFd)))
+(enum ReadOutcome
+  NoOp
+  Eof
+  (Data ((count i64|)
+
+(extern "sl_rt_io_pipe" (pipe-raw (ends &mut (List i64))) -> i64)
+(extern "sl_rt_io_read"
+  (read-raw (descriptor &OwnedFd) (words &mut (List u64)) (used i64) (count i64))
+  -> i64)
+(extern "sl_rt_io_write"
+  (write-raw (descriptor &OwnedFd) (text &String) (length i64) (offset i64) (count i64))
+  -> i64)
+(extern "sl_rt_io_error_kind" (error-kind-raw (code i64)) -> i64)
+
+(fn native-error ((operation Operation) (code i64)) -> Error
+  (let kind
+    (match (error-kind-raw code)
+      (1 (ErrorKind:WouldBlock))
+      (2 (ErrorKind:Interrupted))
+      (3 (ErrorKind:TimedOut))
+      (4 (ErrorKind:Cancelled))
+      (5 (ErrorKind:Closed))
+      (6 (ErrorKind:Reset))
+      (7 (ErrorKind:InvalidInput))
+      (8 (ErrorKind:ResourceLimit))
+      (_ (ErrorKind:Other))))
+  (Error :operation operation :kind kind :raw-code code :completed 0))
+
+(fn local-error ((operation Operation) (kind ErrorKind)) -> Error
+  (Error :operation operation :kind kind :raw-code 0 :completed 0))
+
+(fn pipe () -> (Result Pipe Error)
+  (let mut ends (list 0 0))
+  (let status (pipe-raw &mut ends))
+  (let code (last-error))
+  (if (< status 0)
+    (Result:Err (native-error (Operation:Open) code))
+    (do
+      (let reader (adopt-fd (get &ends 0)))
+      (let writer (adopt-fd (get &ends 1)))
+      (Result:Ok (Pipe :reader reader :writer writer|)
+
+(fn close ((descriptor OwnedFd)) -> (Result unit Error)
+  (let status (close-fd descriptor))
+  (let code (last-error))
+  (if (< status 0) (Result:Err (native-error (Operation:Close) code)) (Result:Ok (do|)
+
+(fn read ((descriptor &OwnedFd) (buffer &mut Buffer) (requested i64))
+  -> (Result ReadOutcome Error)
+  (let used (buffer-size buffer))
+  (let bound (buffer-limit buffer))
+  (when (< requested 0)
+    (return (Result:Err (local-error (Operation:Read) (ErrorKind:InvalidInput)))))
+  (when (> requested (- bound used))
+    (return (Result:Err (local-error (Operation:Read) (ErrorKind:ResourceLimit)))))
+  (when (= requested 0)
+    (return (Result:Ok (ReadOutcome:NoOp))))
+  (let needed (+ used requested))
+  (when (> needed (buffer-capacity buffer))
+    (match (reserve buffer needed)
+      ((Result:Ok _) (do))
+      ((Result:Err error)
+        (match error
+          ((Error :operation _ :kind kind :raw-code raw :completed completed)
+            (return
+              (Result:Err
+                (Error :operation (Operation:Read)
+                       :kind kind
+                       :raw-code raw
+                       :completed completed))))))))
+  (match buffer
+    ((Buffer :words words :used length :limit _)
+      (let got (read-raw descriptor words used requested))
+      (let code (last-error))
+      (if (< got 0)
+        (Result:Err (native-error (Operation:Read) code))
+        (if (= got 0)
+          (Result:Ok (ReadOutcome:Eof))
+          (do
+            (when (> got requested)
+              (panic &"descriptor read exceeded its request"))
+            (set length (+ used got))
+            (Result:Ok (ReadOutcome:Data got|)
+
+(fn write ((descriptor &OwnedFd) (text &String) (offset i64) (count i64))
+  -> (Result i64 Error)
+  (let length (len text))
+  (when (or (< offset 0) (< count 0) (> offset length))
+    (return (Result:Err (local-error (Operation:Write) (ErrorKind:InvalidInput)))))
+  (when (> count (- length offset))
+    (return (Result:Err (local-error (Operation:Write) (ErrorKind:InvalidInput)))))
+  (when (= count 0)
+    (return (Result:Ok 0)))
+  (let wrote (write-raw descriptor text length offset count))
+  (let code (last-error))
+  (if (< wrote 0)
+    (Result:Err (native-error (Operation:Write) code))
+    (if (= wrote 0)
+      (Result:Err (local-error (Operation:Write) (ErrorKind:WriteZero)))
+      (do
+        (when (> wrote count)
+          (panic &"descriptor write exceeded its request"))
+        (Result:Ok wrote|)

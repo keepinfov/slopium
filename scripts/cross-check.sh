@@ -251,6 +251,8 @@ for profile in dev release; do
         fail "generic try must compile in $profile"
       [[ "$name" != literal-format ]] ||
         fail "literal format must compile in $profile"
+      [[ "$name" != descriptor-io ]] ||
+        fail "descriptor I/O must compile in $profile"
       [[ "$name" != byte-buffer ]] ||
         fail "byte buffers must compile in $profile"
       [[ "$name" != display ]] ||
@@ -960,7 +962,7 @@ done
 echo "cross-check: $abi_count ABI conformance programs ... ok"
 
 # This SDK fixture links private canonical resource hooks against an interposed
-# syscall oracle; ordinary project fixtures cannot acquire descriptors yet.
+# syscall oracle; the public descriptor-io fixture above covers safe acquisition.
 cargo test -q --manifest-path "$workspace_dir/Cargo.toml" -p slopic-core \
   --test owned_descriptors descriptor_paths_close_once_without_an_owner_box
 

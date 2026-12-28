@@ -1,0 +1,121 @@
+(take std:io OwnedFd Pipe ReadOutcome Error Operation ErrorKind pipe close read write
+  println)
+(take std:bytes Buffer new size capacity append-byte append-string byte-at to-string)
+(take std:result Result)
+(take std:panic assert panic)
+
+(fn make-pipe () -> Pipe
+  (match (pipe)
+    ((Result:Ok pair) pair)
+    ((Result:Err _)
+      (panic &"pipe acquisition failed")
+      (loop
+        (do|)
+
+(fn buffer ((bound i64)) -> Buffer
+  (match (new bound)
+    ((Result:Ok value) value)
+    ((Result:Err _)
+      (panic &"buffer acquisition failed")
+      (Buffer :words (list) :used 0 :limit 0|)
+
+(fn accepted ((answer (Result unit Error))) -> bool
+  (match answer
+    ((Result:Ok _) true)
+    ((Result:Err _) false)))
+
+(fn data-count ((answer (Result ReadOutcome Error))) -> i64
+  (match answer
+    ((Result:Ok outcome)
+      (match outcome
+        ((ReadOutcome:Data count) count)
+        (_ -1)))
+    ((Result:Err _) -2)))
+
+(fn error-is (T)
+  ((answer (Result T Error)) (operation Operation) (kind ErrorKind) (native bool))
+  -> bool
+  (match answer
+    ((Result:Ok _) false)
+    ((Result:Err error)
+      (match error
+        ((Error :operation op :kind category :raw-code raw :completed completed)
+          (and (= op operation)
+               (= category kind)
+               (= completed 0)
+               (if native (> raw 0) (= raw 0|)
+
+(fn main () -> i32
+  (let mut bytes (buffer 256))
+  (let mut index 0)
+  (while (< index 256)
+    (assert (accepted (append-byte &mut bytes (as u8 index))) &"append")
+    (++ index))
+  (let text (to-string &bytes))
+  (let pair (make-pipe))
+  (match pair
+    ((Pipe :reader reader :writer writer)
+      (let mut out (buffer 1024))
+      (assert (accepted (append-string &mut out &"pre")) &"prefix")
+      (assert
+        (error-is (read &reader &mut out 1)
+                  (Operation:Read)
+                  (ErrorKind:WouldBlock)
+                  true)
+        &"would block")
+      (assert
+        (error-is (read &reader &mut out -1)
+                  (Operation:Read)
+                  (ErrorKind:InvalidInput)
+                  false)
+        &"negative read")
+      (assert
+        (error-is (read &reader &mut out 1024)
+                  (Operation:Read)
+                  (ErrorKind:ResourceLimit)
+                  false)
+        &"read limit")
+      (assert
+        (error-is (write &writer &text 255 2)
+                  (Operation:Write)
+                  (ErrorKind:InvalidInput)
+                  false)
+        &"write range")
+      (assert
+        (match (read &reader &mut out 0)
+          ((Result:Ok state)
+            (match state
+              ((ReadOutcome:NoOp) true)
+              (_ false)))
+          ((Result:Err _) false))
+        &"no-op is not eof")
+      (assert
+        (match (write &writer &text 0 256)
+          ((Result:Ok n) (= n 256))
+          ((Result:Err _) false))
+        &"binary write")
+      (assert (= (data-count (read &reader &mut out 512)) 256) &"short append read")
+      (assert (= (size &out) 259) &"published bytes")
+      (set index 0)
+      (while (< index 256)
+        (assert (= (byte-at &out (+ index 3)) index) &"binary bytes")
+        (++ index))
+      (assert (accepted (close writer)) &"close writer")
+      (assert
+        (match (read &reader &mut out 1)
+          ((Result:Ok state)
+            (match state
+              ((ReadOutcome:Eof) true)
+              (_ false)))
+          ((Result:Err _) false))
+        &"positive eof")
+      (assert (= (size &out) 259) &"eof preserves contents")
+      (assert (accepted (close reader)) &"close reader")))
+  (match (make-pipe)
+    ((Pipe :reader reader :writer writer)
+      (assert (accepted (close reader)) &"close peer")
+      (assert
+        (error-is (write &writer &text 0 1) (Operation:Write) (ErrorKind:Closed) true)
+        &"closed pipe is error")))
+  (println &"descriptor io ok")
+  0)

@@ -5074,3 +5074,55 @@ zero progress on a nonempty write as `WriteZero`, preserve cumulative partial
 progress and use one absolute monotonic deadline for retries. `D-194`'s private
 descriptor acquisition/close export guard remains in force. Legacy filesystem
 and process errors are not migrated implicitly.
+
+
+## D-196 — expose single-attempt byte I/O, and keep waiting in its own module
+
+Status: approved · 2026-12-27
+
+Narrow `D-194` only for four nongeneric canonical `std:io` function definitions
+with exact signatures: `pipe`, `close`, `read` and `write`. Keep the sealed
+`OwnedFd` identity, private integer adoption/number/close hooks, existing FFI
+rows and all other FD-bearing SDK wrappers guarded. Add exact private borrowed
+resource ABI rows for `read-raw` and `write-raw`, not arbitrary named-type FFI.
+`Pipe` stores two independently owned ends acquired atomically with Linux
+`pipe2(O_NONBLOCK | O_CLOEXEC)`. Descriptor zero is valid. Explicit public close
+consumes on either result and follows `D-190`'s one-attempt rule. This does not
+migrate legacy filesystem or process interfaces or add duplication or unwinding.
+
+`read` appends to `D-195`'s bounded `Buffer`; it validates metadata and the entire
+request before growth or I/O. Negative size is local `InvalidInput`; exceeding
+remaining limit is local `ResourceLimit`. A zero request is `ReadOutcome:NoOp`
+without a syscall. A positive read returns `Data` with nonzero count, `Eof` or
+an error. Publish only actual bytes. EOF and errors preserve published contents;
+a syscall error after reserve may retain increased initialized capacity. A
+preflight refusal still leaves capacity unchanged. `write` borrows binary
+`String` bytes with a checked offset/count and returns actual progress. Empty
+writes succeed without a syscall; zero progress on a nonempty write is local
+`WriteZero`. Each nonempty raw operation performs one read/write attempt and
+returns short progress, `WouldBlock` or `Interrupted` without retrying it.
+
+Capture native errno before cleanup or allocation, classify it explicitly into
+`core:io:ErrorKind`, and preserve the positive raw cause. Private classification
+codes are not public enum ordinals. I/O validation identifies the I/O operation,
+not an internal Buffer operation. Result, error, buffer and snapshot allocations
+remain ordinary; allocation failure still panics. The initialized word bridge
+borrows payload only, checks bounds and never owns headers or retains pointers.
+Both supported targets are little-endian Linux, so initialized numeric words
+have the byte ordering this direct read bridge requires.
+
+A pipe write must not terminate before its error can be returned. Temporarily
+block `SIGPIPE` in the calling Linux thread, retain prior pending state, attempt
+one write, capture its errno, drain after `EPIPE` only when no `SIGPIPE` was
+already pending, and restore the prior mask and captured errno. Do not install a
+process-wide handler or add a pthread link dependency. Standard signals coalesce:
+this preserves prior pending state, not provenance of a concurrent independent
+signal. Setup/query failures prevent the write. Unexpected drain or restoration
+failure panics rather than returning with an unsafe changed signal state.
+
+Waiting belongs to the later `std:io:wait` layer, which depends on `std:io` and
+is never reexported back into it. That layer uses short `read`/`write`,
+`write-all`, `readable` and `writable` names; the namespace selects waiting,
+while `-all` selects full-range completion. No waiting stub is exported here.
+Cancellation, absolute deadlines, readiness races and cumulative retry progress
+remain the next separately validated delivery, not claims of this raw layer.

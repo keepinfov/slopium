@@ -1,0 +1,7 @@
+(struct OwnedFd ())
+(export OwnedFd)
+(extern "sl_rt_fd_adopt" (adopt-fd (descriptor i64)) -> OwnedFd)
+(extern "sl_rt_fd_number" (borrow-fd (descriptor &OwnedFd)) -> i64)
+(extern "sl_rt_fd_close" (close-fd (descriptor OwnedFd)) -> i64)
+(extern "sl_rt_io_read" (read-raw (descriptor &OwnedFd) (words &mut (List u64)) (used i64) (count i64)) -> i64)
+(export (read-raw :as read-now))
