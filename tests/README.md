@@ -217,3 +217,10 @@ The script compares the exact cost tables across targets/profiles and runs nativ
 ASan/UBSan and Valgrind when available. Tool skips are failures in strict mode.
 C bridges use at least `-O1` so Nix hardening keeps `_FORTIFY_SOURCE` enabled;
 the Slopium objects still independently exercise dev and release profiles.
+The Valgrind-only stdio finalizer closes exactly the known inherited standard
+streams after the fixture's owner/allocator assertions, never arbitrary FDs.
+Independent controls require a clean stdio baseline and exactly two rejected
+leaks (ordinary and fd0) in each profile, with the same finalizer and checker.
+Sanitizer executables retain their reporting streams through teardown.
+The raw fd0 child explicitly releases baseline stdin before acquisition; its
+finalizer then leaves slot zero alone, so a leaked owner there remains visible.

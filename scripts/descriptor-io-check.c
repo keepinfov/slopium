@@ -17,6 +17,9 @@ int64_t sl_rt_io_read(int64_t, uint64_t *, int64_t, int64_t, int64_t);
 int64_t sl_rt_io_write(int64_t, const char *, int64_t, int64_t, int64_t);
 int64_t sl_rt_io_error_kind(int64_t);
 int64_t sl_rt_last_error(void);
+#ifdef SL_TEST_VALGRIND_STDIO
+void sl_test_stdio_release_stdin(void);
+#endif
 
 enum Fault { NONE, PIPE_FAIL, READ_INTR, WRITE_INTR, WRITE_ZERO,
              MASK_FAIL, PENDING_FAIL, RESTORE_FAIL, DRAIN_FAIL };
@@ -238,7 +241,12 @@ static void fatal_control_plane(enum Fault mode) {
 static void fd_zero(void) {
     pid_t pid = fork(); assert(pid >= 0);
     if (pid == 0) {
-        (void)close(0); int64_t fds[2]; pair(fds); assert(fds[0] == 0);
+#ifdef SL_TEST_VALGRIND_STDIO
+        sl_test_stdio_release_stdin();
+#else
+        (void)close(0);
+#endif
+        int64_t fds[2]; pair(fds); assert(fds[0] == 0);
         assert(sl_rt_io_write(fds[1], "z", 1, 0, 1) == 1);
         uint64_t word = 0; assert(sl_rt_io_read(0, &word, 1, 0, 1) == 1 && word == 'z');
         end_pair(fds); exit(0);

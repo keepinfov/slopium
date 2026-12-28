@@ -79,6 +79,41 @@ for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
     cmp "$costs.csv" "$work/costs.csv"
     echo "descriptor-io-check: $target/$profile 23 public faults/costs and fd0 ledger ... ok"
     if [[ "$target" == x86_64-* ]]; then
+      if command -v valgrind >/dev/null; then
+        printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("stdio baseline ok"); return 0; }' > "$work/stdio-main.c"
+        for control in baseline leaks; do
+          executable="$work/$profile-stdio-$control"
+          extra=()
+          [[ "$control" != leaks ]] || extra=(-DSL_TEST_STDIO_LEAKS)
+          "$cc" "${flags[@]}" -O"$level" -g "${extra[@]}" "$work/stdio-main.c" \
+            "$root/scripts/descriptor-io-stdio.c" -o "$executable"
+          status=0
+          run_isolated timeout 60 valgrind --error-exitcode=99 --leak-check=full \
+            --show-leak-kinds=all --errors-for-leak-kinds=all --track-fds=all \
+            --xml=yes --xml-file="$executable.xml" "$executable" \
+            >"$executable.out" 2>"$executable.err" || status=$?
+          if [[ "$control" == baseline ]]; then [[ "$status" == 0 ]];
+          else [[ "$status" == 99 ]]; fi
+          grep -Fxq 'stdio baseline ok' "$executable.out"
+          python3 - "$executable.xml" "$control" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+errors = ET.parse(sys.argv[1]).getroot().findall("error")
+if sys.argv[2] == "baseline":
+    assert not errors, "stdio baseline must leave no errors"
+else:
+    assert len(errors) == 2, "expected exactly ordinary and fd0 leaks"
+    assert all(error.findtext("kind") == "FdNotClosed" for error in errors)
+    descriptors = [int(error.findtext("fd")) for error in errors]
+    assert 0 in descriptors and any(fd >= 3 for fd in descriptors)
+PYTHON
+          if [[ "$control" == baseline ]]; then
+            echo "descriptor-io-check: $profile stdio baseline ... ok"
+          else
+            echo "descriptor-io-check: $profile stdio ordinary/fd0 leak controls rejected ... ok"
+          fi
+        done
+      fi
       negative="$costs-extra"
       "$cc" "${flags[@]}" -O"$level" -DSL_TEST_EXTRA_ALLOCATION "$costs_obj" \
         "$root/scripts/descriptor-io-public-check.c" "$root/runtime/slop_rt_core.c" \
@@ -106,7 +141,8 @@ for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
         echo "descriptor-io-check: $profile/$mode ASan/UBSan ... ok"
         if command -v valgrind >/dev/null; then
           executable="$work/$profile-$mode-valgrind"
-          "$cc" "${flags[@]}" -O"$level" -g "${sources[@]}" \
+          "$cc" "${flags[@]}" -O"$level" -g -DSL_TEST_VALGRIND_STDIO "${sources[@]}" \
+            "$root/scripts/descriptor-io-stdio.c" \
             "$root/runtime/slop_rt_core.c" "$root/runtime/slop_rt_hosted.c" \
             "${extra[@]}" -o "$executable"
           run_isolated timeout 60 valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
