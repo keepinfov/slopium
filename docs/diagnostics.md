@@ -274,3 +274,9 @@ private descriptor hooks, or an FD-bearing SDK export, at its declaration span.
 `SL0200` continues to reject unsupported C parameter and result types; naming a
 private runtime symbol grants no ownership permission. No diagnostic code is
 renumbered or reused.
+
+
+`SL0453` also rejects malformed `D-196` public descriptor SDK signatures,
+generic replacements, extern substitutions and exports of private byte-I/O
+hooks. Only the four reviewed ordinary canonical function signatures gain a
+resource-export exception; a familiar function name alone grants no permission.

@@ -967,5 +967,52 @@ MIR primitive, aggregate loan view or generic narrow collection follows.
 record, canonically exported by `std:io`. Buffer failures are local (raw code
 zero, completed count zero); later hosted operations must snapshot raw OS cause
 and cumulative progress before allocation or cleanup. Records and Result keep
-normal heap costs. `D-194`'s private descriptor hook/export guard remains unchanged;
-this stage adds no syscall mapping, retry/deadline loop or public FD acquisition.
+normal heap costs. This byte/error foundation (`D-195`) did not change `D-194`'s
+private descriptor guard or add syscalls. The subsequent `D-196` delivery below
+admits reviewed immediate I/O, but still no retry/deadline loop.
+
+
+### Immediate descriptor transport
+
+`D-196` narrows the package-level resource export guard for four exact ordinary,
+nongeneric canonical SDK functions. Extern substitutions, malformed signatures,
+private hook aliases and other FD-bearing SDK wrappers remain rejected before
+semantic analysis. The descriptor FFI predicate admits only two additional
+exact private borrowed read/write rows. Existing owner representation, MIR,
+initialization flags, cleanup effects and encoder rules are unchanged. Object
+and differential fixtures exercise the new calls on both backends.
+
+The hosted bridge acquires nonblocking CLOEXEC pipes atomically, captures errno
+before signal cleanup/allocation and touches only checked initialized payload.
+The Slopium wrapper validates Buffer metadata/ranges, reserves before reading,
+and publishes only actual positive progress. The write bridge masks SIGPIPE in
+the calling Linux thread and preserves pre-existing pending state; control-plane
+restoration failure panics rather than returning an altered signal environment.
+Syscall and signal fault injection belongs to test links, not shipped hooks.
+
+There is no hidden retry, global signal handler, descriptor registry or general
+Writer/Drop facility. The subsequent waiting module depends on this raw layer
+without a reverse import; it is not implemented or exported by this delivery.
+
+The public-operation cost oracle links real compiled Slopium wrappers, interposes
+only native calls/allocator hooks, and accounts for every allocation and free.
+It checks 23 paths in each profile/target, including captured error construction,
+short progress, no-op/EOF, cold reserve, consuming close and fd0. The allocator
+deliberately changes both errno and the runtime error slot; the returned Error
+must retain the earlier cause. An extra-allocation negative control must fail.
+Current requested-byte costs (excluding caller setup, not an ABI guarantee):
+
+| Public operation | Allocations | Requested bytes |
+| --- | ---: | ---: |
+| Single write / successful close | 1 | 16 |
+| Warm read with data | 2 | 32 |
+| Read NoOp / EOF | 2 | 24 |
+| Local or native error, without growth | 2 | 48 |
+| Read error after cold reserve | 4 | 128 |
+| Read data after cold reserve | 4 | 112 |
+| Pipe success / failure | 4 | 112 / 128 |
+
+These costs include Result, ReadOutcome, Error, temporary acquisition storage
+and reserve as applicable. A warmed backing buffer does not make the complete
+public call allocation-free. Both allocation and descriptor ledgers must be
+empty after the full owner scope, including errors and descriptor zero.

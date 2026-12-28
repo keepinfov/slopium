@@ -193,3 +193,25 @@ Manual `check-registry-auth` rehearses actual draft access, isolated Docker logi
 Node's home credential read and a registry read before another immutable tag.
 Only packages-read is granted, the publisher is skipped and no image or
 attestation is written. A passing rehearsal is not a successful publication.
+
+
+`descriptor_io.rs` exercises the safe public pipe/close/read/write fixture in
+both profiles, native execution and both target object headers. Four additional
+`owned-fd-sdk-io-*` compile-fail cases retain exact `SL0453` spans/rendering for
+borrowed/generic close, wrong pipe result and a private read-hook alias.
+`scripts/descriptor-io-check.sh`, called by runtime-check, independently injects
+read/write/pipe/signal failures and checks binary bytes, initialized spare guards,
+one syscall, short progress/backpressure, no-op/EOF, fd0, SIGPIPE pending/mask
+state and fail-closed control errors. Public owner code and the oracle run under
+ASan/UBSan and Valgrind when available; strict mode refuses tool skips. The ARM
+matrix executes both profiles through QEMU. The existing descriptor leak controls
+remain independent. Expected panic children release only their raw fixture FDs
+at exit; this is not a production cleanup-unwinding guarantee.
+
+`descriptor-io-public-check.c` and `support/descriptor_io_public.slp` additionally
+exercise 23 public API fault/cost paths in both profiles/targets, with allocation
+and descriptor ledgers and a second pass that requires fd0 acquisition. They
+clobber errno and the runtime slot during allocation to test captured errors,
+include cold-reserve error state, and reject an extra-allocation negative control.
+The script compares the exact cost tables across targets/profiles and runs native
+ASan/UBSan and Valgrind when available. Tool skips are failures in strict mode.

@@ -820,8 +820,10 @@ failures remain explicit command failures. Ordinary `check` defaults are unchang
 A supplied SDK defining `std:io:OwnedFd` must provide its empty nongeneric
 canonical declaration and the three private hooks of `D-194`, with their exact
 Slopium/C signatures and std namespace provenance. Replacing the spelling or
-C symbol alone is not an ownership declaration. Public FD-bearing SDK wrappers
-are deliberately not admitted until the stable I/O error contract. A caller's
+C symbol alone is not an ownership declaration. `D-196` admits four exact
+nongeneric public SDK function definitions, `std:io:pipe`, `close`, `read` and
+`write`, plus exact private borrowed read/write extern rows. Other FD-bearing
+SDK wrappers and all private hook aliases remain refused with `SL0453`. A caller's
 normal functions may still move or borrow the exported type. This is a trusted
 SDK contract, not package discovery inside the compiler or validation of
 arbitrary native C. Compiler protocol `9` invalidates pre-contract build caches;
@@ -838,5 +840,8 @@ Its additive sized-payload packing helper is part of the runtime ABI, not a new
 compiler language item or manifest field. The normal bundled archive checksums
 and module inputs invalidate changed library bytes; no compiler protocol or
 release version is changed. SDKs exposing byte storage must ship the matching
-core source and runtime helper. `D-194`'s private FD exports remain closed even
-though the portable error record is now available.
+core source and runtime helper. `D-196`'s immediate descriptor I/O additionally
+requires its matching hosted helper symbols; portable errors alone do not admit
+arbitrary resource exports. Private integer adoption/number/close hooks remain
+closed. Normal SDK source hashes invalidate changed library contents; no manifest
+format, compiler representation protocol or release version changes here.

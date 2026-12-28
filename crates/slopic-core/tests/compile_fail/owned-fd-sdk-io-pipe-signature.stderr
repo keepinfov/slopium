@@ -1,0 +1,4 @@
+owned-fd-sdk-io-pipe-signature.slp:6:1: error[SL0453]: public descriptor operations require their exact nongeneric SDK function signatures
+  |
+ 6 | (fn pipe () -> i64 0)
+  | ^^^^^^^^^^^^^^^^^^^^^

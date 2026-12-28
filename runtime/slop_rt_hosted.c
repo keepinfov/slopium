@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 /* The half of the runtime that needs a C library.
  *
  * It defines the four symbols `slop_rt_core.c` calls and does not define —
@@ -9,6 +13,8 @@
  * two copies of it agreeing. */
 
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -611,4 +617,93 @@ void sl_rt_fd_drop(int64_t descriptor) {
     (void)sl_rt_fd_close(descriptor);
     sl_last_error = previous_error;
     errno = previous_errno;
+}
+
+/* D-196: these payload bridges borrow storage, never an owner header. */
+static int64_t sl_io_failure(int error) {
+    sl_last_error = error;
+    errno = error;
+    return -1;
+}
+
+int64_t sl_rt_io_pipe(int64_t *out, int64_t count) {
+    sl_last_error = 0;
+    if (count != 2 || out == NULL) return sl_io_failure(EINVAL);
+    int descriptors[2];
+    if (pipe2(descriptors, O_CLOEXEC | O_NONBLOCK) != 0)
+        return sl_io_failure(errno);
+    out[0] = descriptors[0];
+    out[1] = descriptors[1];
+    return 0;
+}
+
+int64_t sl_rt_io_read(int64_t descriptor, uint64_t *words, int64_t count,
+                      int64_t used, int64_t length) {
+    sl_last_error = 0;
+    if (descriptor < 0 || descriptor > INT_MAX) return sl_io_failure(EBADF);
+    if (count < 0 || (uint64_t)count > SIZE_MAX / sizeof(uint64_t) ||
+        used < 0 || length < 0 || used > INT64_MAX - length || (count && !words))
+        return sl_io_failure(EINVAL);
+    int64_t needed = used + length;
+    int64_t required = needed / 8 + (needed % 8 != 0);
+    if (required > count) return sl_io_failure(EINVAL);
+    if (length == 0) return 0;
+    /* Both admitted Linux targets are little-endian: numeric words and their
+     * initialized byte payload have the same ordering. */
+    ssize_t got = read((int)descriptor, (unsigned char *)words + used, (size_t)length);
+    if (got < 0) return sl_io_failure(errno);
+    return (int64_t)got;
+}
+
+int64_t sl_rt_io_write(int64_t descriptor, const char *bytes, int64_t length,
+                       int64_t offset, int64_t count) {
+    sl_last_error = 0;
+    if (descriptor < 0 || descriptor > INT_MAX) return sl_io_failure(EBADF);
+    if (length < 0 || offset < 0 || count < 0 || offset > length ||
+        count > length - offset || (length && !bytes)) return sl_io_failure(EINVAL);
+    if (count == 0) return 0;
+    sigset_t blocked, previous, pending;
+    if (sigemptyset(&blocked) != 0 || sigaddset(&blocked, SIGPIPE) != 0)
+        return sl_io_failure(errno);
+    if (sigprocmask(SIG_BLOCK, &blocked, &previous) != 0)
+        return sl_io_failure(errno);
+    if (sigpending(&pending) != 0) {
+        int saved = errno;
+        if (sigprocmask(SIG_SETMASK, &previous, NULL) != 0)
+            RT_FAIL("cannot restore the signal mask after pipe write");
+        return sl_io_failure(saved);
+    }
+    int was_pending = sigismember(&pending, SIGPIPE);
+    ssize_t wrote = write((int)descriptor, bytes + offset, (size_t)count);
+    int saved = errno;
+    if (wrote < 0 && saved == EPIPE && !was_pending) {
+        struct timespec zero = {0, 0};
+        int received;
+        do { received = sigtimedwait(&blocked, NULL, &zero); }
+        while (received < 0 && errno == EINTR);
+        /* An ignored signal is discarded rather than queued. Standard signals
+         * coalesce, so a previously pending one must never be consumed here. */
+        if (received != SIGPIPE && !(received < 0 && errno == EAGAIN))
+            RT_FAIL("cannot drain the pipe write signal");
+    }
+    if (sigprocmask(SIG_SETMASK, &previous, NULL) != 0)
+        RT_FAIL("cannot restore the signal mask after pipe write");
+    errno = saved;
+    if (wrote < 0) return sl_io_failure(saved);
+    return (int64_t)wrote;
+}
+
+/* Private fixed classification codes, not Slopium enum ordinals. Pure so the
+ * captured failure survives classifying it before an Error is allocated. */
+int64_t sl_rt_io_error_kind(int64_t code) {
+    if (code == EAGAIN || code == EWOULDBLOCK) return 1;
+    if (code == EINTR) return 2;
+    if (code == ETIMEDOUT) return 3;
+    if (code == ECANCELED) return 4;
+    if (code == EBADF || code == EPIPE) return 5;
+    if (code == ECONNRESET) return 6;
+    if (code == EINVAL) return 7;
+    if (code == EMFILE || code == ENFILE || code == ENOMEM || code == ENOBUFS ||
+        code == ENOSPC || code == EOVERFLOW) return 8;
+    return 0;
 }

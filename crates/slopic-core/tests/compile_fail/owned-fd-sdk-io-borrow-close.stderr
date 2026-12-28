@@ -1,0 +1,4 @@
+owned-fd-sdk-io-borrow-close.slp:8:1: error[SL0453]: public descriptor operations require their exact nongeneric SDK function signatures
+  |
+ 8 | (fn close ((descriptor &OwnedFd)) -> (Result unit Error) (Result:Ok (do)))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

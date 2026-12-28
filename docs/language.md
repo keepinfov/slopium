@@ -953,11 +953,38 @@ including unused bodies. There is no implicit OS duplication or user `Drop`.
 The private canonical acquisition, borrowed-number and consuming-close hooks
 are checked with their package provenance and exact ABI signatures. Ordinary
 extern declarations cannot manufacture ownership or reinterpret its word.
-Public acquisition and close wait for the stable I/O error contract; SDK
-exports cannot expose these hooks through aliases, function values or aggregate
-wrappers. `Child`, explicit raw C descriptor interfaces and inherited standard
+`D-196` admits only the exact public `pipe`, `close`, `read` and `write`
+SDK function signatures; private hooks cannot escape through aliases, function
+values or other FD-bearing SDK wrappers. `Child`, explicit raw C descriptor interfaces and inherited standard
 streams retain their existing contracts. This phase allocates no owner box;
 it makes no zero-allocation claim for errors, acquisition or containers.
+
+
+### Immediate descriptor I/O
+
+`std:io:pipe` returns `Result Pipe Error`; `Pipe` contains independent `reader`
+and `writer` owners created with nonblocking and close-on-exec flags. Public
+`close` consumes one owner and reports `Result unit Error` without retrying it.
+`read(&OwnedFd, &mut Buffer, requested)` appends bounded binary bytes and returns
+`Result ReadOutcome Error`: `NoOp` for an empty request, `Eof` only after a
+positive request returns no bytes, or `Data(count)` with nonzero progress.
+`write(&OwnedFd, &String, offset, count)` returns `Result i64 Error` and may be
+short. Empty writes return0 without a syscall; nonempty zero progress is
+`WriteZero`. Negative/range failures are local errors with raw code0/completed0.
+Malformed Buffer metadata still panics before access.
+
+These functions attempt one nonempty syscall; WouldBlock and Interrupted are
+returned, not retried. Captured native errors carry the correct operation,
+positive raw cause and completed0 for a failed single attempt. A failed read
+never publishes bytes; initialized capacity reserved before an OS failure may
+remain larger. A preflight refusal preserves both contents and capacity.
+Ordinary Result/error/reserve allocations are not optimized away by contract.
+
+A closed pipe write reports Closed rather than installing a process-wide
+SIGPIPE handler. The scoped masking/pending-signal caveat is specified in
+`docs/runtime-abi.md`. Waiting operations belong to the subsequent
+`std:io:wait` layer; no such module or deadline/cancellation API is exported by
+this delivery. The later layer depends on `std:io`, never the reverse.
 
 ## Control flow
 

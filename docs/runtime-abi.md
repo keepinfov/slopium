@@ -286,6 +286,51 @@ end of input. The slot is thread-local (`D-108`): threads arrive after 1.0,
 and a symbol's storage class cannot move once the ABI holds, so it moved
 first — each thread already reads only what its own calls left.
 
+### Single-attempt descriptor byte I/O
+
+```c
+int64_t sl_rt_io_pipe(int64_t *out, int64_t count);
+int64_t sl_rt_io_read(int64_t descriptor, uint64_t *words, int64_t count, int64_t used, int64_t length);
+int64_t sl_rt_io_write(int64_t descriptor, const char *bytes, int64_t length, int64_t offset, int64_t count);
+int64_t sl_rt_io_error_kind(int64_t code);
+```
+
+`D-196` adds these symbols without changing older ABI rows. `pipe` requires a
+nonnull initialized two-word output span, calls `pipe2` with `O_NONBLOCK` and
+`O_CLOEXEC`, publishes both native numbers only on success and returns0; failure
+returns-1 with the exact native cause in the slot and leaves the span unchanged.
+The trusted SDK adopts both numbers into separate owners before wrapping them.
+
+`read` borrows initialized word payload, not the List header. Nonnegative used
+and length must add without signed overflow, the rounded required word count
+must fit the supplied initialized count, and count must fit addressable storage.
+Both admitted Linux targets are little-endian. Only the requested byte range may
+be written; logical length is published by Slopium after a positive result.
+`write` borrows immutable binary bytes and checks offset/count by subtraction.
+Neither helper owns or resizes an owner, retains a pointer, allocates a payload,
+or interprets NUL. Invalid native descriptor widths fail before narrowing.
+
+Zero-sized valid requests return0 without a syscall. Each nonempty helper calls
+read/write once and returns a nonnegative byte count or-1 with captured errno.
+A positive read request returning0 means EOF; zero write progress on a nonempty
+request is classified as `WriteZero` by the Slopium wrapper, not by the C slot.
+The payload pointers/counts remain trusted FFI inputs, not a memory sandbox.
+
+Writes temporarily block SIGPIPE only in the calling Linux thread, preserve
+prior pending state, drain after EPIPE only if it was not previously pending,
+and restore the prior mask plus captured errno. There is no global disposition
+change or pthread link requirement. Standard signals coalesce; attribution of a
+concurrent independent SIGPIPE is not promised. Mask setup/query failures return
+before write. Unexpected drain/restoration failure uses the runtime panic path.
+
+`error_kind` is pure: it changes neither errno nor the runtime slot. Its private
+codes are0 Other,1 WouldBlock,2 Interrupted,3 TimedOut,4 Cancelled,5 Closed,
+6 Reset,7 InvalidInput and8 ResourceLimit, explicitly mapped by Slopium rather
+than treated as enum ordinals. EAGAIN/EWOULDBLOCK, EINTR, ETIMEDOUT, ECANCELED,
+EBADF/EPIPE, ECONNRESET and EINVAL map respectively to1 through7. EMFILE, ENFILE,
+ENOMEM, ENOBUFS, ENOSPC and EOVERFLOW map to8; other causes map to0. Allocator
+failure remains panic; this mapping does not make allocation recoverable.
+
 ### Descriptor close primitives
 
 ```c

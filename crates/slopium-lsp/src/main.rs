@@ -4194,6 +4194,10 @@ mod tests {
                 "ErrorKind",
                 "Operation",
                 "OwnedFd",
+                "Pipe",
+                "ReadOutcome",
+                "close",
+                "pipe",
                 "print",
                 "print-bool",
                 "print-i64",
@@ -4202,8 +4206,10 @@ mod tests {
                 "println-bool",
                 "println-i64",
                 "println-u64",
+                "read",
                 "read-i64",
                 "read-line",
+                "write",
             ]
         );
         assert!(exports.iter().all(|label| !label.contains(':')));

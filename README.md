@@ -2103,3 +2103,67 @@ CI запускает этот гейт для обеих GNU-архитекту
 Отдельный пакет `jsonlop` предоставляет строгие типизированные обязательные и
 необязательные поля, JSON Pointer-пути и накопление ошибок валидации. Это API
 библиотеки, не новые формы языка; закреплённый пример — `tests/codecs`.
+
+
+## Однократный I/O дескрипторов
+
+`std:io` теперь даёт `pipe`, `close`, `read`, `write` (`D-196`). У `Pipe` два
+независимых владельца `reader` и `writer`; оба конца создаются с `NONBLOCK` и
+`CLOEXEC`. `close` потребляет владельца даже при ошибке и не повторяет syscall.
+Обычный выход из области закроет оставшиеся владельцы автоматически.
+
+`read` дописывает в `std:bytes:Buffer` и возвращает `Result ReadOutcome Error`:
+`NoOp` для нулевого запроса, `Eof` после положительного запроса без данных или
+`Data` с фактическим ненулевым числом байтов. `write` принимает borrowed String,
+смещение и длину и возвращает фактическое число записанных байтов. Оба вызова
+делают одну попытку: частичный результат, `WouldBlock` и `Interrupted` не прячут
+retry. Нулевой write — успешный no-op; нулевой прогресс непустой записи — ошибка
+`WriteZero`. Нули и старшие байты сохраняются без UTF-8-преобразований.
+
+```lisp
+(take std:io Pipe ReadOutcome pipe close read write println)
+(take std:bytes new to-string)
+(take std:result Result)
+
+(fn main () -> i32
+  (let ends
+    (match (pipe)
+      ((Result:Ok value) value)
+      ((Result:Err _) (return 1))))
+  (match ends
+    ((Pipe :reader reader :writer writer)
+      (when (not
+              (match (write &writer &"abc" 0 3)
+                ((Result:Ok count) (= count 3))
+                ((Result:Err _) false)))
+        (return 1))
+      (when (not
+              (match (close writer)
+                ((Result:Ok _) true)
+                ((Result:Err _) false)))
+        (return 1))
+      (let mut bytes
+        (match (new 64)
+          ((Result:Ok value) value)
+          ((Result:Err _) (return 1))))
+      (match (read &reader &mut bytes 64)
+        ((Result:Ok state)
+          (match state
+            ((ReadOutcome:Data _) (println &(to-string &bytes)))
+            (_ (return 1))))
+        ((Result:Err _) (return 1)))))
+  0)
+```
+
+Ошибка содержит операцию, категорию, исходный положительный OS-код и `completed`.
+Локальные ошибки диапазона имеют код `0`. Перед syscall весь запрос проверяется;
+такой отказ не меняет содержимое или ёмкость. Ошибка syscall чтения не публикует
+байты, но уже увеличенная инициализированная ёмкость может сохраниться. Аллокации
+`Result`, ошибок и reserve остаются обычными; OOM по-прежнему panic.
+
+Запись в закрытый pipe возвращает `Closed`, не устанавливая глобальный SIGPIPE
+handler. Временная маска касается только вызывающего Linux-потока; подробности
+pending-сигнала и fail-closed поведения описаны в `docs/runtime-abi.md`.
+Ожидание с отменой и абсолютным deadline будет отдельным слоем `std:io:wait` с
+короткими `read`/`write`, `write-all`, `readable`/`writable`. В этом этапе модуль
+ожидания ещё не экспортируется; старые ошибки `fs` и `process` не мигрируют.
