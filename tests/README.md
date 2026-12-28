@@ -215,3 +215,5 @@ clobber errno and the runtime slot during allocation to test captured errors,
 include cold-reserve error state, and reject an extra-allocation negative control.
 The script compares the exact cost tables across targets/profiles and runs native
 ASan/UBSan and Valgrind when available. Tool skips are failures in strict mode.
+C bridges use at least `-O1` so Nix hardening keeps `_FORTIFY_SOURCE` enabled;
+the Slopium objects still independently exercise dev and release profiles.

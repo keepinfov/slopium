@@ -45,8 +45,9 @@ for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
     runner=(qemu-aarch64)
     [[ -z "$sysroot" ]] || runner+=(-L "$sysroot")
   fi
+  # Fortified C headers still require optimization for a dev Slopium object.
   for profile in dev release; do
-    optimize=(); level=0
+    optimize=(); level=1
     if [[ "$profile" == release ]]; then optimize=(--optimize); level=2; fi
     oracle="$work/$target-$profile-oracle"
     "$cc" "${flags[@]}" -O"$level" "$root/scripts/descriptor-io-check.c" \
