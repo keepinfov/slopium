@@ -5126,3 +5126,45 @@ is never reexported back into it. That layer uses short `read`/`write`,
 while `-all` selects full-range completion. No waiting stub is exported here.
 Cancellation, absolute deadlines, readiness races and cumulative retry progress
 remain the next separately validated delivery, not claims of this raw layer.
+
+## D-197 — wait with borrowed cancellation, and retain one absolute deadline
+
+Status: approved · 2026-12-28
+
+Extend `D-196` with five exact nongeneric canonical `std:io:wait` functions:
+`readable` and `writable` return `Result unit Error`; `read` retains the immediate
+read payload and result; `write` retains the immediate write payload and result;
+`write-all` returns `Result unit Error`. Each appends a shared borrow of
+`Option std:io:OwnedFd` for cancellation and `Option i64` for an absolute
+`CLOCK_MONOTONIC` nanosecond deadline. The module depends on `std:io`, never the
+reverse. Admit one exact private `wait-raw` ABI row with two borrowed descriptor
+words and scalar control arguments. Keep adoption, extraction, owning close,
+resource identity, representation, generic FFI and all other SDK exports guarded.
+
+Cancellation borrows the read-only FIFO endpoint of a dedicated pipe. Retain its
+unique writer elsewhere; closing that writer makes cancellation sticky through
+`POLLHUP`. Validate the endpoint with `fcntl` and `fstat`, reject unsuitable
+endpoints, and monitor it with zero requested events: readable bytes alone must
+neither cancel nor spin, and the wait never drains the endpoint. External aliases
+or inherited writers delay HUP until every writer closes; no cross-process or
+thread API is implied. Cancellation endpoint errors are errors, not cancellation.
+
+Validate payloads before waiting. A valid zero request returns immediately,
+without consulting cancellation, a deadline or the clock. For nonempty work,
+cancellation precedes expiry, and expiry precedes new I/O. Negative public
+deadlines are invalid; `None` disables the deadline. Check native monotonic
+conversion for overflow, round remaining time up to milliseconds without
+addition overflow, clamp to `INT_MAX`, and recheck the same absolute deadline
+after interruption, timeout, readiness races and short progress. Data HUP/ERR
+permits an I/O attempt to drain trailing bytes or obtain the syscall's error;
+NVAL is an error. Readiness alone promises neither bytes nor an error category.
+
+The native bridge returns private readiness, cancellation and timeout status
+codes, not public enum ordinals. Detected cancellation and expiry have raw code
+zero; native failures retain their immediately captured errno. Public waiting
+I/O reports the outer read/write operation. `write` may return short progress;
+`write-all` advances only the unwritten suffix and reports cumulative completed
+bytes on every recoverable failure, including clock and wait failures. Retry
+only interruption and would-block conditions. Preserve `D-196`'s buffer
+publication and SIGPIPE rules. No zero-allocation claim, result representation
+change, cancellation global or hidden deadline reset follows.

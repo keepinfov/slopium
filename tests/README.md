@@ -224,3 +224,27 @@ leaks (ordinary and fd0) in each profile, with the same finalizer and checker.
 Sanitizer executables retain their reporting streams through teardown.
 The raw fd0 child explicitly releases baseline stdin before acquisition; its
 finalizer then leaves slot zero alone, so a leaked owner there remains visible.
+
+
+`descriptor_wait.rs` covers the five `std:io:wait` exports in both profiles,
+native execution, both target object headers and canonical new sources. Four
+`owned-fd-sdk-wait-*` fixtures assert exact `SL0453` codes, spans and rendering
+for consuming/generic/extern replacements and a private bridge alias. LSP
+completion exposes only the five public exports. Nested source/archive tests
+keep `io:wait` mapped to `io/wait.slp`, without changing existing flat paths.
+
+`scripts/descriptor-wait-check.sh` is called by runtime-check. Its 36-cell strict
+matrix covers both target/profile native/public/fault-cost links, native memory
+checks, extra-allocation negatives, three native mutation negatives and stdio
+baselines/leak controls. The native oracle exercises real close-triggered wakeup,
+ignored cancellation bytes, HUP draining, checked metadata, fd0, clock failures,
+overflow, timeout rounding/clamping, EINTR and cancellation/expiry/data ordering.
+Fortified `__poll_chk` retains span validation before the same fault oracle.
+The compiled public oracle covers 23 paths and both ordinary/fd0 acquisition,
+checks every written suffix, one unchanged deadline and cumulative errors,
+clobbers errno/the slot during allocation, and requires empty allocation/owner
+ledgers. Exact cost tables must match across profiles/targets; an extra allocation
+must fail. Valgrind-only stdio cleanup never sweeps arbitrary FDs; independent
+controls require zero baseline errors and exactly ordinary/fd0 leak failures.
+Artifacts, including failure logs, remain under ignored `target/descriptor-wait.*`.
+A started or skipped matrix is not a passing acceptance result.

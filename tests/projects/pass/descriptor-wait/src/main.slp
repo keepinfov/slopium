@@ -1,0 +1,149 @@
+(take std:io OwnedFd Pipe ReadOutcome pipe close println (write :as immediate-write))
+(take std:io:wait read write write-all readable writable)
+(take std:bytes Buffer new size capacity append-string to-string)
+(take std:io Error Operation ErrorKind)
+(take std:result Result)
+(take std:option Option)
+(take std:string equals)
+(take std:panic assert panic)
+
+(fn make-pipe () -> Pipe
+  (match (pipe)
+    ((Result:Ok value) value)
+    ((Result:Err _)
+      (panic &"pipe")
+      (loop
+        (do|)
+
+(fn buffer () -> Buffer
+  (match (new 64)
+    ((Result:Ok value) value)
+    ((Result:Err _)
+      (panic &"buffer")
+      (loop
+        (do|)
+
+(fn no-cancel () -> (Option OwnedFd)
+  (Option:None))
+
+(fn no-deadline () -> (Option i64)
+  (Option:None))
+
+(fn accepted (T) ((answer (Result T Error))) -> bool
+  (match answer
+    ((Result:Ok _) true)
+    ((Result:Err _) false)))
+
+(fn error-is (T)
+  ((answer (Result T Error)) (operation Operation) (kind ErrorKind) (completed i64))
+  -> bool
+  (match answer
+    ((Result:Ok _) false)
+    ((Result:Err error)
+      (match error
+        ((Error :operation op :kind category :raw-code raw :completed progress)
+          (and (= op operation) (= category kind) (= raw 0) (= progress completed|)
+
+(fn main () -> i32
+  (let none (no-cancel))
+  (let forever (no-deadline))
+  (let expired (Option:Some 0))
+  (let invalid (Option:Some -1))
+  (match (make-pipe)
+    ((Pipe :reader reader :writer writer)
+      (match (make-pipe)
+        ((Pipe :reader cancel-reader :writer cancel-writer)
+          (let mut bytes (buffer))
+          (let unsuitable (Option:Some cancel-writer))
+          (assert (accepted (read &reader &mut bytes 0 &unsuitable &invalid))
+                  &"zero read")
+          (assert (= (capacity &bytes) 0) &"zero reserves nothing")
+          (assert (accepted (write &writer &"" 0 0 &unsuitable &invalid)) &"zero write")
+          (assert (accepted (write-all &writer &"" 0 0 &unsuitable &invalid))
+                  &"zero all")
+          (assert
+            (error-is (read &reader &mut bytes -1 &none &forever)
+                      (Operation:Read)
+                      (ErrorKind:InvalidInput)
+                      0)
+            &"negative request")
+          (assert
+            (error-is (write &writer &"x" 1 1 &none &forever)
+                      (Operation:Write)
+                      (ErrorKind:InvalidInput)
+                      0)
+            &"range")
+          (assert
+            (error-is (writable &writer &none &invalid)
+                      (Operation:Wait)
+                      (ErrorKind:InvalidInput)
+                      0)
+            &"negative deadline")
+          (assert
+            (error-is (writable &writer &none &expired)
+                      (Operation:Wait)
+                      (ErrorKind:TimedOut)
+                      0)
+            &"expiry before ready")
+          (assert (accepted (write-all &writer &"abcdef" 0 6 &none &forever))
+                  &"all bytes")
+          (assert (accepted (append-string &mut bytes &"pre")) &"prefix")
+          (let cancellation (Option:Some cancel-reader))
+          (match &unsuitable
+            ((Option:Some endpoint)
+              (assert (accepted (immediate-write endpoint &"ignored" 0 7))
+                      &"cancel bytes"))
+            ((Option:None) (panic &"missing endpoint")))
+          (assert (accepted (readable &reader &cancellation &forever))
+                  &"bytes do not cancel")
+          (match (read &reader &mut bytes 20 &cancellation &forever)
+            ((Result:Ok outcome)
+              (match outcome
+                ((ReadOutcome:Data count) (assert (= count 6) &"short read"))
+                (_ (panic &"not data"))))
+            ((Result:Err _) (panic &"read")))
+          (let text (to-string &bytes))
+          (assert (equals &text &"preabcdef") &"append")
+          (assert (= (size &bytes) 9) &"published bytes")
+          (match unsuitable
+            ((Option:Some endpoint)
+              (assert (accepted (close endpoint)) &"cancel close"))
+            ((Option:None) (panic &"missing endpoint")))
+          (assert
+            (error-is (readable &reader &cancellation &expired)
+                      (Operation:Wait)
+                      (ErrorKind:Cancelled)
+                      0)
+            &"cancel before expiry")
+          (assert
+            (error-is (read &reader &mut bytes 1 &cancellation &forever)
+                      (Operation:Read)
+                      (ErrorKind:Cancelled)
+                      0)
+            &"read operation")
+          (assert
+            (error-is (write-all &writer &"x" 0 1 &cancellation &forever)
+                      (Operation:Write)
+                      (ErrorKind:Cancelled)
+                      0)
+            &"write operation")
+          (assert (accepted (write-all &writer &"tail" 0 4 &none &forever))
+                  &"trailing bytes")
+          (assert (accepted (close writer)) &"close writer")
+          (assert (accepted (readable &reader &none &forever)) &"HUP ready")
+          (match (read &reader &mut bytes 20 &none &forever)
+            ((Result:Ok outcome)
+              (match outcome
+                ((ReadOutcome:Data count) (assert (= count 4) &"drain HUP data"))
+                (_ (panic &"HUP lost data"))))
+            ((Result:Err _) (panic &"HUP read")))
+          (let with-tail (to-string &bytes))
+          (assert (equals &with-tail &"preabcdeftail") &"HUP bytes retained")
+          (match (read &reader &mut bytes 1 &none &forever)
+            ((Result:Ok outcome)
+              (match outcome
+                ((ReadOutcome:Eof) (do))
+                (_ (panic &"not EOF"))))
+            ((Result:Err _) (panic &"EOF")))))))
+  (println &"descriptor wait ok")
+  0)

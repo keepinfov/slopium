@@ -60,7 +60,7 @@ pub fn std_entries(package: &ToolchainPackage, version: &Version) -> Vec<Entry> 
     )];
     for (module, source) in package.modules {
         entries.push(Entry::file(
-            format!("{prefix}/src/{module}.slp"),
+            format!("{prefix}/src/{}.slp", module.replace(':', "/")),
             source.as_bytes().to_vec(),
         ));
     }
@@ -121,6 +121,21 @@ mod tests {
             .get(CORE_PACKAGE)
             .expect("`std` depends on `core`");
         assert!(dependency.toolchain.is_some(), "from the toolchain");
+    }
+
+    #[test]
+    fn nested_bundled_modules_use_archive_directories() {
+        let version = Version::new(1, 2, 3);
+        let package = toolchain_package(STD_PACKAGE).unwrap();
+        let entries = std_entries(package, &version);
+        let prefix = prefix_for(package.name, &version);
+        let path = format!("{prefix}/src/io/wait.slp");
+        let entry = entries.iter().find(|entry| entry.path == path).unwrap();
+        assert_eq!(entry.bytes, include_bytes!("../../../std/std/io/wait.slp"));
+        assert!(entries.iter().all(|entry| !entry.path.contains(':')));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.path == format!("{prefix}/src/io.slp")));
     }
 
     /// Two runs of the same toolchain describe the same library, or the digest

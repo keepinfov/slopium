@@ -27,7 +27,7 @@ pub(super) fn add_bundled_sources(
     for (module, embedded) in bundled.modules {
         let path = tree
             .join("src")
-            .join(format!("{module}.slp"))
+            .join(format!("{}.slp", module.replace(':', "/")))
             .canonicalize()
             .map_err(|error| format!("cannot resolve bundled source: {error}"))?;
         let text = fs::read_to_string(&path)

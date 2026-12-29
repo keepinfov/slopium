@@ -82,6 +82,7 @@ pub const TOOLCHAIN_PACKAGES: &[ToolchainPackage] = &[
             ("set", include_str!("../../../std/std/set.slp")),
             ("fmt", include_str!("../../../std/std/fmt.slp")),
             ("io", include_str!("../../../std/std/io.slp")),
+            ("io:wait", include_str!("../../../std/std/io/wait.slp")),
             ("float", include_str!("../../../std/std/float.slp")),
             ("process", include_str!("../../../std/std/process.slp")),
             ("fs", include_str!("../../../std/std/fs.slp")),
@@ -132,12 +133,21 @@ pub fn toolchain_module_path(package: &str, module: &str) -> String {
 /// The path on disk, relative to the repository root, that a bundled module is
 /// embedded from. Only the formatting test wants this.
 pub fn toolchain_source_path(package: &str, module: &str) -> String {
-    format!("std/{package}/{module}.slp")
+    format!("std/{package}/{}.slp", module.replace(':', "/"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_module_source_paths_use_directories() {
+        assert_eq!(
+            toolchain_source_path("std", "io:wait"),
+            "std/std/io/wait.slp"
+        );
+        assert_eq!(toolchain_source_path("std", "io"), "std/std/io.slp");
+    }
 
     #[test]
     fn language_items_name_modules_that_exist() {

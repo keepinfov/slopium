@@ -1,0 +1,6 @@
+(take std:io OwnedFd)
+(take core:option Option)
+(take core:result Result)
+(take core:io Error)
+(fn readable (T) ((descriptor &OwnedFd) (cancellation &(Option OwnedFd)) (deadline &(Option i64))) -> (Result unit Error) (Result:Ok (do)))
+(export readable)

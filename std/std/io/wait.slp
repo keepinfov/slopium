@@ -1,0 +1,154 @@
+; Waiting is selected by the module, not by hidden retries in std:io.
+; All retries share the caller's single absolute monotonic deadline (D-197).
+(take std:io OwnedFd ReadOutcome (read :as immediate-read) (write :as immediate-write))
+(take core:bytes Buffer (size :as buffer-size) (limit :as buffer-limit))
+(take core:io Error Operation ErrorKind)
+(take core:result Result)
+(take core:option Option)
+(export readable writable read write write-all)
+
+(extern "sl_rt_io_wait"
+  (wait-raw (descriptor &OwnedFd)
+            (cancellation &OwnedFd)
+            (enabled i64)
+            (interest i64)
+            (deadline i64))
+  -> i64)
+(extern "sl_rt_last_error" (last-error) -> i64)
+(extern "sl_rt_io_error_kind" (error-kind-raw (code i64)) -> i64)
+
+(fn failure ((operation Operation) (kind ErrorKind)) -> Error
+  (Error :operation operation :kind kind :raw-code 0 :completed 0))
+
+(fn native-error ((code i64)) -> Error
+  (let kind
+    (match (error-kind-raw code)
+      (1 (ErrorKind:WouldBlock))
+      (2 (ErrorKind:Interrupted))
+      (3 (ErrorKind:TimedOut))
+      (4 (ErrorKind:Cancelled))
+      (5 (ErrorKind:Closed))
+      (6 (ErrorKind:Reset))
+      (7 (ErrorKind:InvalidInput))
+      (8 (ErrorKind:ResourceLimit))
+      (_ (ErrorKind:Other))))
+  (Error :operation (Operation:Wait) :kind kind :raw-code code :completed 0))
+
+(fn relabel ((error Error) (operation Operation) (completed i64)) -> Error
+  (match error
+    ((Error :operation _ :kind kind :raw-code raw :completed _)
+      (Error :operation operation :kind kind :raw-code raw :completed completed|)
+
+(fn retryable ((error &Error)) -> bool
+  (match error
+    ((Error :operation _ :kind kind :raw-code _ :completed _)
+      (match kind
+        ((ErrorKind:Interrupted) true)
+        ((ErrorKind:WouldBlock) true)
+        (_ false|)
+
+(fn ready
+  ((descriptor &OwnedFd)
+    (cancellation &(Option OwnedFd))
+    (deadline &(Option i64))
+    (interest i64))
+  -> (Result unit Error)
+  (let until
+    (match deadline
+      ((Option:None) -1)
+      ((Option:Some value)
+        (if (< (clone value) 0)
+          (return (Result:Err (failure (Operation:Wait) (ErrorKind:InvalidInput))))
+          (clone value)))))
+  (let status
+    (match cancellation
+      ((Option:None) (wait-raw descriptor descriptor 0 interest until))
+      ((Option:Some source) (wait-raw descriptor source 1 interest until))))
+  (let code (last-error))
+  (match status
+    (0 (Result:Ok (do)))
+    (1 (Result:Err (failure (Operation:Wait) (ErrorKind:Cancelled))))
+    (2 (Result:Err (failure (Operation:Wait) (ErrorKind:TimedOut))))
+    (_ (Result:Err (native-error code|)
+
+(fn readable
+  ((descriptor &OwnedFd) (cancellation &(Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result unit Error)
+  (ready descriptor cancellation deadline 0))
+
+(fn writable
+  ((descriptor &OwnedFd) (cancellation &(Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result unit Error)
+  (ready descriptor cancellation deadline 1))
+
+(fn read
+  ((descriptor &OwnedFd)
+    (buffer &mut Buffer)
+    (requested i64)
+    (cancellation &(Option OwnedFd))
+    (deadline &(Option i64)))
+  -> (Result ReadOutcome Error)
+  (let used (buffer-size buffer))
+  (let bound (buffer-limit buffer))
+  (when (< requested 0)
+    (return (Result:Err (failure (Operation:Read) (ErrorKind:InvalidInput)))))
+  (when (> requested (- bound used))
+    (return (Result:Err (failure (Operation:Read) (ErrorKind:ResourceLimit)))))
+  (when (= requested 0)
+    (return (Result:Ok (ReadOutcome:NoOp))))
+  (loop
+    (match (readable descriptor cancellation deadline)
+      ((Result:Ok _) (do))
+      ((Result:Err error) (return (Result:Err (relabel error (Operation:Read) 0)))))
+    (match (immediate-read descriptor buffer requested)
+      ((Result:Ok outcome) (return (Result:Ok outcome)))
+      ((Result:Err error)
+        (when (not (retryable &error))
+          (return (Result:Err error|)
+
+(fn valid-range ((text &String) (offset i64) (count i64)) -> bool
+  (and (>= offset 0)
+       (>= count 0)
+       (<= offset (len text))
+       (<= count (- (len text) offset|)
+
+(fn write
+  ((descriptor &OwnedFd)
+    (text &String)
+    (offset i64)
+    (count i64)
+    (cancellation &(Option OwnedFd))
+    (deadline &(Option i64)))
+  -> (Result i64 Error)
+  (when (not (valid-range text offset count))
+    (return (Result:Err (failure (Operation:Write) (ErrorKind:InvalidInput)))))
+  (when (= count 0)
+    (return (Result:Ok 0)))
+  (loop
+    (match (writable descriptor cancellation deadline)
+      ((Result:Ok _) (do))
+      ((Result:Err error) (return (Result:Err (relabel error (Operation:Write) 0)))))
+    (match (immediate-write descriptor text offset count)
+      ((Result:Ok completed) (return (Result:Ok completed)))
+      ((Result:Err error)
+        (when (not (retryable &error))
+          (return (Result:Err error|)
+
+(fn write-all
+  ((descriptor &OwnedFd)
+    (text &String)
+    (offset i64)
+    (count i64)
+    (cancellation &(Option OwnedFd))
+    (deadline &(Option i64)))
+  -> (Result unit Error)
+  (when (not (valid-range text offset count))
+    (return (Result:Err (failure (Operation:Write) (ErrorKind:InvalidInput)))))
+  (let mut completed 0)
+  (while (< completed count)
+    (match (write descriptor text (+ offset completed) (- count completed) cancellation
+             deadline)
+      ((Result:Ok wrote) (set completed (+ completed wrote)))
+      ((Result:Err error)
+        (return (Result:Err (relabel error (Operation:Write) completed))))))
+  (Result:Ok (do)))

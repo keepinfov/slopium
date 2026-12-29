@@ -253,6 +253,8 @@ for profile in dev release; do
         fail "literal format must compile in $profile"
       [[ "$name" != descriptor-io ]] ||
         fail "descriptor I/O must compile in $profile"
+      [[ "$name" != descriptor-wait ]] ||
+        fail "descriptor waiting must compile in $profile"
       [[ "$name" != byte-buffer ]] ||
         fail "byte buffers must compile in $profile"
       [[ "$name" != display ]] ||

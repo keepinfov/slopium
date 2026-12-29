@@ -4250,6 +4250,24 @@ mod tests {
     }
 
     #[test]
+    fn completion_exports_only_public_descriptor_wait_operations() {
+        let (root, uri, initial) = completion_project("descriptor-wait");
+        let mut server = Server::default();
+        assert!(server.update(uri.clone(), 1, initial));
+        let (_, items) = complete_marked(
+            &mut server,
+            &uri,
+            2,
+            "(take std:io:wait <|>)\n(fn main () -> i32 0)\n",
+        );
+        assert_eq!(
+            labels(&items),
+            ["read", "readable", "writable", "write", "write-all"]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn completion_scopes_qualified_names_types_and_fields() {
         let (root, uri, initial) = completion_project("context-sites");
         let mut server = Server::default();

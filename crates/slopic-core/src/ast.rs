@@ -350,12 +350,29 @@ pub(crate) fn descriptor_ffi(name: &str, symbol: &str, params: &[Type], result: 
             ],
             Type::I64,
         ),
+        "std:io:wait:wait-raw" => (
+            "sl_rt_io_wait",
+            vec![
+                Type::Ref {
+                    mutable: false,
+                    inner: Box::new(fd.clone()),
+                },
+                Type::Ref {
+                    mutable: false,
+                    inner: Box::new(fd),
+                },
+                Type::I64,
+                Type::I64,
+                Type::I64,
+            ],
+            Type::I64,
+        ),
         _ => return false,
     };
     symbol == expected_symbol && params == expected_params && result == &expected_result
 }
 
-/// Only reviewed public SDK operations may carry the sealed owner (`D-196`).
+/// Only reviewed public SDK operations may carry the sealed owner (`D-196`, `D-197`).
 /// None means this name has no public resource exception.
 pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) -> Option<bool> {
     let fd = Type::Named(OWNED_FD_TYPE.into());
@@ -367,6 +384,20 @@ pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) 
         name: "core:result:Result".into(),
         args: vec![payload, Type::Named("core:io:Error".into())],
     };
+    let cancellation = borrow(
+        Type::Apply {
+            name: "core:option:Option".into(),
+            args: vec![fd.clone()],
+        },
+        false,
+    );
+    let deadline = borrow(
+        Type::Apply {
+            name: "core:option:Option".into(),
+            args: vec![Type::I64],
+        },
+        false,
+    );
     let (expected, output) = match name {
         "std:io:pipe" => (vec![], outcome(Type::Named("std:io:Pipe".into()))),
         "std:io:close" => (vec![fd], outcome(Type::Unit)),
@@ -386,6 +417,35 @@ pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) 
                 Type::I64,
             ],
             outcome(Type::I64),
+        ),
+        "std:io:wait:readable" | "std:io:wait:writable" => (
+            vec![borrow(fd, false), cancellation, deadline],
+            outcome(Type::Unit),
+        ),
+        "std:io:wait:read" => (
+            vec![
+                borrow(fd, false),
+                borrow(Type::Named("core:bytes:Buffer".into()), true),
+                Type::I64,
+                cancellation,
+                deadline,
+            ],
+            outcome(Type::Named("std:io:ReadOutcome".into())),
+        ),
+        "std:io:wait:write" | "std:io:wait:write-all" => (
+            vec![
+                borrow(fd, false),
+                borrow(Type::String, false),
+                Type::I64,
+                Type::I64,
+                cancellation,
+                deadline,
+            ],
+            outcome(if name == "std:io:wait:write-all" {
+                Type::Unit
+            } else {
+                Type::I64
+            }),
         ),
         _ => return None,
     };
