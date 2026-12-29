@@ -845,3 +845,17 @@ requires its matching hosted helper symbols; portable errors alone do not admit
 arbitrary resource exports. Private integer adoption/number/close hooks remain
 closed. Normal SDK source hashes invalidate changed library contents; no manifest
 format, compiler representation protocol or release version changes here.
+
+
+### Waiting module in bundled SDKs
+
+`D-197` adds canonical `std:io:wait` with five exact ordinary nongeneric public
+signatures and one private borrowed descriptor wait ABI row. It does not expose
+raw adoption, extraction, owning close or arbitrary FD-bearing SDK wrappers.
+Malformed/generic/extern substitutes and private aliases still fail `SL0453`.
+The logical embedded module name `io:wait` is stored as `src/io/wait.slp` in the
+ordinary bundled archive and as `std/std/io/wait.slp` in this repository. Flat
+module paths are unchanged. Vendored and toolchain dependencies therefore share
+the usual nested-module layout; no manifest/archive format, compiler protocol or
+release version changes. Changed source bytes update the normal std checksum.
+SDK source and the matching additive hosted wait symbol must travel together.

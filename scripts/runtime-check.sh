@@ -151,6 +151,7 @@ echo "runtime-check: builder copy bounds and byte widening under ASan ... ok"
 "$workspace_dir/scripts/fd-close-check.sh"
 "$workspace_dir/scripts/owned-fd-check.sh"
 "$workspace_dir/scripts/descriptor-io-check.sh"
+"$workspace_dir/scripts/descriptor-wait-check.sh"
 
 # The C an `extern` reaches. Under ASan this is where a borrow handed across
 # the boundary is checked for real: the pointer must be live, and a `String`'s

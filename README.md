@@ -2164,6 +2164,61 @@ retry. Нулевой write — успешный no-op; нулевой прог�
 Запись в закрытый pipe возвращает `Closed`, не устанавливая глобальный SIGPIPE
 handler. Временная маска касается только вызывающего Linux-потока; подробности
 pending-сигнала и fail-closed поведения описаны в `docs/runtime-abi.md`.
-Ожидание с отменой и абсолютным deadline будет отдельным слоем `std:io:wait` с
-короткими `read`/`write`, `write-all`, `readable`/`writable`. В этом этапе модуль
-ожидания ещё не экспортируется; старые ошибки `fs` и `process` не мигрируют.
+Ожидание выбирается импортом `std:io:wait`, описанным ниже; однократные операции
+`std:io` не получают скрытых retry. Старые ошибки `fs` и `process` не мигрируют.
+
+
+## Ожидание I/O, отмена и абсолютный deadline
+
+`std:io:wait` экспортирует `read`, `write`, `write-all`, `readable`, `writable`
+(`D-197`). Read и write ждут/повторяют interrupted/would-block попытки, но могут
+вернуть частичный положительный результат. Только `write-all` завершает весь
+диапазон или возвращает ошибку с суммарным `completed`, не повторяя уже отправленный
+префикс. `readable`/`writable` ждут готовности, не читая и не записывая данные;
+HUP на read-конце не теряет последние байты перед EOF.
+
+Два последних аргумента — borrowed `Option OwnedFd` и `Option i64`: отмена и
+абсолютный `CLOCK_MONOTONIC` deadline в наносекундах. `None` отключает политику.
+Для отмены передайте read-only конец отдельного pipe; его уникальный writer
+закройте или отпустите там, где инициируется отмена. HUP остаётся sticky, bytes
+сами по себе не отменяют ожидание и не вызывают busy loop. Неподходящий endpoint
+возвращает ошибку. Внешние dup/inheritance могут удерживать дополнительные writers
+и задерживать HUP до их закрытия.
+
+Для непустой операции наблюдаемая отмена важнее expiry, а expiry — новой I/O
+попытки. Дедлайн не сбрасывается после EINTR или короткой записи; ошибки часов
+возвращаются явно. Это обычные OS timeouts, не hard-real-time гарантия. Валидный
+нулевой запрос не ждёт и не проверяет cancellation/deadline. Ошибка waiting
+read/write указывает внешнюю операцию; локальные Cancelled/TimedOut имеют raw0.
+
+```lisp
+(take std:io OwnedFd Pipe Error pipe println)
+(take std:io:wait write-all)
+(take std:option Option)
+(take std:result Result)
+
+(fn no-cancel () -> (Option OwnedFd)
+  (Option:None))
+
+(fn no-deadline () -> (Option i64)
+  (Option:None))
+
+(fn send () -> (Result unit Error)
+  (let cancel (no-cancel))
+  (let deadline (no-deadline))
+  (match (try (pipe))
+    ((Pipe :reader reader :writer writer)
+      (write-all &writer &"hello" 0 5 &cancel &deadline|)
+
+(fn main () -> i32
+  (match (send)
+    ((Result:Ok _)
+      (println &"sent")
+      0)
+    ((Result:Err _) 1)))
+```
+
+В примере оба конца закрываются при выходе из области. Для конечного ожидания
+передайте `Some` с проверенным абсолютным значением на основе `std:time:monotonic`,
+а не относительной длительностью. Модуль зависит от `std:io`, но не реэкспортируется
+из него: имена короткие, направление зависимости остаётся односторонним.

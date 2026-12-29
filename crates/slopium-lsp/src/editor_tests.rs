@@ -81,6 +81,32 @@ fn bundled_definition_is_readable_and_has_real_ranges() {
 }
 
 #[test]
+fn nested_bundled_definition_uses_a_readable_source_directory() {
+    let fixture = Fixture::new();
+    fixture.project("");
+    let text = "(take std:io:wait readable)\n(fn main () -> i32 0)";
+    let path = fixture.put("src/main.slp", text);
+    let uri = path_file_uri(&path);
+    let mut server = Server::default();
+    server.update(uri.clone(), 1, text.into());
+    assert!(published(&server, &uri).is_empty());
+    let definition = server
+        .definition(&json!({
+            "textDocument": {"uri": uri},
+            "position": offset_position(text, text.find("readable").unwrap()),
+        }))
+        .unwrap();
+    let target = file_uri_path(definition["uri"].as_str().unwrap()).unwrap();
+    assert!(target.ends_with("src/io/wait.slp"));
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        include_str!("../../../std/std/io/wait.slp")
+    );
+    assert!(definition["range"]["start"]["line"].as_u64().unwrap() > 0);
+    assert_ne!(definition["range"]["start"], definition["range"]["end"]);
+}
+
+#[test]
 fn dependency_context_failure_is_reported_instead_of_unknown_std() {
     let fixture = Fixture::new();
     fixture.project("missing={path='does-not-exist'}\n");

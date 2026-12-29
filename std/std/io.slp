@@ -78,8 +78,8 @@
       (to-i64 &text))
     ((Option:None) (Option:None|)
 
-; Immediate byte I/O. Waiting belongs to a later std:io:wait module, not a
-; hidden loop here. Pipe acquisition never exposes an adoptable integer.
+; Immediate I/O never retries; select std:io:wait. Pipe acquisition exposes
+; no raw integer.
 (take core:io Error Operation ErrorKind)
 (take core:result Result)
 (take core:bytes Buffer (size :as buffer-size) (capacity :as buffer-capacity)

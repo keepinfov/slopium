@@ -953,9 +953,10 @@ including unused bodies. There is no implicit OS duplication or user `Drop`.
 The private canonical acquisition, borrowed-number and consuming-close hooks
 are checked with their package provenance and exact ABI signatures. Ordinary
 extern declarations cannot manufacture ownership or reinterpret its word.
-`D-196` admits only the exact public `pipe`, `close`, `read` and `write`
-SDK function signatures; private hooks cannot escape through aliases, function
-values or other FD-bearing SDK wrappers. `Child`, explicit raw C descriptor interfaces and inherited standard
+`D-196` admits the exact public `pipe`, `close`, `read` and `write` SDK
+signatures; `D-197` additionally admits the five exact `std:io:wait` functions
+below. Private hooks cannot escape through aliases, function values or other
+FD-bearing SDK wrappers. `Child`, explicit raw C descriptor interfaces and inherited standard
 streams retain their existing contracts. This phase allocates no owner box;
 it makes no zero-allocation claim for errors, acquisition or containers.
 
@@ -982,9 +983,43 @@ Ordinary Result/error/reserve allocations are not optimized away by contract.
 
 A closed pipe write reports Closed rather than installing a process-wide
 SIGPIPE handler. The scoped masking/pending-signal caveat is specified in
-`docs/runtime-abi.md`. Waiting operations belong to the subsequent
-`std:io:wait` layer; no such module or deadline/cancellation API is exported by
-this delivery. The later layer depends on `std:io`, never the reverse.
+`docs/runtime-abi.md`. Waiting is selected by importing `std:io:wait` below;
+the immediate functions never acquire a hidden retry loop.
+
+### Waiting descriptor I/O
+
+`std:io:wait` depends on `std:io`, never the reverse (`D-197`). It exports:
+
+- `readable(fd, cancellation, deadline)` and `writable(...)`: `Result unit Error`.
+- `read(fd, buffer, requested, cancellation, deadline)`: `Result ReadOutcome Error`.
+- `write(fd, text, offset, count, cancellation, deadline)`: `Result i64 Error`.
+- `write-all(fd, text, offset, count, cancellation, deadline)`: `Result unit Error`.
+
+The descriptor is shared-borrowed; read's Buffer is exclusive-borrowed. The last
+two parameters are shared borrows of `Option OwnedFd` and `Option i64`. `None`
+disables that policy. Cancellation's `Some` owns a dedicated read-only pipe end;
+keep its unique writer elsewhere and close/drop it to cancel. The wait observes
+HUP without reading bytes, so cancellation is sticky and ordinary readable bytes
+do not cancel or busy-loop. Unsuitable endpoints fail. Foreign duplicated or
+inherited writers delay HUP until every writer closes; no thread/fork API follows.
+
+A deadline is a nonnegative absolute `CLOCK_MONOTONIC` nanosecond value, not a
+relative duration. The same value is checked through interruptions, readiness
+races and short progress, with overflow-safe rounded/clamped poll timeouts.
+Clock failures are recoverable errors. These are OS timeouts, not hard-real-time
+guarantees. For nonempty work, observed cancellation precedes expiry, and expiry
+precedes new I/O. Payload preflight happens first; valid empty requests return
+without waiting or inspecting either policy. Local cancellation/expiry use raw0;
+actual native failures retain their positive cause.
+
+Readiness alone consumes no data. Data HUP/ERR permits I/O to drain trailing
+bytes or obtain the syscall's error; NVAL is an error. Read and write retry
+interrupted/would-block I/O but may return short positive progress. Only
+`write-all` promises full-range completion: it advances the unwritten suffix and
+reports cumulative completed bytes on every recoverable failure, including
+cancellation, expiry and clock/wait errors. Waiting read/write errors identify
+the outer Read/Write operation, while readiness errors identify Wait. Buffer
+publication, SIGPIPE and ordinary allocation costs retain the immediate contract.
 
 ## Control flow
 

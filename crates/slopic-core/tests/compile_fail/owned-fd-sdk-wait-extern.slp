@@ -1,0 +1,6 @@
+(take std:io OwnedFd)
+(take core:option Option)
+(take core:result Result)
+(take core:io Error)
+(extern "sl_rt_io_wait" (readable (descriptor &OwnedFd) (cancellation &(Option OwnedFd)) (deadline &(Option i64))) -> (Result unit Error))
+(export readable)

@@ -1016,3 +1016,42 @@ These costs include Result, ReadOutcome, Error, temporary acquisition storage
 and reserve as applicable. A warmed backing buffer does not make the complete
 public call allocation-free. Both allocation and descriptor ledgers must be
 empty after the full owner scope, including errors and descriptor zero.
+
+
+### Waiting descriptor transport
+
+`D-197` adds exactly five nongeneric SDK export rows and one borrowed-word wait
+FFI row; the existing provenance/shape predicates remain the boundary. No owner,
+MIR, cleanup, aggregate, optimizer or instruction encoding representation changes.
+The embedded module registry names `io:wait`; source and bundled archive paths
+map the separator to `io/wait.slp`, retaining all flat module paths unchanged.
+
+The C bridge validates the cancellation FIFO and uses poll with zero requested
+cancellation events, observing sticky HUP rather than draining bytes. Checked
+monotonic conversion and rounded/clamped remaining time retain one absolute
+deadline through interruptions. Cancellation is checked before expiry and data;
+readiness is not a data/error category. Native statuses are private scalars, not
+public enum ordinals. The Slopium module layers retries and cumulative write-all
+progress over the unchanged immediate operations and relabels failures with the
+outer operation. Payload validation and no-op paths precede policy checks.
+
+The independent native oracle wraps poll, fortified `__poll_chk`, monotonic time
+and metadata queries without disabling hardening; checked spans remain checked.
+Public compiled wrappers have 23 injected fault/cost paths, ordinary and fd0
+owner ledgers, captured-cause checks during allocator slot clobbering and exact
+allocation/byte assertions. Write retries check every suffix and the unchanged
+deadline. Three native mutation controls and an extra-allocation control must be
+rejected; baseline and exact ordinary/fd0 leak controls retain memory-checker
+sensitivity. Native sanitizer/Valgrind and both-profile ARM/QEMU runs remain
+required before acceptance, not assumptions from source inspection.
+
+
+Current measured waiting costs exclude caller setup and include ordinary Result,
+Error, ReadOutcome and retry wrappers; they are not ABI guarantees. A six-byte
+write-all completed in three two-byte writes makes10 allocations/160 requested
+bytes; two transient retries make16/288. Cancellation, timeout or native wait
+failure after two bytes makes9/192, with completed2. A single short waiting write
+makes3/48. Warm EOF makes4/56; warm native read failure4/80; read cancellation or
+expiry4/96. Empty read makes2/24; empty write/write-all1/16. All backing growth
+and Error constructions remain ordinary allocations; warmed storage alone does
+not imply a zero-allocation public operation.

@@ -45,7 +45,11 @@ pub fn input(source: &str, sdk: &str) -> PackageInput {
 }
 
 pub fn diagnostics(name: &str, source: &str) -> Vec<Diagnostic> {
-    let mut package = if name.starts_with("owned-fd-sdk-") {
+    let mut package = if name.starts_with("owned-fd-sdk-wait-") {
+        let mut package = input("(fn main () -> i64 0)", PROTOCOL);
+        package.files.push(file(Some("std"), "io:wait", source));
+        package
+    } else if name.starts_with("owned-fd-sdk-") {
         input("(fn main () -> i64 0)", source)
     } else {
         input(source, PROTOCOL)
@@ -54,7 +58,10 @@ pub fn diagnostics(name: &str, source: &str) -> Vec<Diagnostic> {
         let sdk = package
             .files
             .iter_mut()
-            .find(|file| file.namespace.as_deref() == Some("std"))
+            .find(|file| {
+                file.namespace.as_deref() == Some("std")
+                    && (!name.starts_with("owned-fd-sdk-wait-") || file.module == "io:wait")
+            })
             .unwrap();
         sdk.path = name.into();
     } else {

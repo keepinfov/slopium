@@ -278,5 +278,7 @@ renumbered or reused.
 
 `SL0453` also rejects malformed `D-196` public descriptor SDK signatures,
 generic replacements, extern substitutions and exports of private byte-I/O
-hooks. Only the four reviewed ordinary canonical function signatures gain a
-resource-export exception; a familiar function name alone grants no permission.
+hooks. `D-197` applies the same checks to the five canonical `std:io:wait`
+functions and the private wait bridge. Wrong ownership, generic replacements,
+extern substitutions and exported private wait aliases remain `SL0453` at their
+declaration spans; a familiar function name alone grants no permission.

@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <limits.h>
+#include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,6 +24,7 @@
 #include <string.h>
 #include <sys/random.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -706,4 +708,92 @@ int64_t sl_rt_io_error_kind(int64_t code) {
     if (code == EMFILE || code == ENFILE || code == ENOMEM || code == ENOBUFS ||
         code == ENOSPC || code == EOVERFLOW) return 8;
     return 0;
+}
+
+/* D-197: cancellation observes HUP only; readable bytes must not spin. */
+static int sl_wait_cancel(int descriptor) {
+    struct pollfd source = {descriptor, 0, 0};
+    int status = poll(&source, 1, 0);
+    if (status < 0) return (int)sl_io_failure(errno);
+    if (source.revents & POLLNVAL) return (int)sl_io_failure(EBADF);
+    if (source.revents & POLLERR) return (int)sl_io_failure(EIO);
+    return (source.revents & POLLHUP) ? 1 : 0;
+}
+
+static int sl_wait_timeout(int64_t deadline, int *timeout) {
+    *timeout = -1;
+    if (deadline < 0) return 0;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return (int)sl_io_failure(errno);
+    if (now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1000000000 ||
+        (uint64_t)now.tv_sec > (uint64_t)(INT64_MAX - now.tv_nsec) / 1000000000)
+        return (int)sl_io_failure(EOVERFLOW);
+    int64_t nanos = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+    if (nanos >= deadline) return 2;
+    int64_t remaining = deadline - nanos;
+    int64_t millis = remaining / 1000000 + (remaining % 1000000 != 0);
+    *timeout = millis > INT_MAX ? INT_MAX : (int)millis;
+    return 0;
+}
+
+/* 0 ready, 1 cancelled, 2 expired, -1 native failure. The first three clear
+ * the error slot; they are private statuses, not public ErrorKind ordinals. */
+int64_t sl_rt_io_wait(int64_t descriptor, int64_t cancellation,
+                      int64_t enabled, int64_t interest, int64_t deadline) {
+    sl_last_error = 0;
+    if (descriptor < 0 || descriptor > INT_MAX) return sl_io_failure(EBADF);
+    if ((enabled != 0 && enabled != 1) || (interest != 0 && interest != 1) ||
+        deadline < -1) return sl_io_failure(EINVAL);
+    if (enabled) {
+        if (cancellation < 0 || cancellation > INT_MAX) return sl_io_failure(EBADF);
+        int flags = fcntl((int)cancellation, F_GETFL);
+        if (flags < 0) return sl_io_failure(errno);
+        struct stat metadata;
+        if (fstat((int)cancellation, &metadata) != 0) return sl_io_failure(errno);
+        if ((flags & O_ACCMODE) != O_RDONLY || !S_ISFIFO(metadata.st_mode))
+            return sl_io_failure(EINVAL);
+    }
+    for (;;) {
+        if (enabled) {
+            int cancelled = sl_wait_cancel((int)cancellation);
+            if (cancelled < 0 && sl_last_error == EINTR) {
+                sl_last_error = 0;
+                int ignored_timeout;
+                int interrupted_expiry = sl_wait_timeout(deadline, &ignored_timeout);
+                if (interrupted_expiry != 0) return interrupted_expiry;
+                continue;
+            }
+            if (cancelled != 0) return cancelled;
+        }
+        int timeout;
+        int expired = sl_wait_timeout(deadline, &timeout);
+        if (expired != 0) return expired;
+        struct pollfd sources[2] = {
+            {(int)descriptor, interest == 0 ? POLLIN : POLLOUT, 0},
+            {enabled ? (int)cancellation : -1, 0, 0}
+        };
+        int status = poll(sources, enabled ? 2 : 1, timeout);
+        if (status < 0) {
+            if (errno == EINTR) continue;
+            return sl_io_failure(errno);
+        }
+        /* Check again even when data won the wakeup race. Each check can
+         * observe only its own instant, not signals arriving afterward. */
+        if (enabled) {
+            int cancelled = sl_wait_cancel((int)cancellation);
+            if (cancelled < 0 && sl_last_error == EINTR) {
+                sl_last_error = 0;
+                int ignored_timeout;
+                int interrupted_expiry = sl_wait_timeout(deadline, &ignored_timeout);
+                if (interrupted_expiry != 0) return interrupted_expiry;
+                continue;
+            }
+            if (cancelled != 0) return cancelled;
+        }
+        expired = sl_wait_timeout(deadline, &timeout);
+        if (expired != 0) return expired;
+        if (sources[0].revents & POLLNVAL) return sl_io_failure(EBADF);
+        if (sources[0].revents & (POLLIN | POLLOUT | POLLHUP | POLLERR)) return 0;
+    }
 }

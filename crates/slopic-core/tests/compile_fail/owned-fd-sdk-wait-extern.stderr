@@ -1,0 +1,4 @@
+owned-fd-sdk-wait-extern.slp:5:1: error[SL0453]: public descriptor operations require their exact nongeneric SDK function signatures
+  |
+ 5 | (extern "sl_rt_io_wait" (readable (descriptor &OwnedFd) (cancellation &(Option OwnedFd)) (deadline &(Option i64))) -> (Result unit Error))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

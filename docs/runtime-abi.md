@@ -331,6 +331,30 @@ EBADF/EPIPE, ECONNRESET and EINVAL map respectively to1 through7. EMFILE, ENFILE
 ENOMEM, ENOBUFS, ENOSPC and EOVERFLOW map to8; other causes map to0. Allocator
 failure remains panic; this mapping does not make allocation recoverable.
 
+### Descriptor readiness and cancellation
+
+```c
+int64_t sl_rt_io_wait(int64_t descriptor, int64_t cancellation, int64_t enabled, int64_t interest, int64_t deadline);
+```
+
+`D-197` adds this borrowed-word bridge. `enabled` is0 or1; `interest` is0 for
+reading or1 for writing. The deadline is one absolute nonnegative monotonic
+nanosecond value, or private-ABI sentinel-1 for no deadline. The return is0
+for readiness,1 for cancellation HUP,2 for expiry, or-1 with the exact native
+cause in the slot. Non-error statuses leave the slot zero. These status codes
+are private, not public enum ordinals. No payload, ownership or pointer is kept.
+
+An enabled cancellation endpoint must fit a native descriptor, be read-only
+according to `F_GETFL`, and be a FIFO according to `fstat`. Poll it with zero
+requested events: bytes do not cancel or busy-loop, and HUP remains sticky
+without draining it. NVAL and ERR are errors, never cancellation. Cancellation
+precedes expiry, which precedes data readiness. Native clock conversion checks
+range and overflow; remaining nanoseconds round up to milliseconds without
+addition overflow and clamp to `INT_MAX`. The same deadline is rechecked after
+interruptions and wakeups. Data HUP/ERR means ready for an I/O attempt; data
+NVAL fails with `EBADF`. The SDK maps detected cancellation and expiry to local
+errors with raw0 and preserves actual native failures unchanged.
+
 ### Descriptor close primitives
 
 ```c
