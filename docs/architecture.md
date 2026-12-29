@@ -937,9 +937,15 @@ The LSP supplies bundled sources to standalone package analysis, preserves sourc
 overlays, and publishes resolution/read failures as context errors instead of
 running a second semantic pass without dependencies. Bundled sources are existing
 verified store checkouts; source text accompanies every navigation URI. The
-compiler still receives explicit roots only. Saved-file fallback delegates project
-selection and offline resolution to manager `check --read-only`, and filters
-structured diagnostics by source file before mapping byte offsets into the buffer.
+compiler still receives explicit roots only. Module operands in `take` have their
+own current lossless spans and resolve through the same target-selected source
+map, with global-before-package-relative namespace precedence (`D-198`). They
+navigate to the source file's start, not a synthetic value/type declaration;
+ordinary imported symbols keep their own declaration ranges. Unknown modules or
+unavailable context do not fall back to guessed paths or stale completion maps.
+Saved-file fallback delegates project selection and offline resolution to manager
+`check --read-only`, and filters structured diagnostics by source file before
+mapping byte offsets into the buffer.
 
 
 ## Bounded reusable byte storage

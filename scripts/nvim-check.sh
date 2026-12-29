@@ -32,7 +32,7 @@ trap 'rm -rf "$check_dir"' EXIT
 command -v nvim >/dev/null 2>&1 || skip "no nvim; skipping the editor plugin checks"
 
 cat >"$check_dir/init.lua" <<LUA
-vim.opt.packpath = {}
+vim.opt.packpath = { vim.env.VIMRUNTIME }
 vim.opt.runtimepath = { "$workspace_dir/editors/nvim", vim.env.VIMRUNTIME }
 vim.opt.swapfile = false
 vim.cmd("filetype plugin indent on")
@@ -522,5 +522,30 @@ SLOPIUM_EDITOR_SERVER="$server" \
     fail "the editor project-context check failed"
   }
 cat "$check_dir/editor-context.stdout"
+
+mkdir -p "$check_dir/navigation/src/httplop"
+cat >"$check_dir/navigation/Slopium.toml" <<'TOML'
+[package]
+name = "module-navigation"
+version = "0.1.0"
+source = "src"
+entry = "src/main.slp"
+TOML
+cat >"$check_dir/navigation/src/main.slp" <<'SLOPIUM'
+(take httplop:lib (value :as amount))
+(fn main () -> i32 0)
+SLOPIUM
+cat >"$check_dir/navigation/src/httplop/lib.slp" <<'SLOPIUM'
+(export value)
+(fn value () -> i64 1)
+SLOPIUM
+SLOPIUM_NAVIGATION_PROJECT="$check_dir/navigation" SLOPIUM_LSP_SERVER="$server" \
+  timeout 180 nvim --headless -i NONE -n -u "$check_dir/init.lua" \
+  -S "$workspace_dir/scripts/nvim-module-navigation-check.lua" \
+  >"$check_dir/navigation.stdout" 2>"$check_dir/navigation.stderr" || {
+    cat "$check_dir/navigation.stdout" "$check_dir/navigation.stderr" >&2
+    fail "the module navigation keyboard/mouse check failed"
+  }
+cat "$check_dir/navigation.stdout"
 
 echo "nvim-check: all editor plugin checks passed"

@@ -5168,3 +5168,23 @@ bytes on every recoverable failure, including clock and wait failures. Retry
 only interruption and would-block conditions. Preserve `D-196`'s buffer
 publication and SIGPIPE rules. No zero-allocation claim, result representation
 change, cancellation global or hidden deadline reset follows.
+
+
+## D-198 — a take module operand navigates to a source file, not a value
+
+Status: approved · 2026-12-29
+
+Extend `D-189` navigation to the module operand of `take`. Its current lossless
+syntax span identifies the whole operand, including namespace separators, even
+when the surrounding form is unfinished. Resolve that spelling against the
+existing offline, target-selected package source graph: an exact global module
+wins before a module relative to the source package namespace, as in compiler
+package analysis. The target is the start of the actual readable source file,
+with a zero-length range at line zero, not the declaration of an arbitrary export.
+
+Keep these references separate from value/type symbols, completions and rename
+identities. Exported names still navigate to their declaring symbols. A missing
+context or unknown module returns no definition; existing context diagnostics
+remain authoritative. A request never guesses a basename, generates tags, fetches
+sources or rewrites a lock. Source identity and text retain `D-189` verification;
+this adds no new cache trust, indexing schedule or incremental-analysis promise.

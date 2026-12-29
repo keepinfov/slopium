@@ -219,6 +219,8 @@ struct Workspace {
     local_symbols: HashMap<String, LocalSymbolIndex>,
     module_names: Vec<String>,
     module_exports: HashMap<String, Vec<ModuleBinding>>,
+    module_sources: HashMap<String, String>,
+    file_namespaces: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -814,6 +816,27 @@ impl Server {
     fn definition(&self, params: &Value) -> Result<Value, String> {
         let (uri, document) = self.document(params)?;
         let offset = request_offset(params, &document.text)?;
+        if let Some((module, _)) = document
+            .completion
+            .module_references
+            .iter()
+            .find(|(_, span)| span.start <= offset && offset < span.end)
+        {
+            // Use this buffer's current token, not a span from a previous
+            // successful package check. A module is a file, not a symbol.
+            return Ok(self
+                .workspace_for(uri)
+                .and_then(|workspace| workspace.module_source(uri, module))
+                .map_or(Value::Null, |uri| {
+                    json!({
+                        "uri": uri,
+                        "range": {
+                            "start": {"line": 0, "character": 0},
+                            "end": {"line": 0, "character": 0}
+                        }
+                    })
+                }));
+        }
         if let Some(symbol) = self
             .workspace_for(uri)
             .and_then(|workspace| workspace.symbol_at(uri, offset))
@@ -959,6 +982,16 @@ impl Server {
 }
 
 impl Workspace {
+    fn module_source(&self, uri: &str, module: &str) -> Option<&str> {
+        // Match package::module_path_for_unit: a global identity wins over a
+        // package-relative spelling, including inside a dependency checkout.
+        let target = self.module_sources.get(module).or_else(|| {
+            let namespace = self.file_namespaces.get(uri)?;
+            self.module_sources.get(&format!("{namespace}:{module}"))
+        })?;
+        self.files.contains_key(target).then_some(target.as_str())
+    }
+
     fn symbol_at(&self, uri: &str, offset: usize) -> Option<&WorkspaceSymbol> {
         self.symbols.values().find(|symbol| {
             symbol.occurrences.iter().any(|location| {
@@ -1214,6 +1247,27 @@ fn index_context(
         local_symbols: HashMap::new(),
         module_names: Vec::new(),
         module_exports: HashMap::new(),
+        module_sources: input
+            .files
+            .iter()
+            .map(|source| {
+                let module = source.namespace.as_ref().map_or_else(
+                    || source.module.clone(),
+                    |namespace| format!("{namespace}:{}", source.module),
+                );
+                (module, path_file_uri(Path::new(&source.path)))
+            })
+            .collect(),
+        file_namespaces: input
+            .files
+            .iter()
+            .filter_map(|source| {
+                source
+                    .namespace
+                    .as_ref()
+                    .map(|namespace| (path_file_uri(Path::new(&source.path)), namespace.clone()))
+            })
+            .collect(),
     };
     if let Some(program) = &package.program {
         for (source, base) in input
@@ -4092,6 +4146,180 @@ mod tests {
         fs::write(&path, "(fn main () -> i32 0)\n").unwrap();
         let uri = path_file_uri(&path.canonicalize().unwrap());
         (root, uri, "(fn main () -> i32 0)\n".to_owned())
+    }
+
+    #[test]
+    fn module_definition_uses_current_tokens_and_readable_source_files() {
+        let (root, uri, _) = completion_project("module-definition");
+        fs::create_dir_all(root.join("src/http")).unwrap();
+        let library = "(export value)\n(fn value () -> i64 1)\n";
+        let path = root.join("src/http/lib.slp");
+        fs::write(&path, library).unwrap();
+        let target = path_file_uri(&path.canonicalize().unwrap());
+        let initial = "(fn label () -> String \"💡\") (take http:lib (value :as amount))\n(fn main () -> i32 0)\n";
+        let mut server = Server::default();
+        assert!(server.update(uri.clone(), 1, initial.into()));
+        assert!(server.workspace_for(&uri).unwrap().diagnostics[&uri].is_empty());
+        let start = initial.find("http:lib").unwrap();
+        for offset in start..start + "http:lib".len() {
+            let params =
+                json!({"textDocument":{"uri":uri},"position":offset_position(initial,offset)});
+            let definition = server.definition(&params).unwrap();
+            assert_eq!(definition["uri"], target);
+            assert_eq!(
+                definition["range"],
+                json!({"start":{"line":0,"character":0},"end":{"line":0,"character":0}})
+            );
+            let mut rename = params;
+            rename["newName"] = json!("other");
+            assert_eq!(
+                server.rename(&rename).unwrap(),
+                Value::Null,
+                "modules are not renameable value symbols"
+            );
+        }
+        let item = server.definition(&json!({"textDocument":{"uri":uri},"position":offset_position(initial,initial.find("value :as").unwrap())})).unwrap();
+        assert_eq!(item["uri"], target);
+        assert_eq!(item["range"]["start"]["line"], 1);
+
+        for (version, text, module, expected) in [
+            (2, "\n\n(take http:lib ", "http:lib", Some(target.as_str())),
+            (3, "(take unknown:lib value)", "unknown:lib", None),
+            (
+                4,
+                ";; (take http:lib value)\n(fn main () -> i32 0)",
+                "http:lib",
+                None,
+            ),
+            (
+                5,
+                "(fn note () -> String \"(take http:lib value)\")",
+                "http:lib",
+                None,
+            ),
+        ] {
+            assert!(server.update(uri.clone(), version, text.into()));
+            let result = server.definition(&json!({"textDocument":{"uri":uri},"position":offset_position(text,text.find(module).unwrap())})).unwrap();
+            assert_eq!(result.get("uri").and_then(Value::as_str), expected);
+        }
+        let std_source = "(take std:io:wait read)\n(fn main () -> i32 0)\n";
+        assert!(server.update(uri.clone(), 6, std_source.into()));
+        let result = server.definition(&json!({"textDocument":{"uri":uri},"position":offset_position(std_source,std_source.find("std:io:wait").unwrap()+3)})).unwrap();
+        let path = file_uri_path(result["uri"].as_str().unwrap()).unwrap();
+        assert!(path.ends_with("src/io/wait.slp"));
+        assert!(fs::read_to_string(path).unwrap().contains("(export"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn module_definition_respects_namespace_precedence_and_context_readiness() {
+        let uri = "file:///module-context.slp";
+        let source = "(take http:lib value)";
+        let analysis = analyze_source(uri, source, &CompileOptions::default());
+        let completion = DocumentIndex::build(source, &analysis.syntax);
+        let mut server = Server::default();
+        server.documents.insert(
+            uri.into(),
+            Document {
+                version: 1,
+                text: source.into(),
+                analysis,
+                completion,
+            },
+        );
+        let params = json!({"textDocument":{"uri":uri},"position":offset_position(source,6)});
+        assert_eq!(server.definition(&params).unwrap(), Value::Null);
+        let local = "file:///dependency/http/lib.slp";
+        let global = "file:///global/http/lib.slp";
+        let mut workspace = Workspace::default();
+        workspace.files.insert(
+            uri.into(),
+            WorkspaceFile {
+                text: source.into(),
+            },
+        );
+        workspace.files.insert(
+            local.into(),
+            WorkspaceFile {
+                text: ";; local".into(),
+            },
+        );
+        workspace.files.insert(
+            global.into(),
+            WorkspaceFile {
+                text: ";; global".into(),
+            },
+        );
+        workspace.file_namespaces.insert(uri.into(), "dep".into());
+        workspace
+            .module_sources
+            .insert("dep:http:lib".into(), local.into());
+        server.workspace = Some(Arc::new(workspace));
+        assert_eq!(server.definition(&params).unwrap()["uri"], local);
+        let workspace = Arc::get_mut(server.workspace.as_mut().unwrap()).unwrap();
+        workspace
+            .module_sources
+            .insert("http:lib".into(), global.into());
+        assert_eq!(server.definition(&params).unwrap()["uri"], global);
+        let workspace = Arc::get_mut(server.workspace.as_mut().unwrap()).unwrap();
+        workspace.files.remove(global);
+        assert_eq!(
+            server.definition(&params).unwrap(),
+            Value::Null,
+            "an unreadable global module must not become a different local module"
+        );
+    }
+
+    #[test]
+    fn module_source_map_retains_dependency_namespaces_when_parsing_stops() {
+        let main = PackageSource {
+            path: "/editor/main.slp".into(),
+            namespace: None,
+            module: "main".into(),
+            source: "(take alias:lib ".into(),
+        };
+        let library = PackageSource {
+            path: "/editor/dependency/lib.slp".into(),
+            namespace: Some("alias".into()),
+            module: "lib".into(),
+            source: "(export value)\n(fn value () -> i64 1)".into(),
+        };
+        let files = [main, library];
+        let bytes = files
+            .iter()
+            .map(|source| {
+                (
+                    path_file_uri(Path::new(&source.path)),
+                    WorkspaceFile {
+                        text: source.source.clone(),
+                    },
+                )
+            })
+            .collect();
+        let workspace = index_context(
+            PackageInput {
+                name: "editor".into(),
+                entry_module: "main".into(),
+                files: files.to_vec(),
+            },
+            bytes,
+            CompileOptions::default(),
+            &HashMap::new(),
+        );
+        assert_eq!(
+            workspace.module_source("file:///editor/main.slp", "alias:lib"),
+            Some("file:///editor/dependency/lib.slp")
+        );
+        assert_eq!(
+            workspace.module_source("file:///editor/dependency/lib.slp", "lib"),
+            Some("file:///editor/dependency/lib.slp")
+        );
+        assert!(workspace
+            .module_source("file:///editor/main.slp", "lib")
+            .is_none());
+        assert!(workspace
+            .module_source("file:///editor/main.slp", "excluded")
+            .is_none());
     }
 
     fn complete_marked(

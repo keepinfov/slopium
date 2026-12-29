@@ -248,3 +248,14 @@ must fail. Valgrind-only stdio cleanup never sweeps arbitrary FDs; independent
 controls require zero baseline errors and exactly ordinary/fd0 leak failures.
 Artifacts, including failure logs, remain under ignored `target/descriptor-wait.*`.
 A started or skipped matrix is not a passing acceptance result.
+
+
+## Editor module navigation
+
+The LSP unit tests cover current lossless module operands, UTF-16 positions,
+namespace precedence, incomplete forms and honest missing context. The
+`module_definition` integration test sends real stdio requests through a path
+dependency and target-selected module, retaining imported-symbol ranges and
+checking that navigation creates no lockfile. `scripts/nvim-check.sh` exercises
+module definition, Ctrl-] and Ctrl-left-click with a live client and persistent
+buffer, without personal editor configuration or generated ctags files.
