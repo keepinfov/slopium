@@ -947,6 +947,13 @@ Saved-file fallback delegates project selection and offline resolution to manage
 `check --read-only`, and filters structured diagnostics by source file before
 mapping byte offsets into the buffer.
 
+Editor source membership uses physical paths, including a new file's nearest
+existing ancestor and missing suffix. Client URIs remain the keys for overlay
+text, diagnostics, symbol occurrences and navigation; escaped path spellings
+are not replaced by canonical URIs. Canonical manifest identities coalesce
+project contexts, and target/dependency overlays use the same matching. No
+source file, missing directory or lock is created to obtain an identity.
+
 
 ## Bounded reusable byte storage
 

@@ -259,3 +259,14 @@ dependency and target-selected module, retaining imported-symbol ranges and
 checking that navigation creates no lockfile. `scripts/nvim-check.sh` exercises
 module definition, Ctrl-] and Ctrl-left-click with a live client and persistent
 buffer, without personal editor configuration or generated ctags files.
+
+
+## Editor source aliases
+
+`editor_tests.rs` keeps the original unsaved-module expectation and includes its
+diagnostics on failure. Deterministic regressions cover saved/unsaved aliases,
+missing parent directories, encoded client URIs, exact diagnostic ranges, entry
+validation, library anchors and dependency/target-selected overlays. The
+`source_alias` integration test sends real stdio requests for an unsaved module
+through an escaped symlink path, checks versioned diagnostics and local/std
+navigation, and requires unchanged source files and no generated lockfile.

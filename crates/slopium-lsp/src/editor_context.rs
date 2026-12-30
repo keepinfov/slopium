@@ -56,6 +56,9 @@ pub(super) fn build_standalone(
     documents: &HashMap<String, Document>,
 ) -> Result<Workspace, String> {
     let document = documents.get(uri).expect("open document supplied");
+    let overlays = SourceOverlays::new(documents, uri)?;
+    let identity = source_identity(path)
+        .map_err(|error| format!("cannot resolve `{}`: {error}", path.display()))?;
     let module = path
         .file_stem()
         .and_then(|name| name.to_str())
@@ -68,7 +71,7 @@ pub(super) fn build_standalone(
         },
     )]);
     let mut sources = vec![PackageSource {
-        path: path.display().to_string(),
+        path: identity.display().to_string(),
         namespace: None,
         module: module.clone(),
         source: document.text.clone(),
@@ -99,7 +102,7 @@ pub(super) fn build_standalone(
         },
         files,
         options,
-        documents,
+        &overlays,
     ))
 }
 
@@ -155,4 +158,89 @@ pub(super) fn bundled_root_namespace(project: &Project) -> Result<Option<String>
     let expected = Store::open()?.checkout_path(&digest);
     let expected = expected.canonicalize().unwrap_or(expected);
     Ok((project.root == expected).then(|| package.name.to_owned()))
+}
+
+// A new buffer has no inode yet. Resolve its existing ancestors without
+// creating it, preserving errors other than a genuinely missing suffix.
+pub(super) fn source_identity(path: &Path) -> std::io::Result<PathBuf> {
+    let mut ancestor = path;
+    let mut suffix = Vec::new();
+    loop {
+        match ancestor.canonicalize() {
+            Ok(mut resolved) => {
+                for component in suffix.into_iter().rev() {
+                    match component {
+                        std::path::Component::Normal(name) => resolved.push(name),
+                        std::path::Component::ParentDir => {
+                            resolved.pop();
+                        }
+                        std::path::Component::CurDir => {}
+                        _ => unreachable!("a missing suffix cannot contain a root"),
+                    }
+                }
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let Some(component) = ancestor.components().next_back() else {
+                    return Err(error);
+                };
+                let Some(parent) = ancestor.parent() else {
+                    return Err(error);
+                };
+                suffix.push(component);
+                ancestor = parent;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SourceOverlays<'a> {
+    sources: HashMap<PathBuf, (&'a str, &'a Document)>,
+}
+
+impl<'a> SourceOverlays<'a> {
+    pub(super) fn new(
+        documents: &'a HashMap<String, Document>,
+        preferred_uri: &str,
+    ) -> Result<Self, String> {
+        let mut sources = HashMap::new();
+        let mut ordered = documents.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|(uri, _)| *uri);
+        for (uri, document) in ordered {
+            let Some(path) = file_uri_path(uri) else {
+                continue;
+            };
+            let path = match source_identity(&path) {
+                Ok(path) => path,
+                // An inaccessible buffer in another context must not poison
+                // this one; filesystem sources still report their read errors.
+                Err(error) if uri == preferred_uri => {
+                    return Err(format!("cannot resolve `{}`: {error}", path.display()));
+                }
+                Err(_) => continue,
+            };
+            let overlay = (uri.as_str(), document);
+            if uri == preferred_uri {
+                sources.insert(path, overlay);
+            } else {
+                sources.entry(path).or_insert(overlay);
+            }
+        }
+        Ok(Self { sources })
+    }
+
+    pub(super) fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.sources.keys()
+    }
+
+    pub(super) fn get(&self, path: &Path) -> Option<(&'a str, &'a Document)> {
+        self.sources.get(path).copied()
+    }
+
+    pub(super) fn uri(&self, path: &Path) -> String {
+        self.get(path)
+            .map_or_else(|| path_file_uri(path), |(uri, _)| uri.to_owned())
+    }
 }
