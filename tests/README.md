@@ -271,6 +271,9 @@ profiles, ASan/UBSan, Valgrind and AArch64/QEMU. Three compiled mutation control
 must reject inherited FDs, overwritten causes and forgotten pending children.
 Missing optional tools are reported and rejected by SLOPIUM_STRICT; raw memory
 reports stay under target/net-resolver-check rather than terminal output.
+The poll oracle covers both plain `poll` and fortified `__poll_chk`, retaining
+its span check. A separate sanitized build forces the checked entry so header
+selection cannot silently bypass interrupted-poll injection on another host.
 
 The idle-helper oracle now uses `sl_rt_net_resolver_reap`, then independently
 requires ECHILD; it never manually reaps a runtime helper to make cleanup pass.

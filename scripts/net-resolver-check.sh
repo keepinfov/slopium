@@ -21,7 +21,7 @@ trap report_failure EXIT
 flags=(-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -UNDEBUG
   -Wl,--wrap=getaddrinfo -Wl,--wrap=freeaddrinfo -Wl,--wrap=fork
   -Wl,--wrap=waitpid -Wl,--wrap=kill -Wl,--wrap=write
-  -Wl,--wrap=syscall -Wl,--wrap=opendir -Wl,--wrap=poll)
+  -Wl,--wrap=syscall -Wl,--wrap=opendir -Wl,--wrap=poll -Wl,--wrap=__poll_chk)
 fixture="$root/crates/slopic-core/tests/support/net_resolver_native.c"
 sources=("$fixture" "$root/runtime/slop_rt_core.c" "$root/runtime/slop_rt_hosted.c")
 for profile in dev release; do
@@ -36,6 +36,31 @@ for profile in dev release; do
     timeout 30s "$work/$profile.asan" > "$work/$profile.asan.log" 2>&1
   echo "net-resolver-check: $profile native and ASan/UBSan ... ok"
 done
+# Exercise the fortified entry even when local headers select plain poll.
+stage="fortified poll ASan/UBSan"; log="$work/fortified.asan.log"
+python3 - "$root" <<'PYTHON'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+source = (root / 'runtime/slop_rt_hosted.c').read_text()
+anchor = '/* D-197: cancellation observes HUP only; readable bytes must not spin. */'
+assert source.count(anchor) == 1
+checked = (
+    'extern int __poll_chk(struct pollfd *, nfds_t, int, size_t);\n'
+    '#undef poll\n'
+    '#define poll(sources, count, timeout) '
+    '__poll_chk((sources), (count), (timeout), '
+    '__builtin_dynamic_object_size((sources), 1))\n\n'
+)
+(root / 'target/net-resolver-check/fortified-hosted.c').write_text(
+    source.replace(anchor, checked + anchor, 1))
+PYTHON
+cc "${flags[@]}" -O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+  "$fixture" "$root/runtime/slop_rt_core.c" "$work/fortified-hosted.c" \
+  -o "$work/fortified.asan"
+ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  timeout 30s "$work/fortified.asan" > "$work/fortified.asan.log" 2>&1
+echo 'net-resolver-check: forced fortified poll ASan/UBSan ... ok'
 stage="Valgrind availability"; log="$work"
 if command -v valgrind >/dev/null 2>&1; then
   for profile in dev release; do

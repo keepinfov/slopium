@@ -93,6 +93,13 @@ int __wrap_poll(struct pollfd *sources, nfds_t count, int timeout) {
     return __real_poll(sources, count, timeout);
 }
 
+/* Fortified headers may select this checked entry under ASan. Keep its
+ * bounds guarantee while exercising the same injected interruption. */
+int __wrap___poll_chk(struct pollfd *sources, nfds_t count, int timeout, size_t bytes) {
+    assert(count <= bytes / sizeof(*sources));
+    return __wrap_poll(sources, count, timeout);
+}
+
 DIR *__wrap_opendir(const char *path) {
     if (mode == NO_CLOSE && getpid() != parent_pid) { errno = EACCES; return NULL; }
     return __real_opendir(path);
