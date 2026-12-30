@@ -872,7 +872,7 @@ static int sl_resolver_admit(int64_t cancellation, int64_t enabled,
         /* A killed child still occupies the slot. Never block in waitpid or
          * grant each admission slice a fresh deadline. */
         if (timeout < 0 || timeout > 10) timeout = 10;
-        struct pollfd source = {enabled ? (int)cancellation : -1, 0, 0};
+        struct pollfd source = {.fd = enabled ? (int)cancellation : -1};
         if (poll(&source, enabled ? 1 : 0, timeout) < 0 && errno != EINTR)
             return (int)sl_io_failure(errno);
     }
