@@ -1,0 +1,9 @@
+(take std:io OwnedFd)
+(take std:net Endpoint ResolveKind ResolveError)
+(take core:option Option)
+(take core:result Result)
+(fn resolve
+  ((host &String) (port i64) (cancellation (Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result (List Endpoint) ResolveError)
+  (Result:Err (ResolveError :kind (ResolveKind:InvalidInput) :resolver-code 0 :system-code 0)))
+(export resolve)

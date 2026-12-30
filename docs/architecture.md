@@ -1061,3 +1061,31 @@ makes3/48. Warm EOF makes4/56; warm native read failure4/80; read cancellation o
 expiry4/96. Empty read makes2/24; empty write/write-all1/16. All backing growth
 and Error constructions remain ordinary allocations; warmed storage alone does
 not imply a zero-allocation public operation.
+
+
+### Managed resolver boundary
+
+`D-199` exposes checked hostname resolution through `std:net:wait` over a
+versioned numeric pipe frame. The parent runtime retains at most one helper PID
+per process, including pending reap, and waits in bounded admission slices using
+`D-197` cancellation/clock helpers. Forked application bookkeeping is reset by
+PID provenance. Helpers reset inherited handlers, close inherited FDs through
+close-range or a procfs walk and exit without application cleanup/stdio flush.
+The parent blocks SIGCHLD while it owns a live kill target, refuses auto-reap,
+restores the original mask and never performs a blocking cleanup waitpid.
+
+The public source row and private borrowed-cancellation FFI row are exact
+compiler/SDK exceptions. No new resource type, adoption hook, backend instruction
+or generic FFI relaxation is introduced. Ordinary sized exclusive List payloads
+carry 320 endpoint words and two separate cause words. Outputs publish only after
+complete frame+EOF, policy recheck and structural validation. EAI and errno are
+captured before cleanup and remain distinct. Lists and Endpoint/Error records
+still allocate; libc/NSS allocation inside the isolated helper is not bounded
+by the 64-result publication limit. Hostname connection must carry this deadline
+into subsequent TCP candidates; this resolver boundary is not that orchestration.
+
+`std:net:wait:reap` explicitly drains the pending helper during quiescence or
+bounded shutdown. It reuses admission's process-provenance, cancellation and
+absolute-time checks without creating a child. Success proves no pending
+managed child remains; interruption/expiry preserves accounted state. This is
+a second exact public SDK row, not a global SIGCHLD handler or generic Drop.

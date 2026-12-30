@@ -44,6 +44,7 @@ programs=(
   "tests/projects/pass/owned-fd-contract/src/main.slp"
   "tests/projects/pass/descriptor-io/src/main.slp"
   "tests/projects/pass/descriptor-wait/src/main.slp"
+  "tests/projects/pass/net-resolver/src/main.slp"
   "tests/projects/pass/display/src/main.slp"
   "tests/projects/pass/literal-format/src/main.slp"
   "tests/projects/pass/unit-value-slots/src/main.slp"

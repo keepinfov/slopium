@@ -12,10 +12,13 @@
  * `sl_rt_string_new`, so the layout is core's to know and nobody has to keep
  * two copies of it agreeing. */
 
+#include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <limits.h>
+#include <netdb.h>
 #include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -23,6 +26,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -796,4 +801,394 @@ int64_t sl_rt_io_wait(int64_t descriptor, int64_t cancellation,
         if (sources[0].revents & POLLNVAL) return sl_io_failure(EBADF);
         if (sources[0].revents & (POLLIN | POLLOUT | POLLHUP | POLLERR)) return 0;
     }
+}
+
+/* D-199: one helper slot per calling process, including pending reap. A forked
+ * application's copied PID bookkeeping never owns the parent's helper. */
+static pid_t sl_resolver_owner = 0;
+static pid_t sl_resolver_child = 0;
+#define SL_RESOLVE_LIMIT 64
+#define SL_RESOLVE_WORDS (SL_RESOLVE_LIMIT * 5)
+#define SL_RESOLVE_FRAME (6 + SL_RESOLVE_WORDS)
+#define SL_RESOLVE_MAGIC UINT64_C(0x534c444e533031)
+
+static int sl_resolver_check(int64_t cancellation, int64_t enabled,
+                             int64_t deadline, int *timeout) {
+    if (enabled) {
+        for (;;) {
+            int cancelled = sl_wait_cancel((int)cancellation);
+            if (cancelled < 0 && sl_last_error == EINTR) {
+                int expired = sl_wait_timeout(deadline, timeout);
+                if (expired != 0) return expired;
+                continue;
+            }
+            if (cancelled != 0) return cancelled;
+            break;
+        }
+    }
+    return sl_wait_timeout(deadline, timeout);
+}
+
+static int sl_resolver_cancel_valid(int64_t cancellation, int64_t enabled,
+                                    int64_t deadline) {
+    if ((enabled != 0 && enabled != 1) || deadline < -1)
+        return (int)sl_io_failure(EINVAL);
+    if (!enabled) return 0;
+    if (cancellation < 0 || cancellation > INT_MAX)
+        return (int)sl_io_failure(EBADF);
+    int flags = fcntl((int)cancellation, F_GETFL);
+    if (flags < 0) return (int)sl_io_failure(errno);
+    struct stat metadata;
+    if (fstat((int)cancellation, &metadata) != 0)
+        return (int)sl_io_failure(errno);
+    if ((flags & O_ACCMODE) != O_RDONLY || !S_ISFIFO(metadata.st_mode))
+        return (int)sl_io_failure(EINVAL);
+    return 0;
+}
+
+static int sl_resolver_admit(int64_t cancellation, int64_t enabled,
+                             int64_t deadline) {
+    pid_t owner = getpid();
+    if (sl_resolver_owner != owner) {
+        sl_resolver_owner = owner;
+        sl_resolver_child = 0;
+    }
+    for (;;) {
+        int timeout;
+        int checked = sl_resolver_check(cancellation, enabled, deadline, &timeout);
+        if (checked < 0 && sl_last_error == EINTR) continue;
+        if (checked != 0) return checked;
+        if (!sl_resolver_child) return 0;
+        int status;
+        pid_t reaped = waitpid(sl_resolver_child, &status, WNOHANG);
+        if (reaped == sl_resolver_child || (reaped < 0 && errno == ECHILD)) {
+            sl_resolver_child = 0;
+            continue;
+        }
+        if (reaped < 0) {
+            if (errno == EINTR) continue;
+            return (int)sl_io_failure(errno);
+        }
+        /* A killed child still occupies the slot. Never block in waitpid or
+         * grant each admission slice a fresh deadline. */
+        if (timeout < 0 || timeout > 10) timeout = 10;
+        struct pollfd source = {enabled ? (int)cancellation : -1, 0, 0};
+        if (poll(&source, enabled ? 1 : 0, timeout) < 0 && errno != EINTR)
+            return (int)sl_io_failure(errno);
+    }
+}
+
+static int sl_resolver_close_inherited(int keep) {
+#ifdef SYS_close_range
+    if (syscall(SYS_close_range, 0U, (unsigned int)keep - 1U, 0U) == 0 &&
+        syscall(SYS_close_range, (unsigned int)keep + 1U, UINT_MAX, 0U) == 0)
+        return 0;
+#endif
+    /* No new kernel-version floor. procfs enumerates even descriptors above a
+     * subsequently lowered RLIMIT_NOFILE; guessing that limit can leak an FD. */
+    DIR *directory = opendir("/proc/self/fd");
+    if (!directory) return errno;
+    int scan = dirfd(directory);
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(directory);
+        if (!entry) {
+            int saved = errno;
+            closedir(directory);
+            return saved;
+        }
+        unsigned int descriptor = 0;
+        const char *name = entry->d_name;
+        if (*name < '0' || *name > '9') continue;
+        while (*name >= '0' && *name <= '9') {
+            unsigned int digit = (unsigned int)(*name++ - '0');
+            if (descriptor > ((unsigned int)INT_MAX - digit) / 10U) break;
+            descriptor = descriptor * 10U + digit;
+        }
+        if (*name) continue;
+        if ((int)descriptor != keep && (int)descriptor != scan)
+            close((int)descriptor);
+    }
+}
+
+static uint64_t sl_resolver_half(const unsigned char *bytes) {
+    uint64_t word = 0;
+    for (int i = 0; i < 8; ++i) word = (word << 8) | bytes[i];
+    return word;
+}
+
+static void sl_resolver_lookup(const char *host, int64_t port, uint64_t *frame) {
+    char service[6];
+    snprintf(service, sizeof(service), "%u", (unsigned int)port);
+    struct addrinfo hints = {0}, *addresses = NULL;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    hints.ai_flags = AI_NUMERICSERV;
+    int code = getaddrinfo(host, service, &hints, &addresses);
+    int saved = errno;
+    if (code != 0) {
+        frame[2] = 4;
+        frame[3] = (uint64_t)(int64_t)code;
+        frame[4] = code == EAI_SYSTEM ? (uint64_t)saved : 0;
+        if (addresses) freeaddrinfo(addresses);
+        return;
+    }
+    for (const struct addrinfo *item = addresses; item; item = item->ai_next) {
+        uint64_t endpoint[5] = {0, 0, 0, 0, (uint64_t)port};
+        if (item->ai_family == AF_INET && item->ai_addr &&
+            item->ai_addrlen >= sizeof(struct sockaddr_in)) {
+            const struct sockaddr_in *address = (const struct sockaddr_in *)item->ai_addr;
+            endpoint[0] = 4;
+            endpoint[2] = ntohl(address->sin_addr.s_addr);
+        } else if (item->ai_family == AF_INET6 && item->ai_addr &&
+                   item->ai_addrlen >= sizeof(struct sockaddr_in6)) {
+            const struct sockaddr_in6 *address = (const struct sockaddr_in6 *)item->ai_addr;
+            if (IN6_IS_ADDR_V4MAPPED(&address->sin6_addr)) continue;
+            endpoint[0] = 6;
+            endpoint[1] = sl_resolver_half(address->sin6_addr.s6_addr);
+            endpoint[2] = sl_resolver_half(address->sin6_addr.s6_addr + 8);
+            endpoint[3] = address->sin6_scope_id;
+        } else {
+            continue;
+        }
+        uint64_t count = frame[5];
+        int duplicate = 0;
+        for (uint64_t i = 0; i < count; ++i)
+            if (memcmp(frame + 6 + i * 5, endpoint, sizeof(endpoint)) == 0)
+                duplicate = 1;
+        if (duplicate) continue;
+        if (count == SL_RESOLVE_LIMIT) {
+            frame[2] = 5;
+            frame[5] = 0;
+            break;
+        }
+        memcpy(frame + 6 + count * 5, endpoint, sizeof(endpoint));
+        frame[5] = count + 1;
+    }
+    freeaddrinfo(addresses);
+    if (frame[2] == 0 && frame[5] == 0) {
+        frame[2] = 4;
+        frame[3] = (uint64_t)(int64_t)EAI_NONAME;
+    }
+}
+
+static _Noreturn void sl_resolver_run(int output, const char *host, int64_t port,
+                                     const sigset_t *mask) {
+    /* The fork window inherits a blocked mask. No copied application handler
+     * may run after its descriptors have been closed. */
+    struct sigaction action = {0};
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    for (int signal_number = 1; signal_number < NSIG; ++signal_number)
+        if (signal_number != SIGKILL && signal_number != SIGSTOP)
+            sigaction(signal_number, &action, NULL);
+    uint64_t frame[SL_RESOLVE_FRAME] = {SL_RESOLVE_MAGIC, 1, 0, 0, 0, 0};
+    int failure = 0;
+    if (output != 3 && dup2(output, 3) < 0) failure = errno;
+    if (!failure) failure = sl_resolver_close_inherited(3);
+    if (sigprocmask(SIG_SETMASK, mask, NULL) != 0 && !failure) failure = errno;
+    if (failure) {
+        frame[2] = 1;
+        frame[4] = (uint64_t)failure;
+    } else {
+        sl_resolver_lookup(host, port, frame);
+    }
+    /* Linux PIPE_BUF is at least4096; one frame is2608 bytes. No stdio flush
+     * or application cleanup executes in this child. */
+    ssize_t sent;
+    do { sent = write(3, frame, sizeof(frame)); } while (sent < 0 && errno == EINTR);
+    _exit(sent == (ssize_t)sizeof(frame) ? 0 : 1);
+}
+
+static void sl_resolver_stop(void) {
+    if (!sl_resolver_child) return;
+    int status;
+    pid_t reaped = waitpid(sl_resolver_child, &status, WNOHANG);
+    if (reaped == sl_resolver_child || (reaped < 0 && errno == ECHILD)) {
+        sl_resolver_child = 0;
+        return;
+    }
+    /* SIGCHLD remains blocked and auto-reap was refused, so the PID cannot
+     * be recycled between this observation and kill. Never kill a stale PID
+     * later, after restoring delivery to an application's handler. */
+    kill(sl_resolver_child, SIGKILL);
+    reaped = waitpid(sl_resolver_child, &status, WNOHANG);
+    if (reaped == sl_resolver_child || (reaped < 0 && errno == ECHILD))
+        sl_resolver_child = 0;
+}
+
+static int sl_resolver_frame_valid(const uint64_t *frame, int64_t port) {
+    if (frame[0] != SL_RESOLVE_MAGIC || frame[1] != 1) return 0;
+    if (frame[2] == 1)
+        return frame[3] == 0 && frame[5] == 0 && frame[4] > 0 && frame[4] <= INT_MAX;
+    if (frame[2] == 4)
+        return (int64_t)frame[3] != 0 && (int64_t)frame[3] >= INT_MIN &&
+            (int64_t)frame[3] <= INT_MAX && frame[5] == 0 &&
+            ((int64_t)frame[3] == EAI_SYSTEM ? frame[4] > 0 && frame[4] <= INT_MAX
+                                           : frame[4] == 0);
+    if (frame[2] == 5) return frame[3] == 0 && frame[4] == 0 && frame[5] == 0;
+    if (frame[2] != 0 || frame[3] || frame[4] || frame[5] == 0 ||
+        frame[5] > SL_RESOLVE_LIMIT) return 0;
+    for (uint64_t i = 0; i < frame[5]; ++i) {
+        const uint64_t *endpoint = frame + 6 + i * 5;
+        if (endpoint[4] != (uint64_t)port) return 0;
+        if (endpoint[0] == 4) {
+            if (endpoint[1] || endpoint[2] > UINT32_MAX || endpoint[3]) return 0;
+        } else if (endpoint[0] == 6) {
+            if (endpoint[3] > UINT32_MAX) return 0;
+        } else {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int64_t sl_rt_net_resolve(const char *host, int64_t length, int64_t port,
+                          uint64_t *endpoints, int64_t words,
+                          int64_t *cause, int64_t cause_words,
+                          int64_t cancellation, int64_t enabled, int64_t deadline) {
+    sl_last_error = 0;
+    if (!host || length < 1 || length > 255 || memchr(host, 0, (size_t)length) ||
+        port < 0 || port > 65535 || !endpoints || words != SL_RESOLVE_WORDS ||
+        !cause || cause_words != 2) return sl_io_failure(EINVAL);
+    if (sl_resolver_cancel_valid(cancellation, enabled, deadline) < 0) return -1;
+    struct sigaction disposition;
+    if (sigaction(SIGCHLD, NULL, &disposition) != 0) return sl_io_failure(errno);
+    if (disposition.sa_handler == SIG_IGN || (disposition.sa_flags & SA_NOCLDWAIT))
+        return sl_io_failure(ENOTSUP);
+    sigset_t blocked, previous;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGCHLD);
+    if (sigprocmask(SIG_BLOCK, &blocked, &previous) != 0) return sl_io_failure(errno);
+    int64_t result = -1;
+    int launched = 0;
+    int descriptors[2] = {-1, -1};
+    int status = sl_resolver_admit(cancellation, enabled, deadline);
+    if (status != 0) {
+        result = status < 0 ? -1 : status == 1 ? -2 : -3;
+        goto done;
+    }
+    char name[256];
+    memcpy(name, host, (size_t)length);
+    name[length] = 0;
+    if (pipe2(descriptors, O_CLOEXEC | O_NONBLOCK) != 0) {
+        sl_io_failure(errno);
+        goto done;
+    }
+    sigset_t all, launch_mask;
+    sigfillset(&all);
+    if (sigprocmask(SIG_SETMASK, &all, &launch_mask) != 0) {
+        sl_io_failure(errno);
+        goto done;
+    }
+    pid_t child = fork();
+    int launch_error = errno;
+    if (child == 0) sl_resolver_run(descriptors[1], name, port, &previous);
+    if (child > 0) { sl_resolver_child = child; launched = 1; }
+    if (sigprocmask(SIG_SETMASK, &launch_mask, NULL) != 0) {
+        if (launched) sl_resolver_stop();
+        RT_FAIL("cannot restore the signal mask after resolver launch");
+    }
+    if (child < 0) {
+        sl_io_failure(launch_error);
+        goto done;
+    }
+    close(descriptors[1]);
+    descriptors[1] = -1;
+    uint64_t frame[SL_RESOLVE_FRAME];
+    size_t received = 0;
+    for (;;) {
+        status = (int)sl_rt_io_wait(descriptors[0], cancellation, enabled, 0, deadline);
+        if (status != 0) {
+            result = status < 0 ? -1 : status == 1 ? -2 : -3;
+            goto done;
+        }
+        unsigned char extra;
+        ssize_t got = received < sizeof(frame)
+            ? read(descriptors[0], (unsigned char *)frame + received, sizeof(frame) - received)
+            : read(descriptors[0], &extra, 1);
+        if (got < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            sl_io_failure(errno);
+            goto done;
+        }
+        if (got == 0 && received == sizeof(frame)) break;
+        if (got == 0 || received == sizeof(frame)) {
+            sl_io_failure(EIO);
+            goto done;
+        }
+        received += (size_t)got;
+    }
+    int timeout;
+    status = sl_resolver_check(cancellation, enabled, deadline, &timeout);
+    if (status != 0) {
+        if (status < 0) result = -1;
+        else result = status == 1 ? -2 : -3;
+        goto done;
+    }
+    if (!sl_resolver_frame_valid(frame, port)) {
+        sl_io_failure(EIO);
+        goto done;
+    }
+    if (frame[2] == 1) {
+        sl_io_failure((int)frame[4]);
+    } else if (frame[2] == 4) {
+        cause[0] = (int64_t)frame[3];
+        cause[1] = (int64_t)frame[4];
+        result = -4;
+    } else if (frame[2] == 5) {
+        result = -5;
+    } else {
+        memcpy(endpoints, frame + 6, (size_t)frame[5] * 5 * sizeof(uint64_t));
+        result = (int64_t)frame[5];
+    }
+done:;
+    int saved_error = (int)sl_last_error;
+    int saved_errno = errno;
+    if (descriptors[0] >= 0) close(descriptors[0]);
+    if (descriptors[1] >= 0) close(descriptors[1]);
+    /* A failed admission must not touch the previous call's already-killed
+     * pending child. It is reaped only by admission, never killed by stale PID. */
+    if (launched && sl_resolver_child) sl_resolver_stop();
+    if (sigprocmask(SIG_SETMASK, &previous, NULL) != 0)
+        RT_FAIL("cannot restore the signal mask after resolver wait");
+    sl_last_error = result == -1 ? saved_error : 0;
+    errno = saved_errno;
+    return result;
+}
+
+/* EAI values are their own domain; this pure classifier never consumes errno. */
+int64_t sl_rt_net_resolve_kind(int64_t code) {
+    if (code == EAI_NONAME) return 1;
+#ifdef EAI_NODATA
+    if (code == EAI_NODATA) return 1;
+#endif
+    if (code == EAI_AGAIN) return 2;
+    if (code == EAI_MEMORY) return 3;
+    if (code == EAI_SYSTEM) return 4;
+    return 0;
+}
+
+/* A quiescent caller can drain the last pending PID without starting lookup.
+ * Shutdown uses its own remaining budget; no implicit global signal handler. */
+int64_t sl_rt_net_resolver_reap(int64_t cancellation, int64_t enabled, int64_t deadline) {
+    sl_last_error = 0;
+    if (sl_resolver_cancel_valid(cancellation, enabled, deadline) < 0) return -1;
+    struct sigaction disposition;
+    if (sigaction(SIGCHLD, NULL, &disposition) != 0) return sl_io_failure(errno);
+    if (disposition.sa_handler == SIG_IGN || (disposition.sa_flags & SA_NOCLDWAIT))
+        return sl_io_failure(ENOTSUP);
+    sigset_t blocked, previous;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGCHLD);
+    if (sigprocmask(SIG_BLOCK, &blocked, &previous) != 0) return sl_io_failure(errno);
+    int status = sl_resolver_admit(cancellation, enabled, deadline);
+    int saved_error = (int)sl_last_error;
+    int saved_errno = errno;
+    if (sigprocmask(SIG_SETMASK, &previous, NULL) != 0)
+        RT_FAIL("cannot restore the signal mask after resolver reap");
+    sl_last_error = status < 0 ? saved_error : 0;
+    errno = saved_errno;
+    return status < 0 ? -1 : status == 1 ? -2 : status == 2 ? -3 : 0;
 }

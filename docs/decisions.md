@@ -195,6 +195,8 @@ of what was believed at the time is the part worth keeping.
 
 - [D-195 — reuse bounded bytes, and carry I/O errors without formatting](#d-195--reuse-bounded-bytes-and-carry-io-errors-without-formatting)
 
+- [D-199 — resolve names in a bounded helper, and spend one connection deadline](#d-199--resolve-names-in-a-bounded-helper-and-spend-one-connection-deadline)
+
 ## D-001 — a native compiler, without LLVM
 
 Status: approved · 2026-07-29
@@ -5188,3 +5190,63 @@ context or unknown module returns no definition; existing context diagnostics
 remain authoritative. A request never guesses a basename, generates tags, fetches
 sources or rewrites a lock. Source identity and text retain `D-189` verification;
 this adds no new cache trust, indexing schedule or incremental-analysis promise.
+
+
+## D-199 — resolve names in a bounded helper, and spend one connection deadline
+
+Status: approved · 2026-12-30
+
+Hostname connections use a managed resolver process, not an inline blocking
+`getaddrinfo`. One absolute monotonic deadline covers helper admission, launch,
+lookup, result transfer and every TCP candidate; cancellation covers the same
+phases. A new candidate never receives a fresh budget. This extends `D-197`'s
+operational waiting contract, not a hard-real-time scheduling guarantee. An
+explicitly absent deadline disables expiry, not cancellation or resource bounds.
+Numeric endpoints need no helper. HTTP must subsequently carry the remaining
+budget through its own send/read phases; DNS plus connect alone is not a whole
+HTTP timeout. `D-108` still defers application threads and async.
+
+Initially each single-threaded runtime process admits at most one helper. A
+cancelled or completed helper is killed if still running and reaped without an
+unbounded blocking wait. Until reaped it retains the slot; subsequent admission
+waits against the caller's original cancellation/deadline. Forked application
+processes do not inherit ownership of their parent's bookkeeping. Prefork
+therefore bounds aggregate helpers by calling worker count, not by an unbounded
+request queue. Parent signal dispositions remain unchanged. Reject automatic
+`SIGCHLD` reaping, block its delivery while managing an active child and restore
+the prior mask on return; signal handlers must not concurrently reap managed
+children. Supervisor integrations wait for their own worker PIDs, not arbitrary
+children. This prevents a recycled PID from becoming a kill target.
+
+The helper executes no application code, resets inherited handlers, closes all
+inherited descriptors except its private reply channel and exits with `_exit`.
+Close-on-exec is not sufficient after fork. Lookup uses system IPv4/IPv6 stream
+resolution with numeric service, no `AI_ADDRCONFIG` or `AI_V4MAPPED`, and no
+external-network dependency in tests. Bound published results to 64 distinct
+endpoints; excess is a resource failure, never silent truncation. This bounds
+IPC and public storage, not libc/NSS's internal allocation. Helper isolation
+and its deadline do not sandbox trusted system resolver modules.
+
+Keep resolver failures separate from errno: preserve signed `EAI_*`, and capture
+errno immediately only for `EAI_SYSTEM`, before `freeaddrinfo`, cleanup or public
+allocation. Detected cancellation and expiry have raw zero. A fixed versioned,
+length-checked private frame carries numeric endpoints, never native pointers
+or sockaddr layouts. Native failures and malformed/short helper replies cannot
+publish partial output. Implement the native boundary before exposing checked
+`std:net` wrappers; neither the helper nor later sockets permit public integer
+adoption, resource cloning, a global FD registry or application C shims.
+
+Expose this first boundary as `std:net:wait:resolve(host, port, cancellation,
+deadline) -> Result (List Endpoint) ResolveError`. Network data is ordinary
+constructible data in `std:net`: `Ip`, `Endpoint`, `ResolveKind`, `ResolveError`.
+The error stores category, signed resolver code and separate system code; local
+validation/timeout/cancellation use zero codes, while native bridge failures
+have resolver code zero and captured errno. Results allocate ordinary lists and
+records; no zero-copy claim follows. Expose
+`std:net:wait:reap(cancellation, deadline) -> Result unit ResolveError` for
+quiescent/bounded-shutdown cleanup without a new lookup. Cancellation or
+expiry retains the accounted slot; successful reap proves the final helper was
+collected, rather than relying on process exit. Admit only these two exact
+public SDK signatures and one private `std:net:wait:borrow-fd` declaration for
+cancellation, not a new adoption hook. Socket acquisition and hostname connection orchestration remain
+subsequent deliveries under this same deadline contract.

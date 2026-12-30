@@ -1,0 +1,17 @@
+; Network data is ordinary owned data; it does not mint a descriptor.
+; D-199: resolver failures retain EAI and errno as separate domains.
+(export Ip Endpoint ResolveKind ResolveError)
+(enum Ip
+  (V4 ((bits u32)))
+  (V6 ((high u64) (low u64) (scope u32|)
+(struct Endpoint ((address Ip) (port i64)))
+(enum ResolveKind
+  InvalidInput
+  NoName
+  Temporary
+  ResourceLimit
+  System
+  TimedOut
+  Cancelled
+  Other)
+(struct ResolveError ((kind ResolveKind) (resolver-code i64) (system-code i64)))

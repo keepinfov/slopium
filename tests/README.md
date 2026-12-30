@@ -259,3 +259,20 @@ dependency and target-selected module, retaining imported-symbol ranges and
 checking that navigation creates no lockfile. `scripts/nvim-check.sh` exercises
 module definition, Ctrl-] and Ctrl-left-click with a live client and persistent
 buffer, without personal editor configuration or generated ctags files.
+
+
+`net_resolver.rs` checks bounded resolution through real bundled sources in both
+profiles and both object targets, plus exact SDK signatures/private cancellation
+hooks. `scripts/net-resolver-check.sh` uses deterministic resolver interposition,
+not an external DNS server. It covers helper admission/reap, inherited-FD closure
+including procfs fallback, cancellation/expiry/EINTR, strict frame+EOF, native/EAI
+cause preservation, fd0, result limits and application fork provenance in both
+profiles, ASan/UBSan, Valgrind and AArch64/QEMU. Three compiled mutation controls
+must reject inherited FDs, overwritten causes and forgotten pending children.
+Missing optional tools are reported and rejected by SLOPIUM_STRICT; raw memory
+reports stay under target/net-resolver-check rather than terminal output.
+
+The idle-helper oracle now uses `sl_rt_net_resolver_reap`, then independently
+requires ECHILD; it never manually reaps a runtime helper to make cleanup pass.
+A forced pending-reap case proves drain expiry retains its slot and starts no
+new child. The Slopium fixture calls the same public reap path before exit.
