@@ -6,6 +6,18 @@ cd "$root"
 ulimit -c 0
 work="$root/target/net-resolver-check"
 mkdir -p "$work"
+stage=setup
+log="$work"
+printf 'NATIVE_RESOLVER_CHECK_RUNNING\n' > "$work/result"
+report_failure() {
+  local status=$?
+  if (( status != 0 )); then
+    printf 'NATIVE_RESOLVER_CHECK_FAIL stage=%s exit=%s\n' "$stage" "$status" > "$work/result"
+    printf 'net-resolver-check: FAILED (%s, exit %s); log %s\n' "$stage" "$status" "$log" >&2
+  fi
+  exit "$status"
+}
+trap report_failure EXIT
 flags=(-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -UNDEBUG
   -Wl,--wrap=getaddrinfo -Wl,--wrap=freeaddrinfo -Wl,--wrap=fork
   -Wl,--wrap=waitpid -Wl,--wrap=kill -Wl,--wrap=write
@@ -14,16 +26,20 @@ fixture="$root/crates/slopic-core/tests/support/net_resolver_native.c"
 sources=("$fixture" "$root/runtime/slop_rt_core.c" "$root/runtime/slop_rt_hosted.c")
 for profile in dev release; do
   opt=-O0; [[ "$profile" == dev ]] || opt=-O2
+  stage="$profile native"; log="$work/$profile.log"
   cc "${flags[@]}" "$opt" -g "${sources[@]}" -o "$work/$profile"
   timeout 30s "$work/$profile" > "$work/$profile.log" 2>&1
+  stage="$profile ASan/UBSan"; log="$work/$profile.asan.log"
   cc "${flags[@]}" "$opt" -g -fsanitize=address,undefined -fno-omit-frame-pointer \
     "${sources[@]}" -o "$work/$profile.asan"
   ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
     timeout 30s "$work/$profile.asan" > "$work/$profile.asan.log" 2>&1
   echo "net-resolver-check: $profile native and ASan/UBSan ... ok"
 done
+stage="Valgrind availability"; log="$work"
 if command -v valgrind >/dev/null 2>&1; then
   for profile in dev release; do
+    stage="$profile Valgrind"; log="$work/$profile.valgrind.log"
     timeout 60s valgrind --error-exitcode=99 --leak-check=full \
       --show-leak-kinds=all --errors-for-leak-kinds=all --track-fds=all \
       --child-silent-after-fork=yes "$work/$profile" > "$work/$profile.valgrind.log" 2>&1
@@ -33,10 +49,12 @@ else
   echo 'net-resolver-check: Valgrind not run: tool missing' >&2
   [[ -z "${SLOPIUM_STRICT:-}" ]] || exit 1
 fi
+stage="AArch64/QEMU availability"; log="$work"
 cross="$(command -v aarch64-unknown-linux-gnu-gcc || command -v aarch64-linux-gnu-gcc || true)"
 if [[ -n "$cross" ]] && command -v qemu-aarch64 >/dev/null 2>&1; then
   for profile in dev release; do
     opt=-O0; [[ "$profile" == dev ]] || opt=-O2
+    stage="$profile AArch64/QEMU"; log="$work/$profile.arm.log"
     "$cross" "${flags[@]}" "$opt" "${sources[@]}" -o "$work/$profile.arm"
     timeout 60s qemu-aarch64 "$work/$profile.arm" > "$work/$profile.arm.log" 2>&1
   done
@@ -45,6 +63,7 @@ else
   echo 'net-resolver-check: AArch64/QEMU not run: tools missing' >&2
   [[ -z "${SLOPIUM_STRICT:-}" ]] || exit 1
 fi
+stage="mutation generation"; log="$work"
 python3 - "$root" <<'PY'
 from pathlib import Path
 import sys
@@ -64,6 +83,7 @@ for name, (old, new) in controls.items():
     (root / f'target/net-resolver-check/control-{name}.c').write_text(source.replace(old, new, 1))
 PY
 for control in inherited-fds lost-cause forgotten-child; do
+  stage="$control negative control"; log="$work/control-$control.log"
   cc "${flags[@]}" -O1 "$fixture" "$root/runtime/slop_rt_core.c" \
     "$work/control-$control.c" -o "$work/control-$control"
   if timeout 15s "$work/control-$control" > "$work/control-$control.log" 2>&1; then

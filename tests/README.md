@@ -276,3 +276,7 @@ The idle-helper oracle now uses `sl_rt_net_resolver_reap`, then independently
 requires ECHILD; it never manually reaps a runtime helper to make cleanup pass.
 A forced pending-reap case proves drain expiry retains its slot and starts no
 new child. The Slopium fixture calls the same public reap path before exit.
+
+CI retains resolver failure logs as separate short-lived cargo/verify artifacts.
+The script reports only the failing stage, status and log path, and overwrites
+its result marker at startup so an earlier pass cannot hide a later failure.
