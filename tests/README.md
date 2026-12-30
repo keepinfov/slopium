@@ -274,6 +274,8 @@ reports stay under target/net-resolver-check rather than terminal output.
 The poll oracle covers both plain `poll` and fortified `__poll_chk`, retaining
 its span check. A separate sanitized build forces the checked entry so header
 selection cannot silently bypass interrupted-poll injection on another host.
+The genuine `-O0` builds undefine `_FORTIFY_SOURCE`, which requires optimization;
+release and forced checked-entry builds retain the toolchain's hardening.
 
 The idle-helper oracle now uses `sl_rt_net_resolver_reap`, then independently
 requires ECHILD; it never manually reaps a runtime helper to make cleanup pass.
