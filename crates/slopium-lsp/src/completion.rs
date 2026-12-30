@@ -65,6 +65,8 @@ pub(crate) struct DocumentIndex {
     pub symbols: Vec<LocalSymbol>,
     pub qualified: Vec<LocalSymbol>,
     pub imports: Vec<ImportBinding>,
+    /// Module operands have file locations, not value/type symbol identities.
+    pub module_references: Vec<(String, Span)>,
     pub type_params: Vec<TypeParam>,
     pub struct_fields: HashMap<String, Vec<(String, String)>>,
     pub top_level_names: Vec<String>,
@@ -765,6 +767,8 @@ impl DocumentIndex {
             return;
         };
         let module = module.to_owned();
+        self.module_references
+            .push((module.clone(), entries[1].span));
         for entry in entries.iter().skip(2) {
             match entry.item {
                 DirectItem::Atom(token) => {

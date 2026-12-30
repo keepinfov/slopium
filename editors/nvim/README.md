@@ -99,3 +99,13 @@ Bundled definitions open real checksum-keyed read-only source files from the
 package store, with ranges computed from their text. No private editor config
 is rewritten. Fallback remains saved-file-only and keeps the existing cancellation
 and ready-server handoff behavior.
+
+
+Module paths inside `take` support definition navigation too: `std:io:wait` or
+`httplop:lib` opens the actual module source at its beginning, while an imported
+symbol opens its declaration. Namespace separators belong to the same module
+reference. This works in unfinished forms through the existing offline package
+context, without generated ctags files, dependency downloads or lock writes.
+Unknown modules and unavailable context do not guess a file named `lib.slp`.
+The server supplies locations; existing Neovim definition/tag navigation and
+keyboard/mouse mappings remain unchanged.
