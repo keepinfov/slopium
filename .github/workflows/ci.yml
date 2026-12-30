@@ -114,6 +114,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
+      # Exercise the native boundary before the longer workspace/project gates.
+      - name: check resolver with strict native tools
+        env:
+          SLOPIUM_STRICT: "1"
+          SLOPIUM_ASAN_DETECT_LEAKS: "1"
+        run: nix develop --command scripts/net-resolver-check.sh
       - env:
           SLOPIUM_STRICT: "1"
           SLOPIUM_ASAN_DETECT_LEAKS: "1"

@@ -276,6 +276,9 @@ its span check. A separate sanitized build forces the checked entry so header
 selection cannot silently bypass interrupted-poll injection on another host.
 The genuine `-O0` builds undefine `_FORTIFY_SOURCE`, which requires optimization;
 release and forced checked-entry builds retain the toolchain's hardening.
+Oracle processes start with `close_fds=True`, excluding unrelated CI-runner
+FDs from their ledger. Fixture-created application FDs still exercise helper
+closure, and the inherited-FD negative control remains mandatory.
 
 The idle-helper oracle now uses `sl_rt_net_resolver_reap`, then independently
 requires ECHILD; it never manually reaps a runtime helper to make cleanup pass.
@@ -285,3 +288,6 @@ new child. The Slopium fixture calls the same public reap path before exit.
 CI retains resolver failure logs as separate short-lived cargo/verify artifacts.
 The script reports only the failing stage, status and log path, and overwrites
 its result marker at startup so an earlier pass cannot hide a later failure.
+The strict CI job also runs the native resolver matrix before the longer full
+suite, so toolchain/process-boundary failures surface early; the full verify
+gate remains unchanged and repeats its runtime checks.

@@ -18,6 +18,15 @@ report_failure() {
   exit "$status"
 }
 trap report_failure EXIT
+# The oracle owns its test descriptors, not descriptors held by the CI runner.
+run_isolated() {
+  python3 - "$@" <<'PYTHON'
+import subprocess
+import sys
+result = subprocess.run(sys.argv[1:], close_fds=True)
+sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
+PYTHON
+}
 flags=(-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -UNDEBUG
   -Wl,--wrap=getaddrinfo -Wl,--wrap=freeaddrinfo -Wl,--wrap=fork
   -Wl,--wrap=waitpid -Wl,--wrap=kill -Wl,--wrap=write
@@ -30,12 +39,12 @@ for profile in dev release; do
   stage="$profile native"; log="$work/$profile.log"
   # Fortify requires optimization; keep the genuine O0 fixture warning-clean.
   cc "${flags[@]}" "${hardening[@]}" "$opt" -g "${sources[@]}" -o "$work/$profile"
-  timeout 30s "$work/$profile" > "$work/$profile.log" 2>&1
+  run_isolated timeout 30s "$work/$profile" > "$work/$profile.log" 2>&1
   stage="$profile ASan/UBSan"; log="$work/$profile.asan.log"
   cc "${flags[@]}" "${hardening[@]}" "$opt" -g -fsanitize=address,undefined -fno-omit-frame-pointer \
     "${sources[@]}" -o "$work/$profile.asan"
   ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-    timeout 30s "$work/$profile.asan" > "$work/$profile.asan.log" 2>&1
+    run_isolated timeout 30s "$work/$profile.asan" > "$work/$profile.asan.log" 2>&1
   echo "net-resolver-check: $profile native and ASan/UBSan ... ok"
 done
 # Exercise the fortified entry even when local headers select plain poll.
@@ -61,13 +70,13 @@ cc "${flags[@]}" -O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
   "$fixture" "$root/runtime/slop_rt_core.c" "$work/fortified-hosted.c" \
   -o "$work/fortified.asan"
 ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  timeout 30s "$work/fortified.asan" > "$work/fortified.asan.log" 2>&1
+  run_isolated timeout 30s "$work/fortified.asan" > "$work/fortified.asan.log" 2>&1
 echo 'net-resolver-check: forced fortified poll ASan/UBSan ... ok'
 stage="Valgrind availability"; log="$work"
 if command -v valgrind >/dev/null 2>&1; then
   for profile in dev release; do
     stage="$profile Valgrind"; log="$work/$profile.valgrind.log"
-    timeout 60s valgrind --error-exitcode=99 --leak-check=full \
+    run_isolated timeout 60s valgrind --error-exitcode=99 --leak-check=full \
       --show-leak-kinds=all --errors-for-leak-kinds=all --track-fds=all \
       --child-silent-after-fork=yes "$work/$profile" > "$work/$profile.valgrind.log" 2>&1
   done
@@ -84,7 +93,7 @@ if [[ -n "$cross" ]] && command -v qemu-aarch64 >/dev/null 2>&1; then
     [[ "$profile" == dev ]] || { opt=-O2; hardening=(); }
     stage="$profile AArch64/QEMU"; log="$work/$profile.arm.log"
     "$cross" "${flags[@]}" "${hardening[@]}" "$opt" "${sources[@]}" -o "$work/$profile.arm"
-    timeout 60s qemu-aarch64 "$work/$profile.arm" > "$work/$profile.arm.log" 2>&1
+    run_isolated timeout 60s qemu-aarch64 "$work/$profile.arm" > "$work/$profile.arm.log" 2>&1
   done
   echo 'net-resolver-check: both profiles AArch64/QEMU ... ok'
 else
@@ -114,7 +123,7 @@ for control in inherited-fds lost-cause forgotten-child; do
   stage="$control negative control"; log="$work/control-$control.log"
   cc "${flags[@]}" -O1 "$fixture" "$root/runtime/slop_rt_core.c" \
     "$work/control-$control.c" -o "$work/control-$control"
-  if timeout 15s "$work/control-$control" > "$work/control-$control.log" 2>&1; then
+  if run_isolated timeout 15s "$work/control-$control" > "$work/control-$control.log" 2>&1; then
     echo "net-resolver-check: control $control was not rejected" >&2
     exit 1
   else
