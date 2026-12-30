@@ -291,7 +291,11 @@ int main(void) {
     mode = POLL_INTERRUPTED;
     seed();
     before = launches;
-    assert(resolve(pair[0], 1, now() + INT64_C(30000000)) == -3);
+    int64_t interrupted = resolve(pair[0], 1, now() + INT64_C(30000000));
+    if (interrupted != -3)
+        fprintf(stderr, "interrupted resolver result=%lld native=%lld launches=%d before=%d\n",
+                (long long)interrupted, (long long)sl_rt_last_error(), launches, before);
+    assert(interrupted == -3);
     assert(sl_rt_last_error() == 0 && launches == before);
     unchanged();
     close(pair[0]); close(pair[1]);
