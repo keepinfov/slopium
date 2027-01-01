@@ -13,6 +13,9 @@ scratch="$(mktemp -d)"
 trap 'chmod -R u+w "$scratch" 2>/dev/null || true; rm -rf "$scratch"' EXIT
 
 cargo build --quiet --workspace --manifest-path "$workspace_dir/Cargo.toml"
+# Same-clock threads must never share archive, signature or checkout staging.
+cargo test --quiet --manifest-path "$workspace_dir/Cargo.toml" \
+  -p slopium-manifest --lib store::tests:: -- --test-threads=2
 
 compiler="$workspace_dir/target/debug/slopic"
 manager="$workspace_dir/target/debug/slopium"

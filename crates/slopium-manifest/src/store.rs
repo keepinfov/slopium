@@ -335,15 +335,22 @@ pub fn remove_tree(root: &Path) -> Result<(), String> {
     fs::remove_dir(root).map_err(|error| format!("cannot remove `{}`: {error}", root.display()))
 }
 
-/// A suffix no other process is using, for a directory that is about to be
-/// renamed into place.
+/// Keep independent writers apart even when the clock repeats or stops.
+/// The process id separates live processes; the sequence separates their calls.
 pub(crate) fn scratch_suffix() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.subsec_nanos())
+        .map(|elapsed| elapsed.as_nanos())
         .unwrap_or_default();
-    format!("{}-{nanos}.tmp", std::process::id())
+    scratch_suffix_at(nanos)
+}
+
+fn scratch_suffix_at(nanos: u128) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{nanos}-{sequence}.tmp", std::process::id())
 }
 
 #[cfg(test)]
@@ -383,6 +390,70 @@ mod tests {
             ),
         ])
         .unwrap()
+    }
+
+    #[test]
+    fn staging_names_are_unique_when_the_clock_does_not_advance() {
+        let workers = 8;
+        let barrier = std::sync::Barrier::new(workers);
+        let names = std::thread::scope(|scope| {
+            let handles = (0..workers)
+                .map(|_| {
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        (0..64).map(|_| scratch_suffix_at(42)).collect::<Vec<_>>()
+                    })
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let unique = names.iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(unique.len(), workers * 64, "writers share a staging name");
+    }
+
+    #[test]
+    fn concurrent_inserts_and_checkouts_publish_one_complete_package() {
+        let scratch = Scratch::new("concurrent");
+        let bytes = sample();
+        let digest = sha256(&bytes);
+        for round in 0..8 {
+            let store = Store::at(scratch.root.join(round.to_string()));
+            let barrier = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for _ in 0..8 {
+                    let store = &store;
+                    let barrier = &barrier;
+                    let bytes = &bytes;
+                    let digest = &digest;
+                    handles.push(scope.spawn(move || {
+                        barrier.wait();
+                        let inserted = store.insert(bytes);
+                        barrier.wait();
+                        assert_eq!(inserted.unwrap(), *digest);
+                        let tree = store
+                            .checkout(digest, "demo v1.0.0", Access::Offline)
+                            .unwrap();
+                        assert_eq!(tree, store.checkout_path(digest));
+                        verify_tree(&tree, "demo-1.0.0", digest, "demo v1.0.0").unwrap();
+                    }));
+                }
+                for handle in handles {
+                    handle.join().unwrap();
+                }
+            });
+            assert_eq!(fs::read(store.archive_path(&digest)).unwrap(), bytes);
+            for directory in ["archives", "store"] {
+                assert_eq!(
+                    fs::read_dir(store.root().join(directory)).unwrap().count(),
+                    1
+                );
+            }
+        }
     }
 
     #[test]
