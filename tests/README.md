@@ -308,8 +308,9 @@ navigation, and requires unchanged source files and no generated lockfile.
 `scripts/net-tcp-check.sh` builds `net_tcp_native.c` in development/release,
 ordinary and ASan/UBSan configurations. It checks IPv4/IPv6 loopback, ephemeral
 ports, flags, endpoint roundtrips, binary trailing bytes/EOF, borrowed shutdown,
-explicit reuse policies, invalid metadata, cancellation-before-expiry, fd0,
-unchanged failed-query output, close counts and the final FD ledger. A fake
+explicit reuse policies (all flag combinations and V6ONLY), invalid metadata,
+cancellation-before-expiry, fd0, unchanged failed-query output, close counts and
+the final FD ledger. A fake
 pending connect exercises writable/SO_ERROR-zero without an established peer;
 rollback deliberately clobbers errno. Two compiled mutations must fail their
 assertions when peer proof or rollback close is removed. Oracles exclude
@@ -326,9 +327,26 @@ restarting connect, and cancellation/expiry after socket acquisition, connect
 and peer proof. The fortified poll entry is forced in a separate ASan/UBSan
 cell. Both native oracles run under Valgrind and AArch64/QEMU when available;
 missing tools fail a strict run rather than count as passing those cells.
+Valgrind binaries close only inherited test stdio after their owner ledgers,
+using the existing stdio helper. Baseline and ordinary/fd0 leak controls prove
+that all-FD tracking still rejects real leaks rather than suppressing them.
 
-This remains separate from public whole-operation allocation/FD cost ledgers
-and complete TCP acceptance. A focused host pass is not the full gate.
+The host compiler is `cc` (or `SLOPIUM_HOST_CC`), never an ambient cross `CC`.
+Dev-only fortify undefines reach cpp after compiler-wrapper definitions; release
+hardening stays enabled. A focused host pass is not the full cross/memory gate.
+
+`scripts/net-tcp-public-check.sh` links `net_tcp_public.slp` to a separate C
+oracle and checks 27 whole public operations in both profiles. Fixed allocation
+count/byte budgets include endpoint staging and ordinary Error/Result wrappers.
+All allocations poison both errno and the runtime error slot; all fresh socket
+owners must be adopted before wrapper allocation. Exact call/close counts,
+ordinary/fd0 factory outputs and immediate descriptor-number reuse are checked
+before and after scope cleanup. Waiting accept must retry injected EINTR/readiness
+races, but must stop when the same deadline expires between attempts (a fake
+monotonic clock advances at the failed accept, without sleeps). Extra-allocation
+and leaked-descriptor controls must fail. Host ASan/UBSan, Valgrind and actual
+AArch64/QEMU cells compare the same budgets; strict mode refuses missing tools.
+No old expectation is regenerated to accommodate a budget change.
 
 `net_tcp.rs` checks the canonical checked SDK, private native/adoption hooks,
 indirect exports and exact symbols. Its public fixture executes IPv4/IPv6 TCP

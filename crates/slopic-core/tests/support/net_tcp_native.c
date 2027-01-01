@@ -231,6 +231,42 @@ static void refused_connection(void) {
     assert(descriptors() == baseline);
 }
 
+static void reuse_settings(uint64_t family) {
+    int baseline = descriptors();
+    for (int address_reuse = 0; address_reuse <= 1; ++address_reuse) {
+        for (int port_reuse = 0; port_reuse <= 1; ++port_reuse) {
+            uint64_t endpoint[5] = {family, 0, family == 4 ? UINT64_C(0x7f000001) : 1, 0, 0};
+            uint64_t local[5];
+            int first = (int)sl_rt_net_listen(endpoint, 5, 8, address_reuse, port_reuse);
+            assert(first >= 0 && sl_rt_net_address(first, local, 5, 0) == 0);
+            int value = -1;
+            socklen_t size = sizeof(value);
+            assert(getsockopt(first, SOL_SOCKET, SO_REUSEADDR, &value, &size) == 0);
+            assert(size == sizeof(value) && value == address_reuse);
+            size = sizeof(value); value = -1;
+            assert(getsockopt(first, SOL_SOCKET, SO_REUSEPORT, &value, &size) == 0);
+            assert(size == sizeof(value) && value == port_reuse);
+            if (family == 6) {
+                size = sizeof(value); value = -1;
+                assert(getsockopt(first, IPPROTO_IPV6, IPV6_V6ONLY, &value, &size) == 0);
+                assert(size == sizeof(value) && value == 1);
+            }
+            int second = (int)sl_rt_net_listen(local, 5, 8, address_reuse, port_reuse);
+            if (port_reuse) {
+                assert(second >= 0);
+                assert(close(second) == 0);
+                /* Reuse must be enabled on both listeners, not inherited. */
+                assert(sl_rt_net_listen(local, 5, 8, address_reuse, 0) == -1);
+                assert(sl_rt_last_error() == EADDRINUSE);
+            } else {
+                assert(second == -1 && sl_rt_last_error() == EADDRINUSE);
+            }
+            assert(close(first) == 0);
+        }
+    }
+    assert(descriptors() == baseline);
+}
+
 int main(void) {
     roundtrip(4);
     roundtrip(6);
@@ -238,6 +274,8 @@ int main(void) {
     reuse_and_zero();
     backpressure_and_reset();
     refused_connection();
+    reuse_settings(4);
+    reuse_settings(6);
     puts("native TCP ok");
     return 0;
 }

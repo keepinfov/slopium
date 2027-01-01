@@ -38,11 +38,15 @@ fn new_tcp_sources_are_canonical() {
         "std/std/net.slp",
         "std/std/net/wait.slp",
         "tests/projects/pass/net-tcp/src/main.slp",
+        "crates/slopic-core/tests/support/net_tcp_public.slp",
     ] {
         let source = fs::read_to_string(root().join(name)).unwrap();
         let formatted =
             slopic_core::syntax::format_source(name, &source, &Default::default()).unwrap();
-        if std::env::var_os("SLOPIUM_FORMAT_NEW_TCP").is_some() {
+        if std::env::var_os("SLOPIUM_FORMAT_NEW_TCP").is_some()
+            || (name.ends_with("net_tcp_public.slp")
+                && std::env::var_os("SLOPIUM_FORMAT_NEW_TCP_PUBLIC").is_some())
+        {
             fs::write(root().join(name), formatted).unwrap();
         } else {
             assert_eq!(source, formatted, "{name}");

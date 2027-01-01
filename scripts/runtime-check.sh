@@ -727,6 +727,7 @@ done
 
 "$workspace_dir/scripts/net-resolver-check.sh"
 "$workspace_dir/scripts/net-tcp-check.sh"
+"$workspace_dir/scripts/net-tcp-public-check.sh"
 
 echo "runtime-check: all runtime checks passed"
 

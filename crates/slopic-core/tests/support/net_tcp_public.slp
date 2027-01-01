@@ -1,0 +1,166 @@
+; Whole public-operation budgets, captured causes and borrowed-owner lifetimes.
+(take std:net Ip Endpoint ListenOptions Shutdown listen accept local peer shutdown)
+(take std:net:wait (accept :as wait-accept) connect)
+(take std:io OwnedFd Pipe pipe close)
+(take core:io Error Operation ErrorKind)
+(take core:result Result)
+(take core:option Option)
+(take core:panic panic)
+(export answer)
+(extern "sl_test_tcp_stage" (stage (number i64)) -> unit)
+(extern "sl_test_tcp_errno" (native-code) -> i64)
+
+(fn check ((condition bool)) -> unit
+  (when (not condition)
+    (panic &"public TCP assertion")))
+
+(fn must (T) ((answer (Result T Error))) -> T
+  (match answer
+    ((Result:Ok value) value)
+    ((Result:Err _)
+      (panic &"public TCP setup")
+      (loop
+        (do|)
+
+(fn failure (T) ((answer (Result T Error)) (operation Operation) (kind ErrorKind))
+  -> unit
+  (check
+    (match answer
+      ((Result:Ok _) false)
+      ((Result:Err
+         (Error :operation op :kind category :raw-code raw :completed progress))
+        (and (= op operation)
+             (= category kind)
+             (= raw (native-code))
+             (= progress 0|)
+
+(fn no-cancel () -> (Option OwnedFd)
+  (Option:None))
+
+(fn forever () -> (Option i64)
+  (Option:None))
+
+(fn cancellation ((mode i64)) -> (Option OwnedFd)
+  (if (or (= mode 12) (= mode 24))
+    (match (must (pipe))
+      ((Pipe :reader reader :writer writer)
+        (must (close writer))
+        (Option:Some reader)))
+    (Option:None)))
+
+(fn valid ((endpoint &Endpoint) (ipv6 bool)) -> bool
+  (match endpoint
+    ((Endpoint :address address :port port)
+      (and (> (clone port) 0)
+        (<= (clone port) 65535)
+        (match address
+          ((Ip:V4 bits) (and (not ipv6) (= (clone bits) (as u32 2130706433))))
+          ((Ip:V6 high low scope)
+            (and ipv6
+                 (= (clone high) (as u64 0))
+                 (= (clone low) (as u64 1))
+                 (= (clone scope) (as u32 0|)
+
+(fn reuse-probe () -> unit
+  (let pair (must (pipe|)
+
+(fn answer ((mode i64)) -> i64
+  (let requested
+    (Endpoint
+      :address (if (= mode 22)
+                 (Ip:V6 (as u64 0) (as u64 1) (as u32 0))
+                 (Ip:V4 (as u32 2130706433)))
+      :port 0))
+  (let options
+    (ListenOptions :backlog (if (= mode 21) 0 16)
+                   :reuse-address false
+                   :reuse-port false))
+  (when (or (< mode 3) (= mode 21))
+    (stage 0)
+    (match mode
+      (0 (let listener (must (listen &requested &options))))
+      (1
+        (failure (listen &requested &options)
+                 (Operation:Listen)
+                 (ErrorKind:ResourceLimit)))
+      (2 (failure (listen &requested &options) (Operation:Listen) (ErrorKind:Other)))
+      (21
+        (failure (listen &requested &options)
+                 (Operation:Listen)
+                 (ErrorKind:InvalidInput)))
+      (_ (panic &"listen case")))
+    (stage 1)
+    (reuse-probe)
+    (return 42))
+  (let listener (must (listen &requested &options)))
+  (let endpoint (must (local &listener)))
+  (let client (must (connect &endpoint &(no-cancel) &(forever))))
+  (let cancelled (cancellation mode))
+  (let deadline
+    (if (or (= mode 25) (= mode 26))
+      (Option:Some 1001000000000)
+      (if (or (= mode 11) (= mode 23) (= mode 24)) (Option:Some 0) (forever))))
+  (stage 0)
+  (match mode
+    (3 (let accepted (must (accept &listener))))
+    (4 (failure (accept &listener) (Operation:Accept) (ErrorKind:Interrupted)))
+    (5 (failure (accept &listener) (Operation:Accept) (ErrorKind:WouldBlock)))
+    (6 (let accepted (must (wait-accept &listener &cancelled &deadline))))
+    (7 (let accepted (must (wait-accept &listener &cancelled &deadline))))
+    (8 (let accepted (must (wait-accept &listener &cancelled &deadline))))
+    (9 (let connected (must (connect &endpoint &cancelled &deadline))))
+    (10
+      (failure (connect &endpoint &cancelled &deadline)
+               (Operation:Connect)
+               (ErrorKind:Interrupted)))
+    (11
+      (failure (connect &endpoint &cancelled &deadline)
+               (Operation:Connect)
+               (ErrorKind:TimedOut)))
+    (12
+      (failure (connect &endpoint &cancelled &deadline)
+               (Operation:Connect)
+               (ErrorKind:Cancelled)))
+    (13
+      (failure (connect &endpoint &cancelled &deadline)
+               (Operation:Connect)
+               (ErrorKind:ResourceLimit)))
+    (14 (let address (must (local &client)))
+        (check (valid &address false)))
+    (15 (failure (local &client) (Operation:Local) (ErrorKind:Other)))
+    (16 (let address (must (peer &client)))
+        (check (valid &address false)))
+    (17 (failure (peer &client) (Operation:Peer) (ErrorKind:Other)))
+    (18 (must (shutdown &client (Shutdown:Write))))
+    (19
+      (failure (shutdown &client (Shutdown:Write))
+               (Operation:Shutdown)
+               (ErrorKind:Other)))
+    (20
+      (failure (connect &requested &cancelled &deadline)
+               (Operation:Connect)
+               (ErrorKind:InvalidInput)))
+    (22 (let address (must (local &client)))
+        (check (valid &address true))
+        (let remote (must (peer &client)))
+        (check (valid &remote true)))
+    (23
+      (failure (wait-accept &listener &cancelled &deadline)
+               (Operation:Accept)
+               (ErrorKind:TimedOut)))
+    (24
+      (failure (wait-accept &listener &cancelled &deadline)
+               (Operation:Accept)
+               (ErrorKind:Cancelled)))
+    (25
+      (failure (wait-accept &listener &cancelled &deadline)
+               (Operation:Accept)
+               (ErrorKind:TimedOut)))
+    (26
+      (failure (wait-accept &listener &cancelled &deadline)
+               (Operation:Accept)
+               (ErrorKind:TimedOut)))
+    (_ (panic &"unknown TCP case")))
+  (stage 1)
+  (reuse-probe)
+  42)

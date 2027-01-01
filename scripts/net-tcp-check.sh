@@ -146,11 +146,48 @@ skip() {
 }
 stage=valgrind-availability
 if command -v valgrind >/dev/null 2>&1; then
+    # Account for inherited stdio only, and prove that ordinary/fd0 leaks still fail.
+    printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("stdio baseline ok"); return 0; }' > "$out/stdio-main.c"
+    for control in baseline leaks; do
+        stage="stdio-$control-build"
+        extra=()
+        [[ "$control" != leaks ]] || extra=(-DSL_TEST_STDIO_LEAKS)
+        "$compiler" "${common[@]}" -O2 -UNDEBUG "${extra[@]}" "$out/stdio-main.c" \
+            scripts/descriptor-io-stdio.c -o "$out/stdio-$control" > "$out/$stage.log" 2>&1
+        stage="stdio-$control-valgrind"
+        python3 - "$out/stdio-$control" "$control" <<'PYTHON'
+import subprocess, sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+binary = Path(sys.argv[1]); control = sys.argv[2]
+with binary.with_suffix('.stdout').open('wb') as out, binary.with_suffix('.stderr').open('wb') as err:
+    result = subprocess.run(['valgrind', '--error-exitcode=99', '--leak-check=full',
+        '--show-leak-kinds=all', '--errors-for-leak-kinds=all', '--track-fds=all',
+        '--xml=yes', '--xml-file=' + str(binary.with_suffix('.xml')), str(binary)],
+        stdout=out, stderr=err, close_fds=True, timeout=60)
+errors = ET.parse(binary.with_suffix('.xml')).getroot().findall('error')
+if control == 'baseline':
+    assert result.returncode == 0 and not errors, 'stdio baseline must leave no errors'
+else:
+    assert result.returncode == 99 and len(errors) == 2, 'expected ordinary/fd0 leak errors'
+    assert all(error.findtext('kind') == 'FdNotClosed' for error in errors)
+    descriptors = [int(error.findtext('fd')) for error in errors]
+    assert 0 in descriptors and any(fd >= 3 for fd in descriptors)
+assert binary.with_suffix('.stdout').read_bytes() == b'stdio baseline ok\n'
+assert not binary.with_suffix('.stderr').read_bytes()
+PYTHON
+    done
     for profile in dev release; do
         for oracle in native faults; do
-            binary="$out/$profile-normal"
-            expected='native TCP ok'
-            if [[ "$oracle" = faults ]]; then binary="$out/faults-$profile-normal"; expected='TCP faults ok'; fi
+            binary="$out/$oracle-$profile-valgrind"
+            source="$fixture"; extra=("${link[@]}"); expected='native TCP ok'
+            if [[ "$oracle" = faults ]]; then source="$faults"; extra=("${fault_link[@]}"); expected='TCP faults ok'; fi
+            flags=(-O0 -Wp,-U_FORTIFY_SOURCE)
+            if [[ "$profile" = release ]]; then flags=(-O2); fi
+            stage="$oracle-$profile-valgrind-build"
+            "$compiler" "${common[@]}" "${flags[@]}" -UNDEBUG "$source" \
+                runtime/slop_rt_hosted.c scripts/descriptor-io-stdio.c "${extra[@]}" \
+                -o "$binary" > "$out/$stage.log" 2>&1
             stage="$oracle-$profile-valgrind"
             python3 - "$binary" "$expected" <<'PYTHON'
 import subprocess, sys
