@@ -291,3 +291,14 @@ its result marker at startup so an earlier pass cannot hide a later failure.
 The strict CI job also runs the native resolver matrix before the longer full
 suite, so toolchain/process-boundary failures surface early; the full verify
 gate remains unchanged and repeats its runtime checks.
+
+
+## Editor source aliases
+
+`editor_tests.rs` keeps the original unsaved-module expectation and includes its
+diagnostics on failure. Deterministic regressions cover saved/unsaved aliases,
+missing parent directories, encoded client URIs, exact diagnostic ranges, entry
+validation, library anchors and dependency/target-selected overlays. The
+`source_alias` integration test sends real stdio requests for an unsaved module
+through an escaped symlink path, checks versioned diagnostics and local/std
+navigation, and requires unchanged source files and no generated lockfile.
