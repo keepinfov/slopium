@@ -1,0 +1,6 @@
+(take std:io OwnedFd)
+(take core:result Result)
+(take core:io Error)
+(fn accept ((listener OwnedFd)) -> (Result OwnedFd Error)
+  (Result:Ok listener))
+(export accept)

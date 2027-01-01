@@ -1,0 +1,4 @@
+owned-fd-sdk-tcp-consume.slp:4:1: error[SL0453]: public descriptor operations require their exact nongeneric SDK function signatures
+  |
+ 4 | (fn accept ((listener OwnedFd)) -> (Result OwnedFd Error)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

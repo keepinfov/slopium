@@ -15,3 +15,148 @@
   Cancelled
   Other)
 (struct ResolveError ((kind ResolveKind) (resolver-code i64) (system-code i64)))
+
+; D-200: sockets own the same sealed word as byte I/O, not another wrapper.
+(take std:io OwnedFd)
+(take core:io Error Operation ErrorKind)
+(take core:result Result)
+(take core:panic panic)
+(export ListenOptions Shutdown listen accept local peer shutdown)
+(struct ListenOptions ((backlog i64) (reuse-address bool) (reuse-port bool)))
+(enum Shutdown
+  Read
+  Write
+  Both)
+
+(extern "sl_rt_fd_adopt" (adopt-fd (descriptor i64)) -> OwnedFd)
+(extern "sl_rt_net_listen"
+  (listen-raw (words &(Slice u64)) (backlog i64) (reuse-address i64) (reuse-port i64))
+  -> i64)
+(extern "sl_rt_net_accept" (accept-raw (listener &OwnedFd)) -> i64)
+(extern "sl_rt_net_address"
+  (address-raw (descriptor &OwnedFd) (words &mut (List u64)) (peer i64))
+  -> i64)
+(extern "sl_rt_net_shutdown"
+  (shutdown-raw (descriptor &OwnedFd) (direction i64))
+  -> i64)
+(extern "sl_rt_last_error" (last-error) -> i64)
+(extern "sl_rt_io_error_kind" (error-kind-raw (code i64)) -> i64)
+
+(fn native-error ((operation Operation) (code i64)) -> Error
+  (let kind
+    (match (error-kind-raw code)
+      (1 (ErrorKind:WouldBlock))
+      (2 (ErrorKind:Interrupted))
+      (3 (ErrorKind:TimedOut))
+      (4 (ErrorKind:Cancelled))
+      (5 (ErrorKind:Closed))
+      (6 (ErrorKind:Reset))
+      (7 (ErrorKind:InvalidInput))
+      (8 (ErrorKind:ResourceLimit))
+      (_ (ErrorKind:Other))))
+  (Error :operation operation :kind kind :raw-code code :completed 0))
+
+(fn valid-endpoint ((endpoint &Endpoint)) -> bool
+  (match endpoint
+    ((Endpoint :address address :port port)
+      (and (>= (clone port) 0)
+        (<= (clone port) 65535)
+        (match address
+          ((Ip:V4 _) true)
+          ((Ip:V6 high low _)
+            (not
+              (and (= (clone high) (as u64 0))
+                   (= (shr (clone low) (as u64 32)) (as u64 65535|)
+
+(fn endpoint-words ((endpoint &Endpoint)) -> (List u64)
+  (match endpoint
+    ((Endpoint :address address :port port)
+      (match address
+        ((Ip:V4 bits)
+          (list (as u64 4)
+                (as u64 0)
+                (as u64 (clone bits))
+                (as u64 0)
+                (as u64 (clone port))))
+        ((Ip:V6 high low scope)
+          (list (as u64 6)
+                (clone high)
+                (clone low)
+                (as u64 (clone scope))
+                (as u64 (clone port|)
+
+(fn listen ((endpoint &Endpoint) (options &ListenOptions)) -> (Result OwnedFd Error)
+  (when (not (valid-endpoint endpoint))
+    (return
+      (Result:Err
+        (Error :operation (Operation:Listen)
+               :kind (ErrorKind:InvalidInput)
+               :raw-code 0
+               :completed 0))))
+  (match options
+    ((ListenOptions :backlog backlog
+                    :reuse-address reuse-address
+                    :reuse-port reuse-port)
+      (when (or (< (clone backlog) 1) (> (clone backlog) 2147483647))
+        (return
+          (Result:Err
+            (Error :operation (Operation:Listen)
+                   :kind (ErrorKind:InvalidInput)
+                   :raw-code 0
+                   :completed 0))))
+      (let words (endpoint-words endpoint))
+      (let view (slice &words 0 5))
+      (let number
+        (listen-raw &view
+                    (clone backlog)
+                    (if (clone reuse-address) 1 0)
+                    (if (clone reuse-port) 1 0)))
+      (let code (last-error))
+      (if (< number 0)
+        (Result:Err (native-error (Operation:Listen) code))
+        (do
+          (let descriptor (adopt-fd number))
+          (Result:Ok descriptor|)
+
+(fn accept ((listener &OwnedFd)) -> (Result OwnedFd Error)
+  (let number (accept-raw listener))
+  (let code (last-error))
+  (if (< number 0)
+    (Result:Err (native-error (Operation:Accept) code))
+    (do
+      (let descriptor (adopt-fd number))
+      (Result:Ok descriptor|)
+
+(fn address ((descriptor &OwnedFd) (query i64) (operation Operation))
+  -> (Result Endpoint Error)
+  (let mut words (list (as u64 0) (as u64 0) (as u64 0) (as u64 0) (as u64 0)))
+  (let status (address-raw descriptor &mut words query))
+  (let code (last-error))
+  (when (< status 0)
+    (return (Result:Err (native-error operation code))))
+  (let family (get &words 0))
+  (when (and (!= family (as u64 4)) (!= family (as u64 6)))
+    (panic &"socket query returned an invalid family"))
+  (let ip
+    (if (= family (as u64 4))
+      (Ip:V4 (as u32 (get &words 2)))
+      (Ip:V6 (get &words 1) (get &words 2) (as u32 (get &words 3)))))
+  (Result:Ok (Endpoint :address ip :port (as i64 (get &words 4|)
+
+(fn local ((descriptor &OwnedFd)) -> (Result Endpoint Error)
+  (address descriptor 0 (Operation:Local)))
+
+(fn peer ((descriptor &OwnedFd)) -> (Result Endpoint Error)
+  (address descriptor 1 (Operation:Peer)))
+
+(fn shutdown ((descriptor &OwnedFd) (direction Shutdown)) -> (Result unit Error)
+  (let how
+    (match direction
+      ((Shutdown:Read) 0)
+      ((Shutdown:Write) 1)
+      ((Shutdown:Both) 2)))
+  (let status (shutdown-raw descriptor how))
+  (let code (last-error))
+  (if (< status 0)
+    (Result:Err (native-error (Operation:Shutdown) code))
+    (Result:Ok (do|)

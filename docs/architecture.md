@@ -1096,3 +1096,22 @@ bounded shutdown. It reuses admission's process-provenance, cancellation and
 absolute-time checks without creating a child. Success proves no pending
 managed child remains; interruption/expiry preserves accounted state. This is
 a second exact public SDK row, not a global SIGCHLD handler or generic Drop.
+
+
+### Numeric TCP native boundary
+
+`D-200` extends the hosted boundary with checked numeric listen/accept,
+local/peer query, borrowed shutdown and established-only connect. Endpoint
+frames reuse the resolver's five-word numeric form, never a native sockaddr
+layout. Acquisition sets nonblocking/close-on-exec atomically; failed setup
+closes only the unpublished new descriptor after capturing errno. Query output
+publishes a complete initialized endpoint rather than partial native storage.
+
+Numeric connect reuses resolver cancellation validation and the descriptor
+wait's deadline/readiness policy. Pending connect requires both SO_ERROR and
+an established-peer query before publication; one unchanged deadline is checked
+before acquisition/start and after the proof. Checked canonical SDK rows expose
+socket acquisition without raw integer adoption; publication adopts the FD
+before allocating its ordinary Result. Readonly endpoint frames use existing
+Slice pointer-plus-length lowering, with no duplicate explicit length. This
+numeric surface does not complete hostname orchestration.
