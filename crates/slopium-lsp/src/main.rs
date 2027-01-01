@@ -35,7 +35,7 @@ use std::sync::Arc;
 mod editor_context;
 use editor_context::{
     add_bundled_sources, build_standalone, bundled_root_namespace, context_diagnostic,
-    ProjectModules,
+    source_identity, ProjectModules, SourceOverlays,
 };
 
 const DOCUMENT_SYMBOL: &str = DocumentSymbolRequest::METHOD;
@@ -221,6 +221,7 @@ struct Workspace {
     module_exports: HashMap<String, Vec<ModuleBinding>>,
     module_sources: HashMap<String, String>,
     file_namespaces: HashMap<String, String>,
+    source_uris: HashMap<PathBuf, String>,
 }
 
 #[derive(Default)]
@@ -453,7 +454,7 @@ impl Server {
             .as_ref()
             .map_or_else(|| uri.to_owned(), |path| path_file_uri(path));
         let result = if let Some(manifest) = &manifest {
-            build_workspace(manifest, &self.documents)
+            build_workspace(manifest, &self.documents, uri)
         } else {
             build_standalone(&path, uri, &self.documents)
         };
@@ -517,10 +518,15 @@ impl Server {
             .labels
             .iter()
             .filter_map(|label| {
-                let related_uri = label
-                    .file
-                    .as_ref()
-                    .map_or_else(|| uri.to_owned(), |file| path_file_uri(Path::new(file)));
+                let related_uri = label.file.as_ref().map_or_else(
+                    || uri.to_owned(),
+                    |file| {
+                        self.workspace_for(uri)
+                            .and_then(|workspace| workspace.source_uris.get(Path::new(file)))
+                            .cloned()
+                            .unwrap_or_else(|| path_file_uri(Path::new(file)))
+                    },
+                );
                 let text = if related_uri == uri {
                     Some(document.text.as_str())
                 } else {
@@ -1063,10 +1069,12 @@ struct ParsedWorkspaceFile {
 fn build_workspace(
     manifest_path: &Path,
     open_documents: &HashMap<String, Document>,
+    preferred_uri: &str,
 ) -> Result<Workspace, String> {
     let loaded = load_workspace(Some(manifest_path.to_path_buf()))?;
     let project = loaded.select(None, false)?[0].clone();
     let source_root = project.source_root()?;
+    let overlays = SourceOverlays::new(open_documents, preferred_uri)?;
     let namespace = bundled_root_namespace(&project)?;
     let target = std::env::var("SLOPIUM_TARGET")
         .ok()
@@ -1078,19 +1086,25 @@ fn build_workspace(
         Err(error) if project.entry.is_none() && project.is_library() => {
             // Bundled library archives have module sources but no lib.slp.
             // Editor analysis needs an anchor, not a synthesized public API.
-            open_documents
-                .keys()
-                .filter_map(|uri| file_uri_path(uri))
+            overlays
+                .paths()
                 .filter(|path| path.starts_with(&source_root))
                 .min()
+                .cloned()
                 .ok_or(error)?
         }
         Err(error) => return Err(error),
     };
     let entry = match raw_entry.canonicalize() {
         Ok(entry) => entry,
-        Err(_) if open_documents.contains_key(&path_file_uri(&raw_entry)) => raw_entry,
-        Err(error) => return Err(format!("cannot resolve package entry: {error}")),
+        Err(error) => {
+            let identity = source_identity(&raw_entry)
+                .map_err(|error| format!("cannot resolve package entry: {error}"))?;
+            if overlays.get(&identity).is_none() {
+                return Err(format!("cannot resolve package entry: {error}"));
+            }
+            identity
+        }
     };
     let entry_module = selection
         .name(&source_root, &entry)?
@@ -1101,32 +1115,30 @@ fn build_workspace(
     );
     let mut source_paths = Vec::new();
     collect_workspace_sources(&source_root, &mut source_paths)?;
-    for uri in open_documents.keys() {
-        if let Some(path) = file_uri_path(uri) {
-            if path.starts_with(&source_root) && path.extension().is_some_and(|ext| ext == "slp") {
-                source_paths.push(path);
-            }
-        }
-    }
+    source_paths.extend(
+        overlays
+            .paths()
+            .filter(|path| {
+                path.starts_with(&source_root) && path.extension().is_some_and(|ext| ext == "slp")
+            })
+            .cloned(),
+    );
+    let mut source_paths = source_paths
+        .iter()
+        .map(|path| {
+            source_identity(path)
+                .map_err(|error| format!("cannot resolve `{}`: {error}", path.display()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     source_paths.sort();
     source_paths.dedup();
 
     let mut files = HashMap::new();
     let mut sources = Vec::new();
-    for path in source_paths {
-        let canonical = path
-            .canonicalize()
-            .or_else(|error| {
-                if open_documents.contains_key(&path_file_uri(&path)) {
-                    Ok(path.clone())
-                } else {
-                    Err(error)
-                }
-            })
-            .map_err(|error| format!("cannot resolve `{}`: {error}", path.display()))?;
-        let uri = path_file_uri(&canonical);
-        let text = match open_documents.get(&uri) {
-            Some(document) => document.text.clone(),
+    for canonical in source_paths {
+        let uri = overlays.uri(&canonical);
+        let text = match overlays.get(&canonical) {
+            Some((_, document)) => document.text.clone(),
             None => fs::read_to_string(&canonical)
                 .map_err(|error| format!("cannot read `{}`: {error}", canonical.display()))?,
         };
@@ -1149,7 +1161,7 @@ fn build_workspace(
         &resolution,
         &policy,
         &target,
-        open_documents,
+        &overlays,
         &mut files,
         &mut sources,
     )?;
@@ -1167,7 +1179,7 @@ fn build_workspace(
             validate_entry_point: validates_entry_point(&project),
             ..CompileOptions::default()
         },
-        open_documents,
+        &overlays,
     ))
 }
 
@@ -1175,7 +1187,7 @@ fn index_context(
     input: PackageInput,
     files: HashMap<String, WorkspaceFile>,
     options: CompileOptions,
-    open_documents: &HashMap<String, Document>,
+    overlays: &SourceOverlays<'_>,
 ) -> Workspace {
     let entry = PathBuf::from(
         &input
@@ -1198,9 +1210,9 @@ fn index_context(
     for diagnostic in &package.diagnostics {
         let path = PathBuf::from(&diagnostic.file);
         let uri = if path.is_absolute() {
-            path_file_uri(&path)
+            overlays.uri(&path)
         } else {
-            path_file_uri(&entry)
+            overlays.uri(&entry)
         };
         diagnostics.entry(uri).or_default().push(diagnostic.clone());
     }
@@ -1232,7 +1244,7 @@ fn index_context(
         parsed.insert(
             full_module.clone(),
             ParsedWorkspaceFile {
-                uri: path_file_uri(Path::new(&source.path)),
+                uri: overlays.uri(Path::new(&source.path)),
                 program,
                 tokens,
                 trivia: slopic_core::syntax::lex_lossless(&source.source),
@@ -1255,7 +1267,17 @@ fn index_context(
                     || source.module.clone(),
                     |namespace| format!("{namespace}:{}", source.module),
                 );
-                (module, path_file_uri(Path::new(&source.path)))
+                (module, overlays.uri(Path::new(&source.path)))
+            })
+            .collect(),
+        source_uris: input
+            .files
+            .iter()
+            .map(|source| {
+                (
+                    PathBuf::from(&source.path),
+                    overlays.uri(Path::new(&source.path)),
+                )
             })
             .collect(),
         file_namespaces: input
@@ -1265,7 +1287,7 @@ fn index_context(
                 source
                     .namespace
                     .as_ref()
-                    .map(|namespace| (path_file_uri(Path::new(&source.path)), namespace.clone()))
+                    .map(|namespace| (overlays.uri(Path::new(&source.path)), namespace.clone()))
             })
             .collect(),
     };
@@ -1275,8 +1297,8 @@ fn index_context(
             .iter()
             .zip(slopic_core::package::source_bases(&input.files))
         {
-            let uri = path_file_uri(Path::new(&source.path));
-            if !open_documents.contains_key(&uri) {
+            let uri = overlays.uri(Path::new(&source.path));
+            if overlays.get(Path::new(&source.path)).is_none() {
                 continue;
             }
             let module = source.namespace.as_ref().map_or_else(
@@ -1500,7 +1522,7 @@ fn add_resolved_dependencies(
     resolution: &Resolution,
     policy: &Sources,
     target: &str,
-    open_documents: &HashMap<String, Document>,
+    overlays: &SourceOverlays<'_>,
     files: &mut HashMap<String, WorkspaceFile>,
     sources: &mut Vec<PackageSource>,
 ) -> Result<(), String> {
@@ -1532,14 +1554,29 @@ fn add_resolved_dependencies(
                 let selection = ProjectModules::new(project, target)?;
                 let mut paths = Vec::new();
                 collect_workspace_sources(&source_root, &mut paths)?;
+                paths.extend(
+                    overlays
+                        .paths()
+                        .filter(|path| {
+                            path.starts_with(&source_root)
+                                && path.extension().is_some_and(|ext| ext == "slp")
+                        })
+                        .cloned(),
+                );
+                let mut paths = paths
+                    .iter()
+                    .map(|path| {
+                        source_identity(path).map_err(|error| {
+                            format!("cannot resolve `{}`: {error}", path.display())
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 paths.sort();
-                for path in paths {
-                    let canonical = path
-                        .canonicalize()
-                        .map_err(|error| format!("cannot resolve `{}`: {error}", path.display()))?;
-                    let uri = path_file_uri(&canonical);
-                    let text = match open_documents.get(&uri) {
-                        Some(document) => document.text.clone(),
+                paths.dedup();
+                for canonical in paths {
+                    let uri = overlays.uri(&canonical);
+                    let text = match overlays.get(&canonical) {
+                        Some((_, document)) => document.text.clone(),
                         None => fs::read_to_string(&canonical).map_err(|error| {
                             format!("cannot read `{}`: {error}", canonical.display())
                         })?,
@@ -1610,10 +1647,10 @@ fn index_workspace_symbols(
         .map(|module| (module.module.clone(), module.export_bindings.clone()))
         .collect();
     for module in modules {
-        let uri = path_file_uri(Path::new(&module.path));
         let Some(file) = parsed.get(&module.module) else {
             continue;
         };
+        let uri = file.uri.clone();
         for declaration in &module.declarations {
             let kind = match declaration.kind {
                 DeclarationKind::Function | DeclarationKind::Extern => AnalysisSymbolKind::Function,
@@ -1714,7 +1751,9 @@ fn index_workspace_symbols(
     }
 
     for module in modules {
-        let uri = path_file_uri(Path::new(&module.path));
+        let Some(uri) = workspace.module_sources.get(&module.module).cloned() else {
+            continue;
+        };
         let visible = workspace.visible.entry(uri.clone()).or_default();
         for declaration in &module.declarations {
             visible.push((declaration.name.clone(), declaration.canonical.clone()));
@@ -2254,6 +2293,7 @@ fn find_manifest(path: &Path) -> Option<PathBuf> {
         .ancestors()
         .map(|directory| directory.join("Slopium.toml"))
         .find(|candidate| candidate.is_file())
+        .and_then(|path| path.canonicalize().ok())
 }
 
 fn document_requires_entry_point(uri: &str) -> bool {
@@ -2272,7 +2312,7 @@ fn document_requires_entry_point(uri: &str) -> bool {
     let Ok(entry) = project.entry_path() else {
         return false;
     };
-    match (path.canonicalize(), entry.canonicalize()) {
+    match (source_identity(&path), source_identity(&entry)) {
         (Ok(path), Ok(entry)) => path == entry,
         _ => path == entry,
     }
@@ -2303,7 +2343,18 @@ fn module_from_source_path(root: &Path, path: &Path) -> Result<String, String> {
 }
 
 fn path_file_uri(path: &Path) -> String {
-    format!("file://{}", path.display())
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    let mut uri = String::from("file://");
+    for byte in path.to_string_lossy().bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~:".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            uri.push('%');
+            uri.push(char::from(HEX[usize::from(byte >> 4)]));
+            uri.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+    }
+    uri
 }
 
 fn file_uri_path(uri: &str) -> Option<PathBuf> {
@@ -4304,7 +4355,7 @@ mod tests {
             },
             bytes,
             CompileOptions::default(),
-            &HashMap::new(),
+            &SourceOverlays::default(),
         );
         assert_eq!(
             workspace.module_source("file:///editor/main.slp", "alias:lib"),
