@@ -355,6 +355,57 @@ interruptions and wakeups. Data HUP/ERR means ready for an I/O attempt; data
 NVAL fails with `EBADF`. The SDK maps detected cancellation and expiry to local
 errors with raw0 and preserves actual native failures unchanged.
 
+### Numeric TCP foundation
+
+`D-200` adds these private payload bridges, never public integer-adoption
+interfaces. The checked SDK publishes their successful values as owned descriptors.
+
+```c
+int64_t sl_rt_net_listen(const uint64_t *words, int64_t count, int64_t backlog,
+                         int64_t reuse_address, int64_t reuse_port);
+int64_t sl_rt_net_accept(int64_t listener);
+int64_t sl_rt_net_address(int64_t descriptor, uint64_t *words, int64_t count,
+                          int64_t peer);
+int64_t sl_rt_net_shutdown(int64_t descriptor, int64_t direction);
+int64_t sl_rt_net_connect(const uint64_t *words, int64_t count,
+                          int64_t cancellation, int64_t enabled, int64_t deadline);
+```
+
+Endpoint storage contains exactly five initialized numeric words: family 4/6,
+high, low, scope, port. IPv4 has zero high/scope and a 32-bit low; IPv6 uses
+network-significance 64-bit halves and a 32-bit scope. The port is 0..65535 for
+listen and 1..65535 for connect. Reject IPv4-mapped IPv6; IPv6 sockets explicitly
+set V6ONLY. No sockaddr bytes or pointers cross this frame. Validate count,
+pointer, widths, positive native-int backlog and boolean reuse options before
+acquisition. Apply both reuse options explicitly before bind.
+
+Listen/accept/connect return a fresh nonblocking, close-on-exec FD, including
+zero, or -1 with captured errno. Failed setup closes its new FD exactly once,
+not the borrowed listener/cancellation input. Accept checks that its listening
+FD is nonblocking and makes one accept4 attempt; interruption/would-block is
+not a hidden retry. Address query `peer=0` means local and `peer=1` means peer;
+it writes all five words only after successful native query and validation.
+Shutdown directions 0/1/2 mean read/write/both, not public enum ordinals; it
+borrows without closing and retains native repeated-call failures.
+
+Connect also returns -2 for detected cancellation and -3 for expiry, both with
+error slot zero. Reuse the resolver/wait cancellation validation and absolute
+monotonic policy, checking before acquisition, before starting the connection
+and before publication. Start connect once; EINPROGRESS waits through the
+existing descriptor readiness primitive, then checks SO_ERROR and a supported
+established peer. Readiness or SO_ERROR zero alone never publishes an owner.
+A starting EINTR returns its native cause after cleanup. This numeric bridge
+never resolves names or resets the deadline for a new candidate.
+
+The Slopium listen/connect declarations take `&(Slice u64)` followed only by
+the remaining scalar options. Slice lowering already supplies pointer and
+length: an extra Slopium count argument would shift the native arguments.
+Address query takes `&OwnedFd`, `&mut (List u64)` and its query selector; mutable
+List lowering likewise supplies both pointer and initialized word count. The
+private accept/address/shutdown rows retain exact borrowed-owner types, while
+the existing narrow adoption hooks turn a successful integer into an owner
+before ordinary Result allocation. No general FFI type is widened.
+
 ### Bounded hostname resolution
 
 ```c

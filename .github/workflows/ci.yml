@@ -53,12 +53,16 @@ jobs:
       - run: scripts/runtime-check.sh
         env:
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
-      - name: retain resolver failure logs
+      - name: retain network failure logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: net-resolver-cargo-logs
-          path: target/net-resolver-check/*.log
+          path: |
+            target/net-resolver-check/*.log
+            target/net-tcp-check/*.log
+            target/net-tcp-check/*.stderr
+            target/net-tcp-check/result
           if-no-files-found: ignore
           retention-days: 7
 
@@ -120,16 +124,25 @@ jobs:
           SLOPIUM_STRICT: "1"
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
         run: nix develop --command scripts/net-resolver-check.sh
+      - name: check tcp with strict native tools
+        env:
+          SLOPIUM_STRICT: "1"
+          SLOPIUM_ASAN_DETECT_LEAKS: "1"
+        run: nix develop --command scripts/net-tcp-check.sh
       - env:
           SLOPIUM_STRICT: "1"
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
         run: nix develop --command scripts/verify.sh
-      - name: retain resolver failure logs
+      - name: retain network failure logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: net-resolver-verify-logs
-          path: target/net-resolver-check/*.log
+          path: |
+            target/net-resolver-check/*.log
+            target/net-tcp-check/*.log
+            target/net-tcp-check/*.stderr
+            target/net-tcp-check/result
           if-no-files-found: ignore
           retention-days: 7
 

@@ -1,12 +1,12 @@
 ; One deadline covers helper admission, launch, lookup and reply (D-199).
 ; Connection orchestration must reuse it rather than restart the budget.
 (take std:io OwnedFd)
-(take std:net Ip Endpoint ResolveKind ResolveError)
+(take std:net Ip Endpoint ResolveKind ResolveError (accept :as immediate-accept))
 (take core:option Option)
 (take core:result Result)
 (take core:string byte-at)
 (take core:panic panic)
-(export resolve reap)
+(export resolve reap accept connect)
 
 (extern "sl_rt_fd_number" (borrow-fd (descriptor &OwnedFd)) -> i64)
 (extern "sl_rt_net_resolve"
@@ -130,3 +130,107 @@
     (-2 (Result:Err (failure (ResolveKind:Cancelled) 0 0)))
     (-3 (Result:Err (failure (ResolveKind:TimedOut) 0 0)))
     (_ (Result:Err (failure (ResolveKind:System) 0 code|)
+
+; Waiting socket acquisition retains the same owner and deadline contracts.
+(take core:io Error Operation ErrorKind)
+(take std:io:wait readable)
+(extern "sl_rt_fd_adopt" (adopt-fd (descriptor i64)) -> OwnedFd)
+(extern "sl_rt_net_connect"
+  (connect-raw (words &(Slice u64)) (cancellation i64) (enabled i64) (deadline i64))
+  -> i64)
+
+(fn io-failure ((operation Operation) (kind ErrorKind)) -> Error
+  (Error :operation operation :kind kind :raw-code 0 :completed 0))
+
+(fn io-native ((operation Operation) (code i64)) -> Error
+  (let kind
+    (match (io-kind code)
+      (1 (ErrorKind:WouldBlock))
+      (2 (ErrorKind:Interrupted))
+      (3 (ErrorKind:TimedOut))
+      (4 (ErrorKind:Cancelled))
+      (5 (ErrorKind:Closed))
+      (6 (ErrorKind:Reset))
+      (7 (ErrorKind:InvalidInput))
+      (8 (ErrorKind:ResourceLimit))
+      (_ (ErrorKind:Other))))
+  (Error :operation operation :kind kind :raw-code code :completed 0))
+
+(fn relabel ((error Error) (operation Operation)) -> Error
+  (match error
+    ((Error :operation _ :kind kind :raw-code raw :completed completed)
+      (Error :operation operation :kind kind :raw-code raw :completed completed|)
+
+(fn accept
+  ((listener &OwnedFd) (cancellation &(Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result OwnedFd Error)
+  (loop
+    (match (readable listener cancellation deadline)
+      ((Result:Ok _) (do))
+      ((Result:Err error) (return (Result:Err (relabel error (Operation:Accept))))))
+    (match (immediate-accept listener)
+      ((Result:Ok descriptor) (return (Result:Ok descriptor)))
+      ((Result:Err error)
+        (let retry
+          (match &error
+            ((Error :operation _ :kind kind :raw-code _ :completed _)
+              (match kind
+                ((ErrorKind:WouldBlock) true)
+                ((ErrorKind:Interrupted) true)
+                (_ false)))))
+        (when (not retry)
+          (return (Result:Err error|)
+
+(fn connect
+  ((endpoint &Endpoint) (cancellation &(Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result OwnedFd Error)
+  (let words
+    (match endpoint
+      ((Endpoint :address address :port port)
+        (when (or (< (clone port) 1) (> (clone port) 65535))
+          (return
+            (Result:Err (io-failure (Operation:Connect) (ErrorKind:InvalidInput)))))
+        (match address
+          ((Ip:V4 bits)
+            (list (as u64 4)
+                  (as u64 0)
+                  (as u64 (clone bits))
+                  (as u64 0)
+                  (as u64 (clone port))))
+          ((Ip:V6 high low scope)
+            (when (and (= (clone high) (as u64 0))
+                       (= (shr (clone low) (as u64 32)) (as u64 65535)))
+              (return
+                (Result:Err (io-failure (Operation:Connect) (ErrorKind:InvalidInput)))))
+            (list (as u64 6)
+                  (clone high)
+                  (clone low)
+                  (as u64 (clone scope))
+                  (as u64 (clone port))))))))
+  (let until
+    (match deadline
+      ((Option:None) -1)
+      ((Option:Some value)
+        (if (< (clone value) 0)
+          (return
+            (Result:Err (io-failure (Operation:Connect) (ErrorKind:InvalidInput))))
+          (clone value)))))
+  (let mut enabled 0)
+  (let cancellation-number
+    (match cancellation
+      ((Option:None) 0)
+      ((Option:Some descriptor)
+        (set enabled 1)
+        (borrow-fd descriptor))))
+  (let view (slice &words 0 5))
+  (let number (connect-raw &view cancellation-number enabled until))
+  (let code (last-error))
+  (match number
+    (-1 (Result:Err (io-native (Operation:Connect) code)))
+    (-2 (Result:Err (io-failure (Operation:Connect) (ErrorKind:Cancelled))))
+    (-3 (Result:Err (io-failure (Operation:Connect) (ErrorKind:TimedOut))))
+    (_
+      (when (< number 0)
+        (panic &"connect returned an invalid status"))
+      (let descriptor (adopt-fd number))
+      (Result:Ok descriptor|)

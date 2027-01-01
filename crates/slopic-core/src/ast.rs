@@ -307,13 +307,49 @@ pub const OWNED_FD_TYPE: &str = "std:io:OwnedFd";
 pub(crate) fn descriptor_ffi(name: &str, symbol: &str, params: &[Type], result: &Type) -> bool {
     let fd = Type::Named(OWNED_FD_TYPE.into());
     let (expected_symbol, expected_params, expected_result) = match name {
-        "std:io:adopt-fd" => ("sl_rt_fd_adopt", vec![Type::I64], fd),
-        "std:io:borrow-fd" | "std:net:wait:borrow-fd" => (
+        "std:io:adopt-fd" | "std:net:adopt-fd" | "std:net:wait:adopt-fd" => {
+            ("sl_rt_fd_adopt", vec![Type::I64], fd)
+        }
+        "std:io:borrow-fd" | "std:net:borrow-fd" | "std:net:wait:borrow-fd" => (
             "sl_rt_fd_number",
             vec![Type::Ref {
                 mutable: false,
                 inner: Box::new(fd),
             }],
+            Type::I64,
+        ),
+        "std:net:accept-raw" => (
+            "sl_rt_net_accept",
+            vec![Type::Ref {
+                mutable: false,
+                inner: Box::new(fd),
+            }],
+            Type::I64,
+        ),
+        "std:net:address-raw" => (
+            "sl_rt_net_address",
+            vec![
+                Type::Ref {
+                    mutable: false,
+                    inner: Box::new(fd),
+                },
+                Type::Ref {
+                    mutable: true,
+                    inner: Box::new(Type::List(Box::new(Type::U64))),
+                },
+                Type::I64,
+            ],
+            Type::I64,
+        ),
+        "std:net:shutdown-raw" => (
+            "sl_rt_net_shutdown",
+            vec![
+                Type::Ref {
+                    mutable: false,
+                    inner: Box::new(fd),
+                },
+                Type::I64,
+            ],
             Type::I64,
         ),
         "std:io:close-fd" => ("sl_rt_fd_close", vec![fd], Type::I64),
@@ -372,7 +408,7 @@ pub(crate) fn descriptor_ffi(name: &str, symbol: &str, params: &[Type], result: 
     symbol == expected_symbol && params == expected_params && result == &expected_result
 }
 
-/// Only reviewed public SDK operations may carry the sealed owner (`D-196`..`D-199`).
+/// Only reviewed public SDK operations may carry the sealed owner (`D-196`..`D-200`).
 /// None means this name has no public resource exception.
 pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) -> Option<bool> {
     let fd = Type::Named(OWNED_FD_TYPE.into());
@@ -399,6 +435,34 @@ pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) 
         false,
     );
     let (expected, output) = match name {
+        "std:net:listen" => (
+            vec![
+                borrow(Type::Named("std:net:Endpoint".into()), false),
+                borrow(Type::Named("std:net:ListenOptions".into()), false),
+            ],
+            outcome(fd),
+        ),
+        "std:net:accept" => (vec![borrow(fd.clone(), false)], outcome(fd)),
+        "std:net:local" | "std:net:peer" => (
+            vec![borrow(fd, false)],
+            outcome(Type::Named("std:net:Endpoint".into())),
+        ),
+        "std:net:shutdown" => (
+            vec![borrow(fd, false), Type::Named("std:net:Shutdown".into())],
+            outcome(Type::Unit),
+        ),
+        "std:net:wait:accept" => (
+            vec![borrow(fd.clone(), false), cancellation, deadline],
+            outcome(fd),
+        ),
+        "std:net:wait:connect" => (
+            vec![
+                borrow(Type::Named("std:net:Endpoint".into()), false),
+                cancellation,
+                deadline,
+            ],
+            outcome(fd),
+        ),
         "std:net:wait:reap" => (
             vec![cancellation, deadline],
             Type::Apply {
