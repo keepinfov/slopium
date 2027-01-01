@@ -1115,3 +1115,22 @@ socket acquisition without raw integer adoption; publication adopts the FD
 before allocating its ordinary Result. Readonly endpoint frames use existing
 Slice pointer-plus-length lowering, with no duplicate explicit length. This
 numeric surface does not complete hostname orchestration.
+
+
+### Hostname connection orchestration
+
+`D-202` composes managed resolution and numeric TCP in `std:net:wait:dial`,
+not a new native acquisition primitive. The wrapper borrows its hostname,
+cancellation owner and absolute deadline, resolves once and borrows each
+bounded endpoint in system order. Every numeric connect sees the same policy
+arguments; failed attempts have already rolled back before the next call.
+The first success moves the existing adopted owner into the result. Typed
+`DialError` preserves resolver and I/O domains, stopping terminal policy/input/
+resource/interruption failures and retaining the last other connection error.
+
+Only one exact nongeneric canonical public descriptor SDK row is added.
+Existing C ABI, private adoption hooks, loan rules and both backends' lowering
+remain unchanged. Full-operation tests compile the real wrapper for both
+profiles/targets; mutated wrappers reset budgets or change error domains and
+must fail the same native oracle. This is sequential bounded fallback, not
+parallel address racing, a new runtime or an HTTP timeout implementation.

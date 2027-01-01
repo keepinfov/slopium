@@ -5326,3 +5326,39 @@ and atomic rename publication unchanged. A writable cache is still not a trust
 boundary against its owner. Deterministic same-clock concurrency tests must
 reject the prior naming behavior; parallel insertion/checkout tests must keep
 both complete package data and clean staging directories.
+
+
+## D-202 — dial hostnames through separate error domains and one deadline
+
+Status: approved · 2027-01-01
+
+Keep numeric `std:net:wait:connect` and add `dial(host, port, cancellation,
+deadline)` in that same waiting module. It returns canonical `Result OwnedFd
+DialError`, with ordinary `std:net:DialError` variants `Resolve(ResolveError)`
+and `Connect(core:io:Error)`. Short operation names do not need another module,
+an argument-type overload or a new descriptor wrapper. Byte transport remains
+in `std:io` and `std:io:wait`. Preserve the resolver and system-code domains,
+not an errno-shaped reinterpretation of signed resolver codes.
+
+Validate connection port 1..65535 before DNS; report an invalid port as a local
+`Connect` error with `InvalidInput`, raw zero and completed zero. Other resolver
+validation and lookup errors retain their existing `ResolveError`. Resolve once
+with the managed helper, then visit its bounded distinct endpoints sequentially
+in system order. Pass exactly the original borrowed cancellation and absolute
+deadline to resolution and every numeric connection. Never convert the deadline
+to a fresh duration, repeat DNS or race unbounded candidates. This is sequential
+fallback, not Happy Eyeballs; a slow first candidate can consume the whole budget.
+
+Return the first established owner. Stop immediately for `Cancelled`, `TimedOut`,
+`InvalidInput`, `ResourceLimit` or `Interrupted`; other connection failures can
+try the next endpoint. If every candidate fails, retain the last captured I/O
+error, not a generic message or earlier errno. Each failed socket is released
+by numeric connect before another starts. Cancellation and expiry keep their
+local zero-code meaning; native timeout remains a native cause. The helper's
+explicit idle drain remains separate, with no hidden unbounded reap after an
+expired dial. HTTP must continue the same deadline through later send/read.
+
+Admit only the exact nongeneric canonical public `dial` SDK signature, with no
+new raw adoption hook, C ABI or FFI relaxation. Whole-operation tests must prove
+candidate order, unchanged budgets, separate causes and descriptor cleanup;
+negative controls must reject deadline resets and resolver/errno confusion.

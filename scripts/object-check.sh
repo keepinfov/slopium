@@ -46,6 +46,7 @@ programs=(
   "tests/projects/pass/descriptor-wait/src/main.slp"
   "tests/projects/pass/net-resolver/src/main.slp"
   "tests/projects/pass/net-tcp/src/main.slp"
+  "tests/projects/pass/net-dial/src/main.slp"
   "tests/projects/pass/display/src/main.slp"
   "tests/projects/pass/literal-format/src/main.slp"
   "tests/projects/pass/unit-value-slots/src/main.slp"
@@ -193,7 +194,8 @@ check_target() {
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
-       "$source" != tests/projects/pass/net-tcp/src/main.slp ]] || modules=(
+       "$source" != tests/projects/pass/net-tcp/src/main.slp &&
+       "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
       --source-root "$(dirname "$source")" --toolchain-dependency std)
     for profile in dev release; do
       local stem opt
@@ -287,7 +289,8 @@ for source in "${programs[@]}"; do
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
-       "$source" != tests/projects/pass/net-tcp/src/main.slp ]] || modules=(
+       "$source" != tests/projects/pass/net-tcp/src/main.slp &&
+       "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
   "$slopic" --emit exe "${modules[@]}" -o "$scratch/ours.out" "$source" >/dev/null
   SLOPIUM_OBJECT_WRITER=external "$slopic" --emit exe "${modules[@]}" -o "$scratch/gas.out" "$source" >/dev/null
@@ -334,7 +337,8 @@ for source in "${programs[@]}"; do
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
-       "$source" != tests/projects/pass/net-tcp/src/main.slp ]] || modules=(
+       "$source" != tests/projects/pass/net-tcp/src/main.slp &&
+       "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
   "$slopic" --emit exe "${modules[@]}" --cc "$cross_cc" --target "$cross_target" \
     -o "$scratch/ours.out" "$source" >/dev/null

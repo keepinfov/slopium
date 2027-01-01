@@ -1,0 +1,4 @@
+owned-fd-sdk-dial-generic.slp:6:1: error[SL0453]: public descriptor operations require their exact nongeneric SDK function signatures
+  |
+ 6 | (fn dial (T) ((host &String) (port i64) (cancellation &(Option OwnedFd)) (deadline &(Option i64)))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

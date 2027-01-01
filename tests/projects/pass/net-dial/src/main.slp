@@ -1,0 +1,108 @@
+(take std:net Ip Endpoint ListenOptions Shutdown DialError ResolveError ResolveKind
+  listen local shutdown)
+(take std:net:wait dial reap (accept :as wait-accept))
+(take std:io OwnedFd Pipe ReadOutcome pipe close println)
+(take std:io:wait read write-all)
+(take std:bytes new to-string)
+(take std:string equals)
+(take std:time monotonic)
+(take core:io Error ErrorKind Operation)
+(take core:option Option)
+(take core:result Result)
+(take core:panic assert panic)
+
+(fn must (T) ((value (Result T Error))) -> T
+  (match value
+    ((Result:Ok result) result)
+    ((Result:Err _)
+      (panic &"dial transport")
+      (loop
+        (do|)
+
+(fn no-cancel () -> (Option OwnedFd)
+  (Option:None))
+
+(fn until () -> (Option i64)
+  (match (monotonic)
+    ((Result:Ok now) (Option:Some (+ now 5000000000)))
+    ((Result:Err _)
+      (panic &"monotonic clock")
+      (loop
+        (do|)
+
+(fn exercise ((ip Ip) (host &String)) -> unit
+  (let options (ListenOptions :backlog 8 :reuse-address false :reuse-port false))
+  (let listener (must (listen &(Endpoint :address ip :port 0) &options)))
+  (let endpoint (must (local &listener)))
+  (let port
+    (match endpoint
+      ((Endpoint :address _ :port value) value)))
+  (let cancelled (no-cancel))
+  (let deadline (until))
+  (let client
+    (match (dial host port &cancelled &deadline)
+      ((Result:Ok descriptor) descriptor)
+      ((Result:Err _)
+        (panic &"managed hostname dial")
+        (loop
+          (do)))))
+  (let server (must (wait-accept &listener &cancelled &deadline)))
+  (let payload "dial\0bytes")
+  (must (write-all &client &payload 0 (len &payload) &cancelled &deadline))
+  (must (shutdown &client (Shutdown:Write)))
+  (let mut bytes (must (new 64)))
+  (let mut ended false)
+  (while (not ended)
+    (match (must (read &server &mut bytes 16 &cancelled &deadline))
+      ((ReadOutcome:Eof) (set ended true))
+      ((ReadOutcome:Data count) (assert (> count 0) &"read progress"))
+      (_ (panic &"unexpected empty read"))))
+  (assert (equals &(to-string &bytes) &payload) &"binary dial roundtrip")
+  (must (close client))
+  (must (close server))
+  (must (close listener))
+  (match (reap &cancelled &deadline)
+    ((Result:Ok _) (do))
+    ((Result:Err _) (panic &"bounded helper drain"|)
+
+(fn validation () -> unit
+  (let cancelled (no-cancel))
+  (let expired (Option:Some 0))
+  (assert
+    (match (dial &"127.0.0.1" 1 &cancelled &expired)
+      ((Result:Err
+         (DialError:Resolve
+           (ResolveError :kind kind :resolver-code resolver :system-code system)))
+        (and (= kind (ResolveKind:TimedOut)) (= resolver 0) (= system 0)))
+      (_ false))
+    &"DNS is inside the deadline")
+  (assert
+    (match (dial &"127.0.0.1" 0 &cancelled &expired)
+      ((Result:Err
+         (DialError:Connect
+           (Error :operation op :kind kind :raw-code code :completed done)))
+        (and (= op (Operation:Connect))
+             (= kind (ErrorKind:InvalidInput))
+             (= code 0)
+             (= done 0)))
+      (_ false))
+    &"port validation precedes DNS")
+  (match (must (pipe))
+    ((Pipe :reader reader :writer writer)
+      (must (close writer))
+      (let stop (Option:Some reader))
+      (assert
+        (match (dial &"127.0.0.1" 1 &stop &expired)
+          ((Result:Err
+             (DialError:Resolve
+               (ResolveError :kind kind :resolver-code resolver :system-code system)))
+            (and (= kind (ResolveKind:Cancelled)) (= resolver 0) (= system 0)))
+          (_ false))
+        &"cancellation wins over expiry"|)
+
+(fn main () -> i64
+  (validation)
+  (exercise (Ip:V4 (as u32 2130706433)) &"127.0.0.1")
+  (exercise (Ip:V6 (as u64 0) (as u64 1) (as u32 0)) &"::1")
+  (println &"net dial ok")
+  0)

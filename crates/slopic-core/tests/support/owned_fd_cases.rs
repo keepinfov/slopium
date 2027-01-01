@@ -45,7 +45,20 @@ pub fn input(source: &str, sdk: &str) -> PackageInput {
 }
 
 pub fn diagnostics(name: &str, source: &str) -> Vec<Diagnostic> {
-    let mut package = if name.starts_with("owned-fd-sdk-tcp-") {
+    let mut package = if name.starts_with("owned-fd-sdk-dial-") {
+        let mut files = slopic_core::std_package_sources(slopic_core::STD_PACKAGE);
+        files
+            .iter_mut()
+            .find(|file| file.namespace.as_deref() == Some("std") && file.module == "net:wait")
+            .unwrap()
+            .source = source.into();
+        files.push(file(None, "main", "(fn main () -> i64 0)"));
+        PackageInput {
+            name: "dial-sdk-refusal".into(),
+            entry_module: "main".into(),
+            files,
+        }
+    } else if name.starts_with("owned-fd-sdk-tcp-") {
         let mut files = slopic_core::std_package_sources(slopic_core::STD_PACKAGE);
         // These isolated declaration fixtures do not define the network data
         // imported by net:wait; that unrelated module is not their subject.
@@ -82,7 +95,9 @@ pub fn diagnostics(name: &str, source: &str) -> Vec<Diagnostic> {
         input(source, PROTOCOL)
     };
     if name.starts_with("owned-fd-sdk-") {
-        let module = if name.starts_with("owned-fd-sdk-tcp-") {
+        let module = if name.starts_with("owned-fd-sdk-dial-") {
+            "net:wait"
+        } else if name.starts_with("owned-fd-sdk-tcp-") {
             "net"
         } else if name.starts_with("owned-fd-sdk-net-") {
             "net:wait"

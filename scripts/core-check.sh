@@ -41,6 +41,7 @@ if [ ! -x "$slopic" ]; then
     cargo build -q -p slopic --manifest-path "$root/Cargo.toml"
 fi
 
+# Hosted hostname orchestration stays outside this freestanding core boundary.
 # The hooks a freestanding program owes the core runtime, and nothing else.
 allowed_undefined="sl_rt_abort sl_rt_alloc sl_rt_free sl_rt_panic"
 
