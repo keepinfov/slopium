@@ -8,6 +8,17 @@
   **never regenerated**; `scripts/publish-check.sh` proves it still unpacks,
   verifies and builds.
 
+## Concurrent package-store gate
+
+`scripts/package-check.sh` runs the store unit tests before exercising package
+commands. The fixed-clock regression issues 512 staging-name requests across
+eight synchronized threads and requires every name to differ. Removing the
+atomic sequence reproduces the clock-only collision deterministically, without
+a sleep or dependence on clock resolution. A second test synchronizes archive
+insertions and checkouts for the same digest, requires exact bytes and complete
+verified trees for every reader, and checks for leftover staging entries.
+LSP regressions retain their parallel execution and unchanged expectations.
+
 ## Descriptor cleanup gate
 
 `scripts/runtime-check.sh` runs `scripts/fd-close-check.sh` against the real

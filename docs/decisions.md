@@ -5306,3 +5306,23 @@ three admitted
 directions and preserves native repeated-call errors; it is not close, flush,
 drain or an idempotence promise. Existing byte I/O and SIGPIPE protection remain
 in `std:io`/`std:io:wait`, with no new process-wide signal disposition.
+
+
+## D-201 — separate concurrent cache writers without relying on clock resolution
+
+Status: approved · 2027-01-01
+
+Use one process-wide atomic sequence in package-store staging names, alongside
+the process id and complete wall-clock timestamp. A clock reading alone is not
+a unique operation identifier: parallel calls can observe the same tick, and
+subsecond timestamps repeat across seconds. Two insertions for one digest must
+not write or rename the same temporary file. The same separation applies to
+signature, checkout and registry-index staging through their shared helper.
+No store-wide lock or serialization of editor analysis is needed for this fix.
+
+The sequence is local cache bookkeeping, not package content or authentication.
+Keep archive/signature bytes, checksum verification, read-only checkout policy
+and atomic rename publication unchanged. A writable cache is still not a trust
+boundary against its owner. Deterministic same-clock concurrency tests must
+reject the prior naming behavior; parallel insertion/checkout tests must keep
+both complete package data and clean staging directories.

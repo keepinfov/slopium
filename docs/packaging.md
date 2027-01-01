@@ -157,6 +157,14 @@ The archive is the authority and the tree is derived from it. So:
   Directories stay writable: the point is not to make a stale checkout
   impossible to delete.
 
+Archive, signature and checkout staging names include a process id, complete
+wall-clock timestamp and a process-wide atomic sequence (`D-201`). Concurrent
+writers in one process do not share staging paths even if the clock does not
+advance or moves backwards. The sequence is not archive content, a signature
+or a lockfile field; it does not affect reproducible package bytes. Publication
+still renames the completed file/tree into place, with verification unchanged.
+These names are not a security boundary against a writer to the same cache.
+
 An archive already in the store is left exactly as it is. Its digest names its
 bytes, so rewriting could only be a no-op — or a way to quietly repair a store
 somebody has edited, which is the one thing verification exists to notice.
