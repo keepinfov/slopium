@@ -13,6 +13,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests/codecs"
+CONSUMER_TESTS = 19
 TARGETS = {"x86_64-unknown-linux-gnu": 62, "aarch64-unknown-linux-gnu": 183}
 
 
@@ -65,6 +66,11 @@ def count_tests(output, expected):
         raise ValueError(f"expected {expected} passing tests, observed {passed}")
 
 
+def summary(pins):
+    return (f"{pins['jsonlop']['tests']} JSON + {pins['httplop']['tests']} HTTP "
+            f"+ {CONSUMER_TESTS} consumer tests passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=TARGETS, required=True)
@@ -114,7 +120,7 @@ def main():
             destination = scratch / name
             copy_test_package(home / "store" / pin["checksum"], destination)
             packages.append((destination, name, pin["tests"]))
-        packages.append((consumer, "codec-consumer", 12))
+        packages.append((consumer, "codec-consumer", CONSUMER_TESTS))
         for directory, name, expected_tests in packages:
             # Library locks belong to their own graphs; resolve only in a copy.
             run([str(manager), "check", "--offline"], directory)
@@ -137,7 +143,7 @@ def main():
             if package_lock.read_bytes() != before:
                 raise ValueError(f"{name}: frozen test changed the lock")
         validate_lock(manifest, pins, tomllib.loads(lock.read_text()))
-        print(f"codec-check: {args.target}/{args.profile}: 88 JSON + 93 HTTP + 12 consumer tests passed")
+        print(f"codec-check: {args.target}/{args.profile}: {summary(pins)}")
 
 
 if __name__ == "__main__":
