@@ -1,0 +1,88 @@
+; Whole dial operations: the native payload bridges are controlled by the oracle.
+(take std:net DialError ResolveError ResolveKind)
+(take std:net:wait dial)
+(take std:io OwnedFd Pipe pipe close)
+(take core:io Error ErrorKind Operation)
+(take core:option Option)
+(take core:result Result)
+(take core:panic panic)
+(export answer)
+(extern "sl_test_dial_stage" (stage (number i64)) -> unit)
+(extern "sl_test_dial_error"
+  (failure (domain i64) (kind i64) (resolver i64) (system i64))
+  -> unit)
+(extern "sl_test_dial_success" (success) -> unit)
+
+(fn check ((condition bool)) -> unit
+  (when (not condition)
+    (panic &"public dial assertion")))
+
+(fn must (T) ((value (Result T Error))) -> T
+  (match value
+    ((Result:Ok result) result)
+    ((Result:Err _)
+      (panic &"public dial setup")
+      (loop
+        (do|)
+
+(fn cancellation ((mode i64)) -> (Option OwnedFd)
+  (if (= mode 25)
+    (Option:None)
+    (match (must (pipe))
+      ((Pipe :reader reader :writer writer)
+        (must (close writer))
+        (Option:Some reader|)
+
+(fn resolve-tag ((kind ResolveKind)) -> i64
+  (match kind
+    ((ResolveKind:InvalidInput) 1)
+    ((ResolveKind:NoName) 2)
+    ((ResolveKind:Temporary) 3)
+    ((ResolveKind:ResourceLimit) 4)
+    ((ResolveKind:System) 5)
+    ((ResolveKind:TimedOut) 6)
+    ((ResolveKind:Cancelled) 7)
+    ((ResolveKind:Other) 8)))
+
+(fn io-tag ((kind ErrorKind)) -> i64
+  (match kind
+    ((ErrorKind:WouldBlock) 1)
+    ((ErrorKind:Interrupted) 2)
+    ((ErrorKind:TimedOut) 3)
+    ((ErrorKind:Cancelled) 4)
+    ((ErrorKind:Closed) 5)
+    ((ErrorKind:Reset) 6)
+    ((ErrorKind:InvalidInput) 7)
+    ((ErrorKind:ResourceLimit) 8)
+    ((ErrorKind:WriteZero) 10)
+    ((ErrorKind:Other) 9)))
+
+(fn forever () -> (Option i64)
+  (Option:None))
+
+(fn answer ((mode i64)) -> i64
+  (let cancelled (cancellation mode))
+  (let deadline
+    (if (= mode 20)
+      (forever)
+      (Option:Some (if (= mode 12) -1 (if (= mode 13) 0 1001000000000)))))
+  (let host (if (= mode 11) "bad\0host" (if (= mode 28) "" "dial.test")))
+  (let port (if (= mode 10) 0 (if (= mode 27) 65536 8080)))
+  (stage 0)
+  (match (dial &host port &cancelled &deadline)
+    ((Result:Ok descriptor)
+      (let owned descriptor)
+      (success))
+    ((Result:Err
+       (DialError:Resolve
+         (ResolveError :kind kind :resolver-code resolver :system-code system)))
+      (failure 1 (resolve-tag kind) resolver system))
+    ((Result:Err
+       (DialError:Connect
+         (Error :operation op :kind kind :raw-code code :completed done)))
+      (check (= op (Operation:Connect)))
+      (check (= done 0))
+      (failure 2 (io-tag kind) 0 code))
+    (_ (panic &"unexpected dial result")))
+  (stage 1)
+  42)

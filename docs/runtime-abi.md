@@ -406,6 +406,16 @@ private accept/address/shutdown rows retain exact borrowed-owner types, while
 the existing narrow adoption hooks turn a successful integer into an owner
 before ordinary Result allocation. No general FFI type is widened.
 
+### Hostname dial composition
+
+`D-202` adds no C symbol or payload frame. Checked `std:net:wait:dial` calls the
+existing resolve and numeric connect bridges sequentially with the identical
+cancellation/enabled/deadline values. `DialError:Resolve` retains ResolveError,
+while `DialError:Connect` retains core I/O Error; resolver codes never pass
+through errno classification as part of this composition. Candidate failures
+are already closed by numeric connect. No new adoption hook or general FFI
+exception is needed; only the exact canonical public SDK signature is admitted.
+
 ### Bounded hostname resolution
 
 ```c

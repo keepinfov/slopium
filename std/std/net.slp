@@ -28,6 +28,12 @@
   Write
   Both)
 
+; D-202: a failed lookup is not an errno-shaped socket failure.
+(export DialError)
+(enum DialError
+  (Resolve ((error ResolveError)))
+  (Connect ((error Error|)
+
 (extern "sl_rt_fd_adopt" (adopt-fd (descriptor i64)) -> OwnedFd)
 (extern "sl_rt_net_listen"
   (listen-raw (words &(Slice u64)) (backlog i64) (reuse-address i64) (reuse-port i64))
