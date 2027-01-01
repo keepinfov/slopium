@@ -9,7 +9,8 @@ mkdir -p "$out"
 printf 'RUNNING\n' > "$out/result"
 stage=initialization
 trap 'status=$?; if [[ "$status" != 0 ]]; then printf "FAILED stage=%s status=%s\n" "$stage" "$status" > "$out/result"; printf "net-tcp-check: %s failed (%s); logs: %s\n" "$stage" "$status" "$out" >&2; fi' EXIT
-compiler="${CC:-cc}"
+# nix develop can export a cross CC; these host oracles execute directly.
+compiler="${SLOPIUM_HOST_CC:-cc}"
 common=(-std=c11 -g -Wall -Wextra -Werror -ffunction-sections -fdata-sections)
 link=(-Wl,--gc-sections -Wl,--wrap=close -Wl,--wrap=connect)
 fixture=crates/slopic-core/tests/support/net_tcp_native.c
