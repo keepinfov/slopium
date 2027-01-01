@@ -13,8 +13,9 @@ compiler="${CC:-cc}"
 common=(-std=c11 -g -Wall -Wextra -Werror -ffunction-sections -fdata-sections)
 link=(-Wl,--gc-sections -Wl,--wrap=close -Wl,--wrap=connect)
 fixture=crates/slopic-core/tests/support/net_tcp_native.c
+# Pass the dev-only undefine through to cpp after compiler-wrapper defines.
 for profile in dev release; do
-    flags=(-O0 -U_FORTIFY_SOURCE)
+    flags=(-O0 -Wp,-U_FORTIFY_SOURCE)
     if [[ "$profile" = release ]]; then flags=(-O2); fi
     for mode in normal sanitized; do
         stage="$profile-$mode-build"
@@ -49,7 +50,7 @@ for call in socket close setsockopt bind listen accept4 connect getsockname \
     fault_link+=("-Wl,--wrap=$call")
 done
 for profile in dev release; do
-    flags=(-O0 -U_FORTIFY_SOURCE)
+    flags=(-O0 -Wp,-U_FORTIFY_SOURCE)
     if [[ "$profile" = release ]]; then flags=(-O2); fi
     for mode in normal sanitized; do
         stage="faults-$profile-$mode-build"
@@ -178,7 +179,7 @@ qemu="${SLOPIUM_QEMU_AARCH64:-qemu-aarch64}"
 if [[ -n "$cross" ]] && command -v "$cross" >/dev/null 2>&1 && command -v "$qemu" >/dev/null 2>&1; then
     sysroot="$("$cross" -print-sysroot)"
     for profile in dev release; do
-        flags=(-O0 -U_FORTIFY_SOURCE)
+        flags=(-O0 -Wp,-U_FORTIFY_SOURCE)
         if [[ "$profile" = release ]]; then flags=(-O2); fi
         for oracle in native faults; do
             source="$fixture"; extra=("${link[@]}"); expected='native TCP ok'
