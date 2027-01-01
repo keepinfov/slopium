@@ -103,7 +103,11 @@ checkout. Native ARM64-host and musl support are not implied by cross tools.
    the representation it always had and nothing at a call boundary changes
    (`D-120`). One write is a load of the old word, the store, and a drop of what
    came out — in that order, so the field never briefly holds two owners or
-   none. A
+   none. A pointer-shaped field's reference binding is then reloaded from that
+   same place: its pointer follows the replacement, not the freed former owner.
+   Scalar, fieldless-enum and descriptor-word references retain their stable
+   field addresses. The reference ABI and both backends' load/store instructions
+   are unchanged. A
    `lambda` body becomes a function of its own here and its environment becomes
    a struct, which is why a closure costs neither backend an instruction: the
    block is laid out as an aggregate, so the clone and drop helpers generated

@@ -367,3 +367,16 @@ error domains and cancellation precedence. Three additional compile-fail cases
 retain stable SL0453/SL0200 codes and source spans. AArch64 object generation is
 not AArch64 execution, and these checks do not replace the remaining native
 fault/cost, memory and cross-execution acceptance matrix.
+
+## Replacement field reborrows
+
+`field_reborrow.rs` checks that MIR reloads a pointer-shaped mutable pattern
+binding after its owner is replaced, before the next reference-valued use.
+The project fixture checks exact scalar observations rather than accepting a
+noncanonical truthy bool from a stale enum tag. It covers struct and enum
+fields, repeated replacement, branches/loops, String clone/shared reads, List
+mutation, nested aggregate reads and scalar/fieldless-enum slot addresses.
+Both native profiles run, both target profiles emit objects, and runtime/cross/
+object gates include the same fixture for memory tools and actual ARM execution.
+The old compiler must fail the new current-owner assertion; existing assertions
+and diagnostic expectations are not changed.

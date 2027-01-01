@@ -1247,8 +1247,8 @@ impl Builder {
                 // The old word comes out first and is dropped only once the new
                 // one is in the slot, so the field never briefly holds two
                 // owners or none — `replace`'s discipline (`D-103`), one level
-                // in. The name's own local is not touched: it is a borrow of
-                // the field, and the field is what changed.
+                // in. Scalar borrows keep their stable field address, while
+                // pointer-shaped borrows must follow the replacement owner.
                 if let Some(place) = self.places.get(id).copied() {
                     let old = (!self.is_copy(&value.ty)).then(|| {
                         let old = self.temp(value.ty.clone());
@@ -1284,6 +1284,22 @@ impl Builder {
                         self.emit(Instruction::Drop {
                             local: old,
                             ty: value.ty.clone(),
+                        });
+                    }
+                    if self.pointer_like(&value.ty) {
+                        let dst = self.bindings[id];
+                        self.emit(if place.enumeration {
+                            Instruction::EnumFieldLoad {
+                                dst,
+                                base: place.base,
+                                index: place.index,
+                            }
+                        } else {
+                            Instruction::FieldLoad {
+                                dst,
+                                base: place.base,
+                                index: place.index,
+                            }
                         });
                     }
                     return None;
