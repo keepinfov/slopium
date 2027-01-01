@@ -1,0 +1,4 @@
+owned-fd-sdk-net-raw-export.slp:2:1: error[SL0453]: descriptor hooks and FD-bearing SDK wrappers remain private until the public I/O error contract
+  |
+ 2 | (extern "sl_rt_fd_number" (borrow-fd (descriptor &OwnedFd)) -> i64)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

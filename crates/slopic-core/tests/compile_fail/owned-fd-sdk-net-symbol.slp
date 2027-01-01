@@ -1,0 +1,2 @@
+(take std:io OwnedFd)
+(extern "unreviewed_fd_number" (borrow-fd (descriptor &OwnedFd)) -> i64)

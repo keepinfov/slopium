@@ -83,6 +83,8 @@ pub const TOOLCHAIN_PACKAGES: &[ToolchainPackage] = &[
             ("fmt", include_str!("../../../std/std/fmt.slp")),
             ("io", include_str!("../../../std/std/io.slp")),
             ("io:wait", include_str!("../../../std/std/io/wait.slp")),
+            ("net", include_str!("../../../std/std/net.slp")),
+            ("net:wait", include_str!("../../../std/std/net/wait.slp")),
             ("float", include_str!("../../../std/std/float.slp")),
             ("process", include_str!("../../../std/std/process.slp")),
             ("fs", include_str!("../../../std/std/fs.slp")),

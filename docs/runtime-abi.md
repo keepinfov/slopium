@@ -355,6 +355,67 @@ interruptions and wakeups. Data HUP/ERR means ready for an I/O attempt; data
 NVAL fails with `EBADF`. The SDK maps detected cancellation and expiry to local
 errors with raw0 and preserves actual native failures unchanged.
 
+### Bounded hostname resolution
+
+```c
+int64_t sl_rt_net_resolve(const char *host, int64_t length, int64_t port,
+                         uint64_t *endpoints, int64_t words,
+                         int64_t *cause, int64_t cause_words,
+                         int64_t cancellation, int64_t enabled, int64_t deadline);
+int64_t sl_rt_net_resolve_kind(int64_t code);
+int64_t sl_rt_net_resolver_reap(int64_t cancellation, int64_t enabled, int64_t deadline);
+```
+
+`D-199` adds this native boundary before its checked library surface. Host is
+1..255 NUL-free bytes, port is 0..65535, and enabled/deadline/cancellation follow
+`D-197`. `words` is a nonnull initialized span of exactly 320 words (64 endpoints
+of five words); cause is a disjoint initialized two-word span. Caller pointers
+are trusted FFI inputs, not a sandbox. No pointer or application FD is retained.
+
+A successful positive endpoint count publishes only its five-word records:
+family 4/6, high, low, scope, port. IPv4 uses high/scope 0 and low is a numeric
+32-bit address; IPv6 uses two network-significance numeric halves and a 32-bit
+scope. Numeric words are not native sockaddr bytes. Unused output is unchanged.
+Results retain system order with exact duplicates removed. More than 64 distinct
+results return -5 without partial publication. An empty supported-result set
+returns `EAI_NONAME`; mapped IPv6 results are not silently dual-stack.
+
+Return -1 captures native errno in the error slot; -2 means cancellation, -3
+expiry, -4 a resolver failure and -5 result-limit exhaustion. Non-native statuses
+clear the slot. Only -4 writes cause: signed `EAI_*` and errno for `EAI_SYSTEM`,
+otherwise zero. All other failures leave both outputs unchanged. Input ranges
+are validated before creating a helper; an enabled cancellation FIFO is checked
+before expiry, and expiry before admission or publication.
+
+One per-process slot covers active and killed-but-unreaped helpers. Admission
+polls pending reap in bounded slices with the same absolute deadline; no public
+call blocks in `waitpid(...,0)`. Parent `SIGCHLD` disposition is not changed;
+`SIG_IGN`/`SA_NOCLDWAIT` are refused with `ENOTSUP`. Delivery is blocked while
+managing the child and the original mask restored on all returns. The helper
+resets handlers, closes inherited FDs through Linux close-range or a procfs FD
+walk fallback, then runs the system resolver and sends one bounded frame.
+A missing close mechanism fails closed; it never runs lookup with application
+sockets still inherited. The parent requires exactly one complete frame followed
+by EOF, rejecting short/trailing data and a helper that stalls after writing a
+frame. No helper pointer, reply descriptor or stale PID is exposed as an
+application-owned resource. These primitives are not thread-safe resolver
+service APIs; application threading remains deferred by `D-108`.
+
+`resolver_reap` drains the pending helper without launching another lookup. It
+uses the same cancellation/absolute-deadline policy and signal-mask preservation,
+returns 0 when collected/no helper, -1 for native failure, -2 for cancellation,
+-3 for expiry. Interrupted/drain-timeout calls keep the slot accounted. Call it
+at quiescence or bounded shutdown after the last lookup; do not rely on a later
+lookup or fixture-owned waitpid to collect a final pending child. It never uses
+a blocking waitpid or installs a global SIGCHLD handler.
+
+`resolve_kind` is pure: 1 NoName, 2 Temporary, 3 ResourceLimit, 4 System, 0 Other.
+It maps `EAI_NONAME`/available `EAI_NODATA`, `EAI_AGAIN`, `EAI_MEMORY` and
+`EAI_SYSTEM` respectively, preserving both errno and the existing status slot.
+These are private classification codes, not public enum ordinals. The only
+new FD-bearing extern is the exact private `std:net:wait:borrow-fd` declaration
+for existing `sl_rt_fd_number`; other resource admission rules remain unchanged.
+
 ### Descriptor close primitives
 
 ```c

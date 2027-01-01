@@ -455,4 +455,5 @@ check_target aarch64-unknown-linux-gnu \
 # x86-64 is proven, which is what this line does.
 check_through_the_compiler x86_64-unknown-none "cc" "nm" || status=1
 SLOPIC="$slopic" "$root/scripts/builder-storage-check.sh" || status=1
+cargo test -q -p slopic-core --test net_resolver || status=1
 exit "$status"

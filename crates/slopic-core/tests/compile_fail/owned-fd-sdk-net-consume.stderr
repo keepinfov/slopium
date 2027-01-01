@@ -1,0 +1,4 @@
+owned-fd-sdk-net-consume.slp:5:1: error[SL0453]: public descriptor operations require their exact nongeneric SDK function signatures
+  |
+ 5 | (fn resolve
+  | ^^^^^^^^^^^

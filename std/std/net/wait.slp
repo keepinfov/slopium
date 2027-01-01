@@ -1,0 +1,132 @@
+; One deadline covers helper admission, launch, lookup and reply (D-199).
+; Connection orchestration must reuse it rather than restart the budget.
+(take std:io OwnedFd)
+(take std:net Ip Endpoint ResolveKind ResolveError)
+(take core:option Option)
+(take core:result Result)
+(take core:string byte-at)
+(take core:panic panic)
+(export resolve reap)
+
+(extern "sl_rt_fd_number" (borrow-fd (descriptor &OwnedFd)) -> i64)
+(extern "sl_rt_net_resolve"
+  (resolve-raw (host &String)
+               (length i64)
+               (port i64)
+               (endpoints &mut (List u64))
+               (cause &mut (List i64))
+               (cancellation i64)
+               (enabled i64)
+               (deadline i64))
+  -> i64)
+(extern "sl_rt_net_resolver_reap"
+  (reap-raw (cancellation i64) (enabled i64) (deadline i64))
+  -> i64)
+(extern "sl_rt_last_error" (last-error) -> i64)
+(extern "sl_rt_net_resolve_kind" (resolve-kind (code i64)) -> i64)
+(extern "sl_rt_io_error_kind" (io-kind (code i64)) -> i64)
+
+(fn failure ((kind ResolveKind) (resolver i64) (system i64)) -> ResolveError
+  (ResolveError :kind kind :resolver-code resolver :system-code system))
+
+(fn resolve
+  ((host &String) (port i64) (cancellation &(Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result (List Endpoint) ResolveError)
+  (let length (len host))
+  (when (or (< length 1) (> length 255) (< port 0) (> port 65535))
+    (return (Result:Err (failure (ResolveKind:InvalidInput) 0 0))))
+  (let mut index 0)
+  (while (< index length)
+    (when (= (byte-at host index) 0)
+      (return (Result:Err (failure (ResolveKind:InvalidInput) 0 0))))
+    (set index (+ index 1)))
+  (let until
+    (match deadline
+      ((Option:None) -1)
+      ((Option:Some value)
+        (if (< (clone value) 0)
+          (return (Result:Err (failure (ResolveKind:InvalidInput) 0 0)))
+          (clone value)))))
+  (let mut enabled 0)
+  (let cancellation-number
+    (match cancellation
+      ((Option:None) 0)
+      ((Option:Some descriptor)
+        (set enabled 1)
+        (borrow-fd descriptor))))
+  (let mut words (list (as u64 0)))
+  (set index 1)
+  (while (< index 320)
+    (push &mut words (as u64 0))
+    (set index (+ index 1)))
+  (let mut cause (list 0 0))
+  (let count
+    (resolve-raw host length port &mut words &mut cause cancellation-number enabled
+      until))
+  (let code (last-error))
+  (when (= count -1)
+    (let kind
+      (if (= (io-kind code) 8) (ResolveKind:ResourceLimit) (ResolveKind:System)))
+    (return (Result:Err (failure kind 0 code))))
+  (when (= count -2)
+    (return (Result:Err (failure (ResolveKind:Cancelled) 0 0))))
+  (when (= count -3)
+    (return (Result:Err (failure (ResolveKind:TimedOut) 0 0))))
+  (when (= count -4)
+    (let resolver (get &cause 0))
+    (let system (get &cause 1))
+    (let kind
+      (match (resolve-kind resolver)
+        (1 (ResolveKind:NoName))
+        (2 (ResolveKind:Temporary))
+        (3 (ResolveKind:ResourceLimit))
+        (4 (ResolveKind:System))
+        (_ (ResolveKind:Other))))
+    (return (Result:Err (failure kind resolver system))))
+  (when (= count -5)
+    (return (Result:Err (failure (ResolveKind:ResourceLimit) 0 0))))
+  (when (or (< count 1) (> count 64))
+    (panic &"resolver returned an invalid endpoint count"))
+  (let mut endpoints (list (Endpoint :address (Ip:V4 (as u32 0)) :port 0)))
+  (let discarded (remove &mut endpoints 0))
+  (set index 0)
+  (while (< index count)
+    (let start (* index 5))
+    (let family (get &words start))
+    (when (and (!= family (as u64 4)) (!= family (as u64 6)))
+      (panic &"resolver returned an invalid endpoint family"))
+    (let address
+      (if (= family (as u64 4))
+        (Ip:V4 (as u32 (get &words (+ start 2))))
+        (Ip:V6 (get &words (+ start 1))
+               (get &words (+ start 2))
+               (as u32 (get &words (+ start 3))))))
+    (push &mut endpoints (Endpoint :address address :port port))
+    (set index (+ index 1)))
+  (Result:Ok endpoints))
+
+; An idle caller can collect the last killed helper without a new lookup.
+; Shutdown orchestration supplies its remaining deadline, not a blocking wait.
+(fn reap ((cancellation &(Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result unit ResolveError)
+  (let until
+    (match deadline
+      ((Option:None) -1)
+      ((Option:Some value)
+        (if (< (clone value) 0)
+          (return (Result:Err (failure (ResolveKind:InvalidInput) 0 0)))
+          (clone value)))))
+  (let mut enabled 0)
+  (let cancellation-number
+    (match cancellation
+      ((Option:None) 0)
+      ((Option:Some descriptor)
+        (set enabled 1)
+        (borrow-fd descriptor))))
+  (let status (reap-raw cancellation-number enabled until))
+  (let code (last-error))
+  (match status
+    (0 (Result:Ok (do)))
+    (-2 (Result:Err (failure (ResolveKind:Cancelled) 0 0)))
+    (-3 (Result:Err (failure (ResolveKind:TimedOut) 0 0)))
+    (_ (Result:Err (failure (ResolveKind:System) 0 code|)

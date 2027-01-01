@@ -1021,6 +1021,41 @@ cancellation, expiry and clock/wait errors. Waiting read/write errors identify
 the outer Read/Write operation, while readiness errors identify Wait. Buffer
 publication, SIGPIPE and ordinary allocation costs retain the immediate contract.
 
+### Bounded hostname resolution
+
+`std:net` defines ordinary network data: `Ip:V4(bits:u32)` and
+`Ip:V6(high:u64, low:u64, scope:u32)`, `Endpoint(address:Ip, port:i64)`,
+`ResolveKind` and `ResolveError(kind, resolver-code:i64, system-code:i64)`.
+Address words use network significance, not native sockaddr memory layout.
+
+`std:net:wait:resolve(&String, i64, &(Option OwnedFd), &(Option i64))` returns
+`Result (List Endpoint) ResolveError`. Host is 1..255 bytes with no NUL; port is
+0..65535. Cancellation/deadline follow `std:io:wait`: invalid input is rejected
+first, then cancellation precedes expiry. `None` disables that policy. One
+absolute monotonic deadline covers admission, launch, system lookup and reply.
+Do not restart it when later attempting returned TCP candidates (`D-199`).
+
+The runtime runs system IPv4/IPv6 stream resolution in one managed helper per
+calling process, not in an application thread or an inline blocking call. It
+retains system result order, removes exact duplicates and rejects more than 64
+endpoints rather than truncating. IPv4-mapped IPv6 is not silently dual-stack.
+A killed-but-unreaped helper retains the slot; waiting for reap spends the same
+budget. No unbounded blocking wait is part of timeout cleanup. The parent does
+not change signal dispositions; automatic SIGCHLD reaping is unsupported.
+
+Kinds are InvalidInput, NoName, Temporary, ResourceLimit, System, TimedOut,
+Cancelled and Other. EAI failures retain signed resolver-code and, only for
+EAI_SYSTEM, the captured errno in system-code. Native bridge failures have
+resolver-code 0 and captured errno; local validation/cancel/expiry have both
+codes 0. These are not `core:io:Error` or errno classification inputs.
+`std:net:wait:reap(cancellation, deadline) -> Result unit ResolveError` drains
+the final pending helper at quiescence/shutdown without launching a lookup. It
+uses the same policy and does not install a global signal handler or perform a
+blocking waitpid; cancellation/expiry leaves the slot accounted.
+Results/list records retain ordinary allocation and copy costs. This delivery
+resolves endpoints; TCP acquisition/hostname connection remains separate work,
+and the resolver deadline alone is not a whole HTTP request timeout.
+
 ## Control flow
 
 ```lisp

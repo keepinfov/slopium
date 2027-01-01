@@ -45,7 +45,16 @@ pub fn input(source: &str, sdk: &str) -> PackageInput {
 }
 
 pub fn diagnostics(name: &str, source: &str) -> Vec<Diagnostic> {
-    let mut package = if name.starts_with("owned-fd-sdk-wait-") {
+    let mut package = if name.starts_with("owned-fd-sdk-net-") {
+        let mut package = input("(fn main () -> i64 0)", PROTOCOL);
+        package.files.push(file(
+            Some("std"),
+            "net",
+            include_str!("../../../../std/std/net.slp"),
+        ));
+        package.files.push(file(Some("std"), "net:wait", source));
+        package
+    } else if name.starts_with("owned-fd-sdk-wait-") {
         let mut package = input("(fn main () -> i64 0)", PROTOCOL);
         package.files.push(file(Some("std"), "io:wait", source));
         package
@@ -55,13 +64,17 @@ pub fn diagnostics(name: &str, source: &str) -> Vec<Diagnostic> {
         input(source, PROTOCOL)
     };
     if name.starts_with("owned-fd-sdk-") {
+        let module = if name.starts_with("owned-fd-sdk-net-") {
+            "net:wait"
+        } else if name.starts_with("owned-fd-sdk-wait-") {
+            "io:wait"
+        } else {
+            "io"
+        };
         let sdk = package
             .files
             .iter_mut()
-            .find(|file| {
-                file.namespace.as_deref() == Some("std")
-                    && (!name.starts_with("owned-fd-sdk-wait-") || file.module == "io:wait")
-            })
+            .find(|file| file.namespace.as_deref() == Some("std") && file.module == module)
             .unwrap();
         sdk.path = name.into();
     } else {

@@ -53,6 +53,14 @@ jobs:
       - run: scripts/runtime-check.sh
         env:
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
+      - name: retain resolver failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: net-resolver-cargo-logs
+          path: target/net-resolver-check/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   projects:
     runs-on: ubuntu-latest
@@ -106,10 +114,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
+      # Exercise the native boundary before the longer workspace/project gates.
+      - name: check resolver with strict native tools
+        env:
+          SLOPIUM_STRICT: "1"
+          SLOPIUM_ASAN_DETECT_LEAKS: "1"
+        run: nix develop --command scripts/net-resolver-check.sh
       - env:
           SLOPIUM_STRICT: "1"
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
         run: nix develop --command scripts/verify.sh
+      - name: retain resolver failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: net-resolver-verify-logs
+          path: target/net-resolver-check/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The commit contract of AGENTS.md, over the commits this event adds and no
   # others: the history before v0.4 predates the contract and would fail it.

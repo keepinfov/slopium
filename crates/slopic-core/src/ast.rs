@@ -308,7 +308,7 @@ pub(crate) fn descriptor_ffi(name: &str, symbol: &str, params: &[Type], result: 
     let fd = Type::Named(OWNED_FD_TYPE.into());
     let (expected_symbol, expected_params, expected_result) = match name {
         "std:io:adopt-fd" => ("sl_rt_fd_adopt", vec![Type::I64], fd),
-        "std:io:borrow-fd" => (
+        "std:io:borrow-fd" | "std:net:wait:borrow-fd" => (
             "sl_rt_fd_number",
             vec![Type::Ref {
                 mutable: false,
@@ -372,7 +372,7 @@ pub(crate) fn descriptor_ffi(name: &str, symbol: &str, params: &[Type], result: 
     symbol == expected_symbol && params == expected_params && result == &expected_result
 }
 
-/// Only reviewed public SDK operations may carry the sealed owner (`D-196`, `D-197`).
+/// Only reviewed public SDK operations may carry the sealed owner (`D-196`..`D-199`).
 /// None means this name has no public resource exception.
 pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) -> Option<bool> {
     let fd = Type::Named(OWNED_FD_TYPE.into());
@@ -399,6 +399,28 @@ pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) 
         false,
     );
     let (expected, output) = match name {
+        "std:net:wait:reap" => (
+            vec![cancellation, deadline],
+            Type::Apply {
+                name: "core:result:Result".into(),
+                args: vec![Type::Unit, Type::Named("std:net:ResolveError".into())],
+            },
+        ),
+        "std:net:wait:resolve" => (
+            vec![
+                borrow(Type::String, false),
+                Type::I64,
+                cancellation,
+                deadline,
+            ],
+            Type::Apply {
+                name: "core:result:Result".into(),
+                args: vec![
+                    Type::List(Box::new(Type::Named("std:net:Endpoint".into()))),
+                    Type::Named("std:net:ResolveError".into()),
+                ],
+            },
+        ),
         "std:io:pipe" => (vec![], outcome(Type::Named("std:io:Pipe".into()))),
         "std:io:close" => (vec![fd], outcome(Type::Unit)),
         "std:io:read" => (

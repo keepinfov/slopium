@@ -184,6 +184,8 @@ fi
 cargo build --quiet --workspace --manifest-path "$workspace_dir/Cargo.toml"
 compiler="$workspace_dir/target/debug/slopic"
 
+[[ -f "$projects_dir/pass/net-resolver/src/main.slp" ]] ||
+  fail "missing bounded resolver fixture"
 [[ -f "$projects_dir/pass/value-order/src/main.slp" ]] ||
   fail "missing operand evaluation-order fixture"
 [[ -f "$projects_dir/pass/call-argument-loans/src/main.slp" ]] ||
@@ -255,6 +257,8 @@ for profile in dev release; do
         fail "descriptor I/O must compile in $profile"
       [[ "$name" != descriptor-wait ]] ||
         fail "descriptor waiting must compile in $profile"
+      [[ "$name" != net-resolver ]] ||
+        fail "bounded resolver must compile in $profile"
       [[ "$name" != byte-buffer ]] ||
         fail "byte buffers must compile in $profile"
       [[ "$name" != display ]] ||
