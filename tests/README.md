@@ -368,6 +368,28 @@ retain stable SL0453/SL0200 codes and source spans. AArch64 object generation is
 not AArch64 execution, and these checks do not replace the remaining native
 fault/cost, memory and cross-execution acceptance matrix.
 
+
+## Hostname dial gate
+
+`scripts/net-dial-check.sh` compiles the complete checked `dial` wrapper into
+public oracles for dev/release on both targets. Thirty cases cover system
+candidate ordering up to the 64-result bound, first success/fallback/exhaustion,
+terminal errors, separate resolver/errno causes, local validation, missing or
+finite deadlines and borrowed cancellation. Allocation/free callbacks poison
+the runtime error slot and errno, require adoption before ordinary allocation,
+and check fixed call/byte budgets and zero leaked allocations/FDs for both
+ordinary and fd0 results, with immediate descriptor-number reuse.
+
+Actual wrapper mutations reset each candidate's deadline or translate resolver
+errors into I/O errors; both compiled controls must SIGABRT in the same oracle.
+Native cells run under ASan/UBSan and all-FD Valgrind; ARM cells execute under
+QEMU, not merely object inspection. Missing tools fail strict mode. Child runs
+have finite timeouts, core dumps are disabled and logs are retained as CI
+artifacts. The separate net-dial project uses the real managed helper and real
+IPv4/IPv6 loopback sockets, validates cancellation-before-expiry and port checks,
+drains binary trailing data through EOF and explicitly reaps the helper. It
+also runs in the project/core-boundary/runtime/cross/object companion gates.
+
 ## Replacement field reborrows
 
 `field_reborrow.rs` checks that MIR reloads a pointer-shaped mutable pattern

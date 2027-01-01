@@ -2264,9 +2264,8 @@ resolver-процесс (`D-199`), не блокируя worker внутри `ge
 Успех подтверждает cleanup; отмена или timeout сохраняют учёт помощника.
 
 Resolver сам по себе не обещает таймаут всего HTTP-запроса. Числовой TCP описан
-ниже; общий проход DNS → все адреса ещё не предоставлен и обязан сохранить тот
-же deadline. Публичный raw FD-конструктор, потоки и изменение владения `OwnedFd`
-не добавлены.
+ниже; для общего прохода DNS → адреса есть `std:net:wait:dial` с тем же deadline.
+Публичный raw FD-конструктор, потоки и изменение владения `OwnedFd` не добавлены.
 
 
 ### Числовой TCP
@@ -2294,3 +2293,33 @@ borrowed абсолютный deadline, как у `std:io:wait`. Ошибки л
 не drain и не обещание идемпотентности. Завершение области по-прежнему только
 закрывает FD. Пример с IPv4/IPv6, бинарными байтами, half-close, отменой и
 проверкой адресов: `tests/projects/pass/net-tcp/src/main.slp`.
+
+
+### Соединение по hostname
+
+`std:net:wait:dial(host, port, cancellation, deadline)` возвращает
+`Result OwnedFd std:net:DialError` (`D-202`). Числовой `connect` остаётся
+отдельным: имена короткие, DNS не спрятан в операции над `Endpoint`.
+
+```lisp
+(take std:net:wait dial)
+(take std:net DialError)
+; host — &String, cancellation — &(Option OwnedFd),
+; deadline — &(Option i64) с абсолютным monotonic-значением.
+(let connected (dial host 8080 cancellation deadline))
+```
+
+Один deadline учитывает управляемый DNS и **все** последовательные попытки
+TCP: он не пересоздаётся для каждого адреса. Первый успешный адрес возвращает
+владельца, неудачный сокет закрывается перед следующей попыткой. Отмена,
+timeout, InvalidInput, ResourceLimit и Interrupted прекращают перебор сразу;
+если адреса закончились, сохраняется последняя I/O-причина. Это последовательный
+fallback, не Happy Eyeballs: медленный первый адрес может потратить весь бюджет.
+
+`DialError:Resolve` хранит `ResolveError` с отдельными `EAI_*`/system-кодами,
+`DialError:Connect` — обычный `core:io:Error`. Порт вне 1..65535 отклоняется до
+DNS как Connect/InvalidInput с нулевыми raw-кодом и прогрессом. Для байтов
+используйте `std:io:wait`, передавая тот же deadline дальше: успешное соединение
+ещё не означает завершённый HTTP-запрос. После отмены/timeout idle-cleanup
+помощника остаётся явным через `reap`, без скрытого неограниченного ожидания.
+Рабочий пример IPv4/IPv6: `tests/projects/pass/net-dial/src/main.slp`.

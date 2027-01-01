@@ -1054,9 +1054,8 @@ with raw zero. Native causes are captured before rollback or wrapper allocation.
 
 Use existing `std:io`/`std:io:wait` for bytes and consuming close. Shutdown only
 borrows and half-closes; it does not close, flush, drain or promise repeated-call
-idempotence. Numeric connect does not resolve a hostname. Hostname orchestration
-must later retain one deadline through bounded resolution and every numeric
-candidate; neither this surface nor DNS alone promises a whole HTTP timeout.
+idempotence. Numeric connect does not resolve a hostname. Use `dial` below for
+hostname orchestration; numeric TCP or DNS alone is not a whole HTTP timeout.
 
 ### Bounded hostname resolution
 
@@ -1089,9 +1088,30 @@ codes 0. These are not `core:io:Error` or errno classification inputs.
 the final pending helper at quiescence/shutdown without launching a lookup. It
 uses the same policy and does not install a global signal handler or perform a
 blocking waitpid; cancellation/expiry leaves the slot accounted.
-Results/list records retain ordinary allocation and copy costs. This delivery
-resolves endpoints; hostname connection orchestration remains separate from
-numeric TCP, and the resolver deadline alone is not a whole HTTP request timeout.
+Results/list records retain ordinary allocation and copy costs. Resolution
+alone is not a connection or a whole HTTP request timeout.
+
+### Hostname connections
+
+`std:net:wait:dial(&String, i64, &(Option OwnedFd), &(Option i64))` returns
+canonical `Result OwnedFd std:net:DialError` (`D-202`). `DialError:Resolve`
+contains the original `ResolveError`; `DialError:Connect` contains the original
+`core:io:Error`. These are distinct domains, not interchangeable raw codes.
+A connection port outside 1..65535 fails before DNS as Connect/InvalidInput
+with raw and completed zero. Other lookup validation retains ResolveError.
+
+Dial resolves once, then visits the bounded endpoint list in system order,
+passing exactly the same borrowed cancellation and absolute deadline to every
+numeric connect. It returns the first established owner. Cancelled, TimedOut,
+InvalidInput, ResourceLimit and Interrupted stop immediately; other connection
+errors try the next address. Exhaustion reports the last captured I/O error,
+including its native code. Failed sockets close before another candidate starts.
+
+This is sequential fallback, not Happy Eyeballs: the first slow endpoint may
+consume the entire deadline. There is no per-address timeout reset, hidden
+thread, immediate DNS overload or implicit blocking reap after expiry. `None`
+retains its explicit no-deadline meaning. Byte send/read and HTTP must carry
+this same deadline onward; successful dial is not a whole request timeout.
 
 ## Control flow
 

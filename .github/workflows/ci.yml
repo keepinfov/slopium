@@ -71,6 +71,12 @@ jobs:
             target/net-tcp-public-check/*.csv
             target/net-tcp-public-check/*.status
             target/net-tcp-public-check/result
+            target/net-dial-check/*.log
+            target/net-dial-check/*.stdout
+            target/net-dial-check/*.stderr
+            target/net-dial-check/*.csv
+            target/net-dial-check/*.status
+            target/net-dial-check/result
           if-no-files-found: ignore
           retention-days: 7
 
@@ -142,6 +148,11 @@ jobs:
           SLOPIUM_STRICT: "1"
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
         run: nix develop --command scripts/net-tcp-public-check.sh
+      - name: check hostname orchestration with strict tools
+        env:
+          SLOPIUM_STRICT: "1"
+          SLOPIUM_ASAN_DETECT_LEAKS: "1"
+        run: nix develop --command scripts/net-dial-check.sh
       - env:
           SLOPIUM_STRICT: "1"
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
@@ -164,6 +175,12 @@ jobs:
             target/net-tcp-public-check/*.csv
             target/net-tcp-public-check/*.status
             target/net-tcp-public-check/result
+            target/net-dial-check/*.log
+            target/net-dial-check/*.stdout
+            target/net-dial-check/*.stderr
+            target/net-dial-check/*.csv
+            target/net-dial-check/*.status
+            target/net-dial-check/result
           if-no-files-found: ignore
           retention-days: 7
 

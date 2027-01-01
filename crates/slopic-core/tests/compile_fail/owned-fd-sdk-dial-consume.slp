@@ -1,0 +1,8 @@
+(take std:io OwnedFd)
+(take std:net DialError)
+(take core:option Option)
+(take core:result Result)
+(export dial)
+(fn dial ((host &String) (port i64) (cancellation (Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result OwnedFd DialError)
+  (loop (do)))

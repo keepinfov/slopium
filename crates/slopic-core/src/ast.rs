@@ -408,7 +408,7 @@ pub(crate) fn descriptor_ffi(name: &str, symbol: &str, params: &[Type], result: 
     symbol == expected_symbol && params == expected_params && result == &expected_result
 }
 
-/// Only reviewed public SDK operations may carry the sealed owner (`D-196`..`D-200`).
+/// Only reviewed public SDK operations may carry the sealed owner (`D-196`..`D-202`).
 /// None means this name has no public resource exception.
 pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) -> Option<bool> {
     let fd = Type::Named(OWNED_FD_TYPE.into());
@@ -454,6 +454,18 @@ pub(crate) fn descriptor_public_api(name: &str, params: &[Type], result: &Type) 
         "std:net:wait:accept" => (
             vec![borrow(fd.clone(), false), cancellation, deadline],
             outcome(fd),
+        ),
+        "std:net:wait:dial" => (
+            vec![
+                borrow(Type::String, false),
+                Type::I64,
+                cancellation,
+                deadline,
+            ],
+            Type::Apply {
+                name: "core:result:Result".into(),
+                args: vec![fd, Type::Named("std:net:DialError".into())],
+            },
         ),
         "std:net:wait:connect" => (
             vec![

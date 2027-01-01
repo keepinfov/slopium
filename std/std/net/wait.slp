@@ -1,12 +1,13 @@
 ; One deadline covers helper admission, launch, lookup and reply (D-199).
 ; Connection orchestration must reuse it rather than restart the budget.
 (take std:io OwnedFd)
-(take std:net Ip Endpoint ResolveKind ResolveError (accept :as immediate-accept))
+(take std:net Ip Endpoint ResolveKind ResolveError DialError
+  (accept :as immediate-accept))
 (take core:option Option)
 (take core:result Result)
 (take core:string byte-at)
 (take core:panic panic)
-(export resolve reap accept connect)
+(export resolve reap accept connect dial)
 
 (extern "sl_rt_fd_number" (borrow-fd (descriptor &OwnedFd)) -> i64)
 (extern "sl_rt_net_resolve"
@@ -234,3 +235,38 @@
         (panic &"connect returned an invalid status"))
       (let descriptor (adopt-fd number))
       (Result:Ok descriptor|)
+
+; DNS and every fallback spend the original caller budget, not a new timeout.
+(fn dial
+  ((host &String) (port i64) (cancellation &(Option OwnedFd)) (deadline &(Option i64)))
+  -> (Result OwnedFd DialError)
+  (when (or (< port 1) (> port 65535))
+    (return
+      (Result:Err
+        (DialError:Connect (io-failure (Operation:Connect) (ErrorKind:InvalidInput))))))
+  (let endpoints
+    (match (resolve host port cancellation deadline)
+      ((Result:Ok values) values)
+      ((Result:Err error) (return (Result:Err (DialError:Resolve error))))))
+  (let count (len &endpoints))
+  (when (< count 1)
+    (panic &"resolver published no endpoints"))
+  (let mut index 0)
+  (loop
+    (let endpoint (get-ref &endpoints index))
+    (match (connect endpoint cancellation deadline)
+      ((Result:Ok descriptor) (return (Result:Ok descriptor)))
+      ((Result:Err error)
+        (let terminal
+          (match &error
+            ((Error :operation _ :kind kind :raw-code _ :completed _)
+              (match kind
+                ((ErrorKind:Cancelled) true)
+                ((ErrorKind:TimedOut) true)
+                ((ErrorKind:InvalidInput) true)
+                ((ErrorKind:ResourceLimit) true)
+                ((ErrorKind:Interrupted) true)
+                (_ false)))))
+        (when (or terminal (= (+ index 1) count))
+          (return (Result:Err (DialError:Connect error))))))
+    (set index (+ index 1|)
