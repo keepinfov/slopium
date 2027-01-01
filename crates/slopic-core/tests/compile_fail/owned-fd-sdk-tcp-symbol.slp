@@ -1,0 +1,2 @@
+(take std:io OwnedFd)
+(extern "unreviewed_tcp_accept" (accept-raw (listener &OwnedFd)) -> i64)

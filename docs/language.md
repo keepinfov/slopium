@@ -1021,6 +1021,43 @@ cancellation, expiry and clock/wait errors. Waiting read/write errors identify
 the outer Read/Write operation, while readiness errors identify Wait. Buffer
 publication, SIGPIPE and ordinary allocation costs retain the immediate contract.
 
+### Numeric TCP
+
+`std:net` uses the sealed `std:io:OwnedFd` for both listeners and streams
+(`D-200`), not a cloneable socket wrapper. Its ordinary data includes
+`ListenOptions(backlog:i64, reuse-address:bool, reuse-port:bool)` and
+`Shutdown:Read`, `Shutdown:Write`, `Shutdown:Both`.
+
+| Operation | Parameters | Result payload |
+| --- | --- | --- |
+| `std:net:listen` | `&Endpoint`, `&ListenOptions` | `OwnedFd` |
+| `std:net:accept` | `&OwnedFd` | `OwnedFd` |
+| `std:net:local`, `peer` | `&OwnedFd` | `Endpoint` |
+| `std:net:shutdown` | `&OwnedFd`, `Shutdown` | `unit` |
+| `std:net:wait:accept` | `&OwnedFd`, `&(Option OwnedFd)`, `&(Option i64)` | `OwnedFd` |
+| `std:net:wait:connect` | `&Endpoint`, `&(Option OwnedFd)`, `&(Option i64)` | `OwnedFd` |
+
+Every row returns canonical `Result payload core:io:Error`. Listen accepts
+port 0..65535; zero requests an ephemeral port, discovered with `local`.
+Connect accepts 1..65535. Backlog is 1..2147483647; reuse-address and reuse-port
+are explicit opt-ins. IPv4/IPv6 are separate sockets, IPv6 is V6ONLY, and mapped
+IPv4-in-IPv6 endpoints are invalid. Address bits are numeric network-significance
+values, not host-endian sockaddr bytes. Invalid public ranges have raw zero.
+
+New owners are nonblocking/close-on-exec from acquisition. Immediate accept
+makes one attempt and may return WouldBlock/Interrupted; waiting accept retries
+against the same cancellation/deadline. Numeric connect returns only an
+established owner: writable readiness and SO_ERROR zero require a successful
+peer query too. Cancellation/expiry closes the unpublished socket, preserves
+the caller's borrowed owners and returns the outer Accept/Connect operation
+with raw zero. Native causes are captured before rollback or wrapper allocation.
+
+Use existing `std:io`/`std:io:wait` for bytes and consuming close. Shutdown only
+borrows and half-closes; it does not close, flush, drain or promise repeated-call
+idempotence. Numeric connect does not resolve a hostname. Hostname orchestration
+must later retain one deadline through bounded resolution and every numeric
+candidate; neither this surface nor DNS alone promises a whole HTTP timeout.
+
 ### Bounded hostname resolution
 
 `std:net` defines ordinary network data: `Ip:V4(bits:u32)` and
@@ -1053,8 +1090,8 @@ the final pending helper at quiescence/shutdown without launching a lookup. It
 uses the same policy and does not install a global signal handler or perform a
 blocking waitpid; cancellation/expiry leaves the slot accounted.
 Results/list records retain ordinary allocation and copy costs. This delivery
-resolves endpoints; TCP acquisition/hostname connection remains separate work,
-and the resolver deadline alone is not a whole HTTP request timeout.
+resolves endpoints; hostname connection orchestration remains separate from
+numeric TCP, and the resolver deadline alone is not a whole HTTP request timeout.
 
 ## Control flow
 
@@ -1600,7 +1637,9 @@ releases it even if manually constructed logical metadata is invalid.
 
 `core:io` contains only data, also canonically exported by `std:io`:
 `Error(operation: Operation, kind: ErrorKind, raw-code: i64, completed: i64)`.
-Operations are `Buffer`, `Open`, `Read`, `Write`, `Close` and `Wait`. Categories
+Operations are `Buffer`, `Open`, `Read`, `Write`, `Close`, `Wait`, followed by
+`Listen`, `Accept`, `Connect`, `Local`, `Peer` and `Shutdown` without reordering
+the earlier variants. Categories
 are `WouldBlock`, `Interrupted`, `TimedOut`, `Cancelled`, `Closed`, `Reset`,
 `InvalidInput`, `ResourceLimit`, `WriteZero` and `Other`. The contract uses raw
 zero for a local failure, positive raw codes for OS causes and a nonnegative

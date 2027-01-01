@@ -1,0 +1,178 @@
+(take std:net Ip Endpoint ListenOptions Shutdown listen accept local peer shutdown)
+(take std:net:wait (accept :as wait-accept) connect)
+(take std:io OwnedFd Pipe ReadOutcome pipe close println)
+(take std:io:wait read write-all)
+(take std:bytes Buffer new to-string)
+(take std:string equals)
+(take core:io Error Operation ErrorKind)
+(take core:result Result)
+(take core:option Option)
+(take core:panic assert panic)
+
+(fn must (T) ((answer (Result T Error))) -> T
+  (match answer
+    ((Result:Ok value) value)
+    ((Result:Err (Error :operation operation :kind _ :raw-code raw :completed _))
+      (let label
+        (match operation
+          ((Operation:Listen) "listen")
+          ((Operation:Accept) "accept")
+          ((Operation:Connect) "connect")
+          ((Operation:Local) "local")
+          ((Operation:Peer) "peer")
+          ((Operation:Shutdown) "shutdown")
+          ((Operation:Read) "read")
+          ((Operation:Write) "write")
+          ((Operation:Close) "close")
+          (_ "other")))
+      (println &label)
+      (println &raw)
+      (panic &"TCP operation failed")
+      (loop
+        (do|)
+
+(fn no-cancel () -> (Option OwnedFd)
+  (Option:None))
+
+(fn no-deadline () -> (Option i64)
+  (Option:None))
+
+(fn failed (T)
+  ((answer (Result T Error)) (operation Operation) (kind ErrorKind) (local bool))
+  -> bool
+  (match answer
+    ((Result:Ok _) false)
+    ((Result:Err (Error :operation op :kind category :raw-code raw :completed progress))
+      (and (= op operation)
+           (= category kind)
+           (= progress 0)
+           (if local (= raw 0) (> raw 0|)
+
+(fn same-address ((left &Ip) (right &Ip)) -> bool
+  (match left
+    ((Ip:V4 bits)
+      (match right
+        ((Ip:V4 other) (= (clone bits) (clone other)))
+        (_ false)))
+    ((Ip:V6 high low scope)
+      (match right
+        ((Ip:V6 other-high other-low other-scope)
+          (and (= (clone high) (clone other-high))
+               (= (clone low) (clone other-low))
+               (= (clone scope) (clone other-scope))))
+        (_ false|)
+
+(fn same-endpoint ((left &Endpoint) (right &Endpoint)) -> bool
+  (match left
+    ((Endpoint :address address :port port)
+      (match right
+        ((Endpoint :address other-address :port other-port)
+          (and (= (clone port) (clone other-port))
+               (same-address address other-address|)
+
+(fn exercise ((ip Ip)) -> unit
+  (let options (ListenOptions :backlog 8 :reuse-address false :reuse-port false))
+  (let requested (Endpoint :address ip :port 0))
+  (let listener (must (listen &requested &options)))
+  (let endpoint (must (local &listener)))
+  (assert (failed (accept &listener) (Operation:Accept) (ErrorKind:WouldBlock) false)
+          &"empty accept is one attempt")
+  (let cancellation (no-cancel))
+  (let forever (no-deadline))
+  (let client (must (connect &endpoint &cancellation &forever)))
+  (let server (must (wait-accept &listener &cancellation &forever)))
+  (let remote (must (peer &client)))
+  (let server-local (must (local &server)))
+  (let client-local (must (local &client)))
+  (let server-peer (must (peer &server)))
+  (assert (same-endpoint &endpoint &remote) &"client peer")
+  (assert (same-endpoint &endpoint &server-local) &"accepted local")
+  (assert (same-endpoint &client-local &server-peer) &"accepted peer")
+  (let payload "a\0b\n")
+  (must (write-all &client &payload 0 (len &payload) &cancellation &forever))
+  (must (shutdown &client (Shutdown:Write)))
+  (let mut bytes (must (new 64)))
+  (let mut eof false)
+  (while (not eof)
+    (match (must (read &server &mut bytes 16 &cancellation &forever))
+      ((ReadOutcome:Eof) (set eof true))
+      ((ReadOutcome:Data count) (assert (> count 0) &"positive progress"))
+      (_ (panic &"unexpected no-op"))))
+  (let text (to-string &bytes))
+  (assert (equals &text &payload) &"trailing binary data before EOF")
+  (must (write-all &server &"ok" 0 2 &cancellation &forever))
+  (must (shutdown &server (Shutdown:Both)))
+  (must (close client))
+  (must (close server))
+  (must (close listener)))
+
+(fn validation () -> unit
+  (let endpoint (Endpoint :address (Ip:V4 (as u32 2130706433)) :port 1))
+  (let cancellation (no-cancel))
+  (let expired (Option:Some 0))
+  (let negative (Option:Some -1))
+  (assert
+    (failed (connect &endpoint &cancellation &expired)
+            (Operation:Connect)
+            (ErrorKind:TimedOut)
+            true)
+    &"connect expiry")
+  (assert
+    (failed (connect &endpoint &cancellation &negative)
+            (Operation:Connect)
+            (ErrorKind:InvalidInput)
+            true)
+    &"negative deadline")
+  (let zero (Endpoint :address (Ip:V4 (as u32 2130706433)) :port 0))
+  (assert
+    (failed (connect &zero &cancellation &expired)
+            (Operation:Connect)
+            (ErrorKind:InvalidInput)
+            true)
+    &"connect port zero")
+  (let options (ListenOptions :backlog 8 :reuse-address false :reuse-port false))
+  (let listener (must (listen &zero &options)))
+  (assert
+    (failed (wait-accept &listener &cancellation &expired)
+            (Operation:Accept)
+            (ErrorKind:TimedOut)
+            true)
+    &"accept expiry")
+  (let invalid (ListenOptions :backlog 0 :reuse-address false :reuse-port false))
+  (assert
+    (failed (listen &zero &invalid) (Operation:Listen) (ErrorKind:InvalidInput) true)
+    &"invalid backlog")
+  (match (must (pipe))
+    ((Pipe :reader reader :writer writer)
+      (assert (failed (accept &reader) (Operation:Accept) (ErrorKind:Other) false)
+              &"pipe is not listener")
+      (assert (failed (local &reader) (Operation:Local) (ErrorKind:Other) false)
+              &"pipe has no endpoint")
+      (assert
+        (failed (shutdown &reader (Shutdown:Both))
+                (Operation:Shutdown)
+                (ErrorKind:Other)
+                false)
+        &"pipe shutdown")
+      (must (close writer))
+      (let cancelled (Option:Some reader))
+      (assert
+        (failed (connect &endpoint &cancelled &expired)
+                (Operation:Connect)
+                (ErrorKind:Cancelled)
+                true)
+        &"connect cancellation before expiry")
+      (assert
+        (failed (wait-accept &listener &cancelled &expired)
+                (Operation:Accept)
+                (ErrorKind:Cancelled)
+                true)
+        &"accept cancellation before expiry")))
+  (must (close listener)))
+
+(fn main () -> i64
+  (exercise (Ip:V4 (as u32 2130706433)))
+  (exercise (Ip:V6 (as u64 0) (as u64 1) (as u32 0)))
+  (validation)
+  (println &"tcp ok")
+  0)

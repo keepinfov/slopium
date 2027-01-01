@@ -53,12 +53,24 @@ jobs:
       - run: scripts/runtime-check.sh
         env:
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
-      - name: retain resolver failure logs
+      - name: retain network failure logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: net-resolver-cargo-logs
-          path: target/net-resolver-check/*.log
+          path: |
+            target/net-resolver-check/*.log
+            target/net-tcp-check/*.log
+            target/net-tcp-check/*.stderr
+            target/net-tcp-check/*.stdout
+            target/net-tcp-check/*.xml
+            target/net-tcp-check/result
+            target/net-tcp-public-check/*.log
+            target/net-tcp-public-check/*.stderr
+            target/net-tcp-public-check/*.stdout
+            target/net-tcp-public-check/*.csv
+            target/net-tcp-public-check/*.status
+            target/net-tcp-public-check/result
           if-no-files-found: ignore
           retention-days: 7
 
@@ -120,16 +132,38 @@ jobs:
           SLOPIUM_STRICT: "1"
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
         run: nix develop --command scripts/net-resolver-check.sh
+      - name: check tcp with strict native tools
+        env:
+          SLOPIUM_STRICT: "1"
+          SLOPIUM_ASAN_DETECT_LEAKS: "1"
+        run: nix develop --command scripts/net-tcp-check.sh
+      - name: check tcp public budgets with strict tools
+        env:
+          SLOPIUM_STRICT: "1"
+          SLOPIUM_ASAN_DETECT_LEAKS: "1"
+        run: nix develop --command scripts/net-tcp-public-check.sh
       - env:
           SLOPIUM_STRICT: "1"
           SLOPIUM_ASAN_DETECT_LEAKS: "1"
         run: nix develop --command scripts/verify.sh
-      - name: retain resolver failure logs
+      - name: retain network failure logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: net-resolver-verify-logs
-          path: target/net-resolver-check/*.log
+          path: |
+            target/net-resolver-check/*.log
+            target/net-tcp-check/*.log
+            target/net-tcp-check/*.stderr
+            target/net-tcp-check/*.stdout
+            target/net-tcp-check/*.xml
+            target/net-tcp-check/result
+            target/net-tcp-public-check/*.log
+            target/net-tcp-public-check/*.stderr
+            target/net-tcp-public-check/*.stdout
+            target/net-tcp-public-check/*.csv
+            target/net-tcp-public-check/*.status
+            target/net-tcp-public-check/result
           if-no-files-found: ignore
           retention-days: 7
 

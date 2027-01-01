@@ -5250,3 +5250,59 @@ collected, rather than relying on process exit. Admit only these two exact
 public SDK signatures and one private `std:net:wait:borrow-fd` declaration for
 cancellation, not a new adoption hook. Socket acquisition and hostname connection orchestration remain
 subsequent deliveries under this same deadline contract.
+
+
+## D-200 — acquire nonblocking TCP owners, and publish only established connections
+
+Status: approved · 2027-01-01
+
+Use `std:io:OwnedFd` for TCP listeners and streams. A constructible wrapper
+cannot prove a socket's kind and must not introduce cloning, raw adoption,
+shutdown-on-drop or a second descriptor registry. `std:net` adds ordinary
+`ListenOptions(backlog, reuse-address, reuse-port)` and `Shutdown(Read, Write,
+Both)` data, and `listen`, single-attempt `accept`, `local`, `peer`, `shutdown`.
+`std:net:wait` adds `accept` and numeric `connect`. Their checked results use
+canonical `core:result:Result` and `core:io:Error`. Append `Listen`, `Accept`,
+`Connect`, `Local`, `Peer`, `Shutdown` operations without reordering earlier
+variants or changing the error record. Acquisition failures report completed
+zero and the outer operation; capture errno before rollback or allocation.
+Public range validation and detected cancellation/expiry carry raw zero.
+Numeric parsing and hostname convenience are separate deliveries, not hidden
+lookups inside these numeric operations.
+
+Endpoints retain `D-199`'s five numeric words: family, high, low, scope, port.
+Validate every width and option before acquisition; IPv4 requires zero high
+and scope, IPv6 scope fits 32 bits. Listen permits port zero; connect requires
+1..65535. Backlog is 1..INT_MAX and both reuse flags are explicit booleans.
+Use separate IPv4 and IPv6 sockets with explicit IPV6_V6ONLY, rejecting mapped
+IPv4-in-IPv6 endpoints. Acquire NONBLOCK and CLOEXEC atomically with `socket`
+and `accept4`; no accept-plus-fcntl fallback. Accept verifies a nonblocking
+listener so a wrong-kind or externally supplied blocking owner cannot turn a
+single attempt into an unbounded wait. Failed setup closes each new FD once;
+borrowed listener/cancellation owners remain live. Local/peer output publishes
+all five initialized words only after a successful supported-family query.
+
+Numeric connect preflights the existing `D-197` cancellation/deadline policy,
+starts once on a fresh socket, then handles EINPROGRESS through readiness,
+SO_ERROR and an established-peer query. Neither writable readiness nor zero
+SO_ERROR alone proves connection. A starting EINTR returns a captured native
+failure after rollback instead of restarting an uncertain connect. Recheck
+policy before publishing; cancellation, expiry and native failure close the
+unpublished FD exactly once. Waiting accept retries interruption/readiness
+races against the same deadline. Reuse existing wait/cancellation validation
+and time arithmetic, not a second timeout implementation. `D-199` remains the
+hostname orchestration contract: DNS and every later numeric candidate share
+one unchanged deadline; this numeric delivery is not that orchestration.
+
+Admit only exact nongeneric canonical public SDK rows for these operations,
+private adoption rows `std:net:adopt-fd` and `std:net:wait:adopt-fd`, and the
+borrowed number row `std:net:borrow-fd` alongside the existing wait row. Match
+package, declaration, native symbol and signature. Admit exact borrowed-owner
+`std:net:accept-raw`, `address-raw` and `shutdown-raw` declarations for the
+corresponding native calls, retaining their loans across each call. Keep hooks
+and their aliases, function values and aggregates private. Adopt a successful
+FD before ordinary Result allocation. Shutdown borrows its owner, maps only the
+three admitted
+directions and preserves native repeated-call errors; it is not close, flush,
+drain or an idempotence promise. Existing byte I/O and SIGPIPE protection remain
+in `std:io`/`std:io:wait`, with no new process-wide signal disposition.

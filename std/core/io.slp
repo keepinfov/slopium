@@ -8,7 +8,13 @@
   Read
   Write
   Close
-  Wait)
+  Wait
+  Listen
+  Accept
+  Connect
+  Local
+  Peer
+  Shutdown)
 (enum ErrorKind
   WouldBlock
   Interrupted

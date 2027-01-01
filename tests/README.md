@@ -302,3 +302,57 @@ validation, library anchors and dependency/target-selected overlays. The
 `source_alias` integration test sends real stdio requests for an unsaved module
 through an escaped symlink path, checks versioned diagnostics and local/std
 navigation, and requires unchanged source files and no generated lockfile.
+
+## Native TCP foundation
+
+`scripts/net-tcp-check.sh` builds `net_tcp_native.c` in development/release,
+ordinary and ASan/UBSan configurations. It checks IPv4/IPv6 loopback, ephemeral
+ports, flags, endpoint roundtrips, binary trailing bytes/EOF, borrowed shutdown,
+explicit reuse policies (all flag combinations and V6ONLY), invalid metadata,
+cancellation-before-expiry, fd0, unchanged failed-query output, close counts and
+the final FD ledger. A fake
+pending connect exercises writable/SO_ERROR-zero without an established peer;
+rollback deliberately clobbers errno. Two compiled mutations must fail their
+assertions when peer proof or rollback close is removed. Oracles exclude
+unrelated inherited runner descriptors and disable core files. Logs remain in
+`target/net-tcp-check`; only status and paths are printed on failure.
+
+The native oracle also forces short writes and TCP backpressure with a small
+send buffer, drains every queued binary byte before EOF, observes reset and
+SIGPIPE-safe EPIPE, and reserves a non-listening port for real refusal checks.
+`net_tcp_faults.c` injects socket/options/bind/listen/accept/query/shutdown and
+connect/wait failures. It checks each rollback FD ledger and preserved errno,
+all-or-nothing query output, truncated/unsupported/mapped replies, EINTR without
+restarting connect, and cancellation/expiry after socket acquisition, connect
+and peer proof. The fortified poll entry is forced in a separate ASan/UBSan
+cell. Both native oracles run under Valgrind and AArch64/QEMU when available;
+missing tools fail a strict run rather than count as passing those cells.
+Valgrind binaries close only inherited test stdio after their owner ledgers,
+using the existing stdio helper. Baseline and ordinary/fd0 leak controls prove
+that all-FD tracking still rejects real leaks rather than suppressing them.
+
+The host compiler is `cc` (or `SLOPIUM_HOST_CC`), never an ambient cross `CC`.
+Dev-only fortify undefines reach cpp after compiler-wrapper definitions; release
+hardening stays enabled. A focused host pass is not the full cross/memory gate.
+
+`scripts/net-tcp-public-check.sh` links `net_tcp_public.slp` to a separate C
+oracle and checks 27 whole public operations in both profiles. Fixed allocation
+count/byte budgets include endpoint staging and ordinary Error/Result wrappers.
+All allocations poison both errno and the runtime error slot; all fresh socket
+owners must be adopted before wrapper allocation. Exact call/close counts,
+ordinary/fd0 factory outputs and immediate descriptor-number reuse are checked
+before and after scope cleanup. Waiting accept must retry injected EINTR/readiness
+races, but must stop when the same deadline expires between attempts (a fake
+monotonic clock advances at the failed accept, without sleeps). Extra-allocation
+and leaked-descriptor controls must fail. Host ASan/UBSan, Valgrind and actual
+AArch64/QEMU cells compare the same budgets; strict mode refuses missing tools.
+No old expectation is regenerated to accommodate a budget change.
+
+`net_tcp.rs` checks the canonical checked SDK, private native/adoption hooks,
+indirect exports and exact symbols. Its public fixture executes IPv4/IPv6 TCP
+in both host profiles and verifies ELF objects for both compiler targets,
+including half-close/trailing binary bytes, address roundtrips, local/native
+error domains and cancellation precedence. Three additional compile-fail cases
+retain stable SL0453/SL0200 codes and source spans. AArch64 object generation is
+not AArch64 execution, and these checks do not replace the remaining native
+fault/cost, memory and cross-execution acceptance matrix.

@@ -1192,3 +1192,195 @@ int64_t sl_rt_net_resolver_reap(int64_t cancellation, int64_t enabled, int64_t d
     errno = saved_errno;
     return status < 0 ? -1 : status == 1 ? -2 : status == 2 ? -3 : 0;
 }
+
+/* D-200: endpoint words are numeric values, never a native sockaddr layout. */
+static int sl_net_sockaddr(const uint64_t *words, int64_t count, int connecting,
+                           struct sockaddr_storage *storage, socklen_t *length) {
+    if (count != 5 || !words) return (int)sl_io_failure(EINVAL);
+    if (words[4] > 65535 || (connecting && words[4] == 0))
+        return (int)sl_io_failure(EINVAL);
+    memset(storage, 0, sizeof(*storage));
+    if (words[0] == 4) {
+        if (words[1] || words[2] > UINT32_MAX || words[3])
+            return (int)sl_io_failure(EINVAL);
+        struct sockaddr_in *address = (struct sockaddr_in *)storage;
+        address->sin_family = AF_INET;
+        address->sin_port = htons((uint16_t)words[4]);
+        address->sin_addr.s_addr = htonl((uint32_t)words[2]);
+        *length = sizeof(*address);
+    } else if (words[0] == 6) {
+        if (words[3] > UINT32_MAX ||
+            (words[1] == 0 && (words[2] >> 32) == UINT64_C(0xffff)))
+            return (int)sl_io_failure(EINVAL);
+        struct sockaddr_in6 *address = (struct sockaddr_in6 *)storage;
+        address->sin6_family = AF_INET6;
+        address->sin6_port = htons((uint16_t)words[4]);
+        address->sin6_scope_id = (uint32_t)words[3];
+        for (int i = 0; i < 8; ++i) {
+            address->sin6_addr.s6_addr[i] = (uint8_t)(words[1] >> (56 - i * 8));
+            address->sin6_addr.s6_addr[i + 8] = (uint8_t)(words[2] >> (56 - i * 8));
+        }
+        *length = sizeof(*address);
+    } else return (int)sl_io_failure(EINVAL);
+    return 0;
+}
+
+static int sl_net_endpoint(const struct sockaddr_storage *storage, socklen_t length,
+                           uint64_t *words) {
+    uint64_t complete[5] = {0, 0, 0, 0, 0};
+    if (storage->ss_family == AF_INET) {
+        if (length < sizeof(struct sockaddr_in)) return (int)sl_io_failure(EIO);
+        const struct sockaddr_in *address = (const struct sockaddr_in *)storage;
+        complete[0] = 4;
+        complete[2] = ntohl(address->sin_addr.s_addr);
+        complete[4] = ntohs(address->sin_port);
+    } else if (storage->ss_family == AF_INET6) {
+        if (length < sizeof(struct sockaddr_in6)) return (int)sl_io_failure(EIO);
+        const struct sockaddr_in6 *address = (const struct sockaddr_in6 *)storage;
+        complete[0] = 6;
+        for (int i = 0; i < 8; ++i) {
+            complete[1] = (complete[1] << 8) | address->sin6_addr.s6_addr[i];
+            complete[2] = (complete[2] << 8) | address->sin6_addr.s6_addr[i + 8];
+        }
+        if (complete[1] == 0 && (complete[2] >> 32) == UINT64_C(0xffff))
+            return (int)sl_io_failure(EINVAL);
+        complete[3] = address->sin6_scope_id;
+        complete[4] = ntohs(address->sin6_port);
+    } else return (int)sl_io_failure(EAFNOSUPPORT);
+    memcpy(words, complete, sizeof(complete));
+    return 0;
+}
+
+static int sl_net_socket(int family) {
+    int descriptor = socket(family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
+                            IPPROTO_TCP);
+    if (descriptor < 0) return (int)sl_io_failure(errno);
+    if (family == AF_INET6) {
+        int only = 1;
+        if (setsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &only, sizeof(only)) != 0) {
+            int saved = errno;
+            close(descriptor);
+            return (int)sl_io_failure(saved);
+        }
+    }
+    return descriptor;
+}
+
+static int64_t sl_net_rollback(int descriptor, int error) {
+    close(descriptor);
+    return sl_io_failure(error);
+}
+
+int64_t sl_rt_net_listen(const uint64_t *words, int64_t count, int64_t backlog,
+                         int64_t reuse_address, int64_t reuse_port) {
+    sl_last_error = 0;
+    if (backlog < 1 || backlog > INT_MAX ||
+        (reuse_address != 0 && reuse_address != 1) ||
+        (reuse_port != 0 && reuse_port != 1)) return sl_io_failure(EINVAL);
+    struct sockaddr_storage address;
+    socklen_t length;
+    if (sl_net_sockaddr(words, count, 0, &address, &length) != 0) return -1;
+    int descriptor = sl_net_socket(address.ss_family);
+    if (descriptor < 0) return -1;
+    int shared_address = (int)reuse_address, shared_port = (int)reuse_port;
+    if (setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &shared_address,
+                   sizeof(shared_address)) != 0)
+        return sl_net_rollback(descriptor, errno);
+    if (setsockopt(descriptor, SOL_SOCKET, SO_REUSEPORT, &shared_port,
+                   sizeof(shared_port)) != 0)
+        return sl_net_rollback(descriptor, errno);
+    if (bind(descriptor, (const struct sockaddr *)&address, length) != 0)
+        return sl_net_rollback(descriptor, errno);
+    if (listen(descriptor, (int)backlog) != 0)
+        return sl_net_rollback(descriptor, errno);
+    sl_last_error = 0;
+    return descriptor;
+}
+
+int64_t sl_rt_net_accept(int64_t listener) {
+    sl_last_error = 0;
+    if (listener < 0 || listener > INT_MAX) return sl_io_failure(EBADF);
+    int flags = fcntl((int)listener, F_GETFL);
+    if (flags < 0) return sl_io_failure(errno);
+    /* accept4's flags apply to the new socket, not to the listening syscall. */
+    if (!(flags & O_NONBLOCK)) return sl_io_failure(EINVAL);
+    int descriptor = accept4((int)listener, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (descriptor < 0) return sl_io_failure(errno);
+    return descriptor;
+}
+
+int64_t sl_rt_net_address(int64_t descriptor, uint64_t *words, int64_t count,
+                          int64_t peer) {
+    sl_last_error = 0;
+    if (descriptor < 0 || descriptor > INT_MAX) return sl_io_failure(EBADF);
+    if (count != 5 || !words || (peer != 0 && peer != 1)) return sl_io_failure(EINVAL);
+    struct sockaddr_storage address;
+    memset(&address, 0, sizeof(address));
+    socklen_t length = sizeof(address);
+    int status = peer ? getpeername((int)descriptor, (struct sockaddr *)&address, &length)
+                      : getsockname((int)descriptor, (struct sockaddr *)&address, &length);
+    if (status != 0) return sl_io_failure(errno);
+    if (sl_net_endpoint(&address, length, words) != 0) return -1;
+    return 0;
+}
+
+int64_t sl_rt_net_shutdown(int64_t descriptor, int64_t direction) {
+    sl_last_error = 0;
+    if (descriptor < 0 || descriptor > INT_MAX) return sl_io_failure(EBADF);
+    if (direction < 0 || direction > 2) return sl_io_failure(EINVAL);
+    int how = direction == 0 ? SHUT_RD : direction == 1 ? SHUT_WR : SHUT_RDWR;
+    if (shutdown((int)descriptor, how) != 0) return sl_io_failure(errno);
+    return 0;
+}
+
+static int64_t sl_net_policy_failure(int descriptor, int status) {
+    int saved = (int)sl_last_error;
+    if (descriptor >= 0) close(descriptor);
+    if (status < 0) return sl_io_failure(saved);
+    sl_last_error = 0;
+    errno = 0;
+    return status == 1 ? -2 : -3;
+}
+
+int64_t sl_rt_net_connect(const uint64_t *words, int64_t count,
+                          int64_t cancellation, int64_t enabled, int64_t deadline) {
+    sl_last_error = 0;
+    struct sockaddr_storage address;
+    socklen_t length;
+    if (sl_net_sockaddr(words, count, 1, &address, &length) != 0) return -1;
+    /* These are the same policy checks used by bounded resolution, so numeric
+     * candidates cannot accidentally receive a different cancellation budget. */
+    if (sl_resolver_cancel_valid(cancellation, enabled, deadline) != 0) return -1;
+    int timeout;
+    int checked = sl_resolver_check(cancellation, enabled, deadline, &timeout);
+    if (checked != 0) return sl_net_policy_failure(-1, checked);
+    int descriptor = sl_net_socket(address.ss_family);
+    if (descriptor < 0) return -1;
+    checked = sl_resolver_check(cancellation, enabled, deadline, &timeout);
+    if (checked != 0) return sl_net_policy_failure(descriptor, checked);
+    if (connect(descriptor, (const struct sockaddr *)&address, length) != 0) {
+        int saved = errno;
+        if (saved != EINPROGRESS) return sl_net_rollback(descriptor, saved);
+        int64_t status = sl_rt_io_wait(descriptor, cancellation, enabled, 1, deadline);
+        if (status != 0) return sl_net_policy_failure(descriptor, (int)status);
+        int failure = 0;
+        socklen_t failure_size = sizeof(failure);
+        if (getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &failure, &failure_size) != 0)
+            return sl_net_rollback(descriptor, errno);
+        if (failure_size != sizeof(failure)) return sl_net_rollback(descriptor, EIO);
+        if (failure != 0) return sl_net_rollback(descriptor, failure);
+    }
+    struct sockaddr_storage peer;
+    memset(&peer, 0, sizeof(peer));
+    socklen_t peer_length = sizeof(peer);
+    if (getpeername(descriptor, (struct sockaddr *)&peer, &peer_length) != 0)
+        return sl_net_rollback(descriptor, errno);
+    if (peer.ss_family != address.ss_family) return sl_net_rollback(descriptor, EIO);
+    uint64_t verified[5];
+    if (sl_net_endpoint(&peer, peer_length, verified) != 0)
+        return sl_net_rollback(descriptor, (int)sl_last_error);
+    checked = sl_resolver_check(cancellation, enabled, deadline, &timeout);
+    if (checked != 0) return sl_net_policy_failure(descriptor, checked);
+    sl_last_error = 0;
+    return descriptor;
+}
