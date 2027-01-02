@@ -5363,6 +5363,30 @@ new raw adoption hook, C ABI or FFI relaxation. Whole-operation tests must prove
 candidate order, unchanged budgets, separate causes and descriptor cleanup;
 negative controls must reject deadline resets and resolver/errno confusion.
 
+## D-203 — sleep for a monotonic duration, and report interruption
+
+Status: approved · 2027-01-02
+
+Add `std:time:sleep(nanoseconds: i64) -> Result unit Error`, using the existing
+clock error type and the same exact nanosecond unit as `D-147`. A nonnegative
+relative duration fits the signed scalar ABI without records or floats. Zero
+succeeds without a syscall; negative input fails with `EINVAL` before waiting.
+The hosted runtime uses `clock_nanosleep(CLOCK_MONOTONIC, 0, ...)`, splitting
+seconds and nanoseconds without overflowing. A successful wait has elapsed its
+requested duration; scheduling can postpone return, so there is no upper-bound
+latency guarantee and no wall-clock correction can shorten the duration.
+
+Return the native error code, including `EINTR`, immediately rather than retrying
+an interrupted sleep. A supervisor must be able to notice a shutdown signal;
+an unconditional retry would conceal it. The call owns no descriptor and does
+not install handlers, consume a cancellation descriptor or promise to interrupt
+for a signal whose disposition does not interrupt the syscall. Callers that
+choose to retry within an overall budget must recompute the remaining duration
+from their original absolute monotonic deadline, not restart the old duration.
+The return code from `clock_nanosleep`, not unrelated `errno`, populates the
+existing last-error slot. No language syntax, freestanding hook or dependency
+changes are needed.
+
 ## D-204 — activate package components before resolving their optional edges
 
 Status: approved · 2027-01-02 · clarifies `D-136`

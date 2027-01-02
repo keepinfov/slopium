@@ -875,6 +875,12 @@ test; external source pins remain fixed while toolchain versions can change.
 The explicit `scripts/codec-check.py` gate fetches once and then runs frozen
 checks from a private store/copies. It never regenerates `tests/registry`,
 `tests/consumer` or `tests/frozen`, and does not change ordinary Git resolution.
+The incremental HTTP source pin retains both full-buffer and streaming APIs;
+its normalized archive digest is cross-checked against independent local Git
+resolution of the same commit. External consumer regressions use public
+`httplop:read` imports from the store, not copied reader implementation files.
+Updating this source-consumer pin does not regenerate the unrelated registry,
+consumer or frozen fixtures, or publish a package version.
 
 
 Release toolchain images follow `D-174` and `containers/README.md`: annotated tag

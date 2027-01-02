@@ -166,8 +166,10 @@ to fix.
 
 `codecs/` pins JSON/HTTP source commits and archive digests, without adding the
 libraries to std. `scripts/codec-check.py` runs their real suites and the public
-consumer in a fresh store; see `codecs/README.md` for network, lock and cross
-execution rules. `scripts/codec-check-test.py` supplies fast offline identity/
+consumer in a fresh store (88 JSON, 113 HTTP, 19 consumer tests). The external
+reader regressions cover fragmented binary input, pipeline cursors, method
+context, limits and EOF/failure states; see `codecs/README.md` for network, lock
+and cross execution rules. `scripts/codec-check-test.py` supplies fast offline identity/
 ELF/test-count refusal controls, not evidence that the actual packages ran.
 
 Hosted `codec-matrix` runs the real external suites and consumer in all four
@@ -389,6 +391,24 @@ artifacts. The separate net-dial project uses the real managed helper and real
 IPv4/IPv6 loopback sockets, validates cancellation-before-expiry and port checks,
 drains binary trailing data through EOF and explicitly reaps the helper. It
 also runs in the project/core-boundary/runtime/cross/object companion gates.
+
+## Monotonic sleep
+
+`monotonic-sleep` exercises the public `std:time:sleep` result, negative inputs,
+zero after an error and a real monotonic elapsed-duration lower bound. It runs
+in both profiles through the project/runtime/cross/object gates. No upper
+latency assertion depends on runner scheduling. The existing clock/entropy
+fixture remains unchanged. The freestanding core gate additionally refuses
+hosted clock/sleep definitions.
+
+`scripts/time-check.sh` links `tests/runtime/time_sleep.c` against the real
+runtime, both normally and with a wrapped `clock_nanosleep`. The wrapped proof
+checks the monotonic clock, relative flags, exact normalization including the
+largest signed duration, no syscall for zero/negative inputs, direct positive
+error returns rather than unrelated `errno`, immediate interruption without
+retry and clearing a previous error on success. Native runs include ASan/UBSan,
+leak checks and Valgrind; strict runs require them and actual AArch64 GNU/QEMU
+execution. The real wait checks only its monotonic lower bound.
 
 ## Replacement field reborrows
 

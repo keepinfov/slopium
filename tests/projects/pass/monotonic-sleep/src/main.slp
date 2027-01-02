@@ -1,0 +1,41 @@
+(take std:time sleep monotonic Error)
+(take core:result Result)
+(take core:panic assert)
+(take std:io println)
+
+(fn invalid ((duration i64)) -> bool
+  (match (sleep duration)
+    ((Result:Ok _) false)
+    ((Result:Err (Error :code code)) (= code 22|)
+
+(fn zero () -> bool
+  (match (sleep 0)
+    ((Result:Ok _) true)
+    (_ false)))
+
+(fn elapsed () -> bool
+  (let start
+    (match (monotonic)
+      ((Result:Ok value) value)
+      (_ (return false))))
+  (match (sleep 1000000)
+    ((Result:Err _) false)
+    ((Result:Ok _)
+      (match (monotonic)
+        ((Result:Ok value) (>= (- value start) 1000000))
+        (_ false|)
+
+(fn main () -> i64
+  (assert (and (invalid -1) (invalid -9223372036854775808) (zero) (elapsed))
+          &"monotonic sleep contract")
+  (println &"monotonic sleep ok")
+  0)
+
+(test "negative durations preserve EINVAL"
+  (and (invalid -1) (invalid -9223372036854775808)))
+
+(test "zero succeeds after a failed sleep"
+  (and (invalid -1) (zero)))
+
+(test "successful sleep elapses a monotonic duration"
+  (elapsed))

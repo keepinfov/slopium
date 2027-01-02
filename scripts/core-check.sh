@@ -359,6 +359,11 @@ check_target() {
         return 1
     fi
 
+    if grep -Eq ' sl_rt_time_(monotonic|realtime|sleep)$' <<<"$core_symbols"; then
+        echo "core-check: $triple defines a hosted clock hook" >&2
+        return 1
+    fi
+
     # 1. The claim. `-r` resolves what the two objects owe each other, so what
     # is left is what the program owes the world. `-no-pie` because a
     # relocatable link and a position-independent executable are alternatives.

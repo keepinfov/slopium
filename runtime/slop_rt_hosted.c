@@ -336,6 +336,29 @@ int64_t sl_rt_time_realtime(void) {
     return sl_clock_nanos(CLOCK_REALTIME);
 }
 
+/* An interrupted backoff belongs to the supervisor, not a hidden retry loop. */
+int64_t sl_rt_time_sleep(int64_t nanoseconds) {
+    sl_last_error = 0;
+    if (nanoseconds < 0) {
+        sl_last_error = EINVAL;
+        return -1;
+    }
+    if (nanoseconds == 0) {
+        return 0;
+    }
+    struct timespec duration = {
+        .tv_sec = (time_t)(nanoseconds / 1000000000),
+        .tv_nsec = (long)(nanoseconds % 1000000000),
+    };
+    int code = clock_nanosleep(CLOCK_MONOTONIC, 0, &duration, NULL);
+    if (code != 0) {
+        /* clock_nanosleep returns its error directly and need not set errno. */
+        sl_last_error = code;
+        return -1;
+    }
+    return 0;
+}
+
 /* `/dev/urandom` is what a kernel without `getrandom` still offers, and what a
  * `getrandom` refused for any reason other than a signal falls back to. */
 static int sl_random_from_urandom(unsigned char *out, size_t want) {

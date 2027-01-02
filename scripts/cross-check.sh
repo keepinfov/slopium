@@ -184,6 +184,8 @@ fi
 cargo build --quiet --workspace --manifest-path "$workspace_dir/Cargo.toml"
 compiler="$workspace_dir/target/debug/slopic"
 
+[[ -f "$projects_dir/pass/monotonic-sleep/src/main.slp" ]] ||
+  fail "missing monotonic sleep fixture"
 [[ -f "$projects_dir/pass/net-resolver/src/main.slp" ]] ||
   fail "missing bounded resolver fixture"
 [[ -f "$projects_dir/pass/net-tcp/src/main.slp" ]] ||
