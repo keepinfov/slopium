@@ -15,7 +15,7 @@
 
 (take core:result Result Ok Err)
 
-(export Error monotonic realtime)
+(export Error monotonic realtime sleep)
 
 (struct Error ((code i64)))
 
@@ -37,3 +37,11 @@
   (let value (realtime-raw))
   (let code (last-error))
   (if (= code 0) (Result:Ok value) (Result:Err (Error :code code|)
+
+; A relative monotonic duration; interruption is returned, never restarted.
+(extern "sl_rt_time_sleep" (sleep-raw (nanoseconds i64)) -> i64)
+
+(fn sleep ((nanoseconds i64)) -> (Result unit Error)
+  (let status (sleep-raw nanoseconds))
+  (let code (last-error))
+  (if (= status 0) (Result:Ok (do)) (Result:Err (Error :code code|)

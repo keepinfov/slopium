@@ -1871,12 +1871,22 @@ is a no-op, so the same line is written either way.
 The arguments are a `&(List String)` and `argv[0]` is added by the runtime,
 so what a caller passes is the arguments and not the convention.
 
-`std:time` is `monotonic` and `realtime`, each `(Result i64 Error)` and each
+`std:time:monotonic` and `std:time:realtime` each return `(Result i64 Error)` in
 nanoseconds — the first since a point that does not move, so two readings can be
 subtracted and one alone means nothing; the second since 1970, so it is a
 timestamp and can move backwards when something corrects the clock. Nanoseconds
 in an `i64` rather than seconds in an `f64`, because an `f64` stops holding
 consecutive integers long before a wall-clock reading reaches it (`D-147`).
+
+`std:time:sleep` accepts a relative `i64` nanosecond duration and returns
+`(Result unit std:time:Error)` (`D-203`). Zero is a successful no-op; a negative
+duration returns `EINVAL`. Positive waits use the monotonic clock and cannot
+finish successfully before the requested duration, though scheduling can delay
+return. Native errors, including `EINTR`, are returned immediately without a
+retry or installed signal handler. A caller retrying within a finite operation
+must subtract a new monotonic reading from its original deadline, not restart
+the original duration. This is a relative backoff primitive, not a substitute
+for cancellation-aware `std:io:wait` deadlines.
 
 `std:random` is `bytes`, answering `(Result (List u8) Error)` with as many bytes
 as it was asked for, and `number`, answering `(Result u64 Error)`. There is no

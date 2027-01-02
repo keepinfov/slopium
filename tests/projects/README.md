@@ -35,6 +35,7 @@ scripts/project-tests.sh
 | `diamond-dependencies` | One dependency reached through two packages, resolved once under its own name; lockfile and `tree` |
 | `custom-std` | A path package supplying `[language-items]` in place of the bundled `std` |
 | `workspace` | A root package with a library member: inherited version and dependency, one lock, one `target/`, per-package tests |
+| `monotonic-sleep` | Checked relative monotonic sleep, negative inputs, zero after an error and elapsed-duration lower bounds |
 | `process-io` | stdin, `read-line`, `read-i64`, `parse-i64`, environment, argv |
 | `defer` | A `defer` on each of the four ways a scope ends, registration order against running order, a nested scope, and a C handle with no destructor |
 | `target-modules` | One module name that is a different file per target across three triples, built and run for both the host and the cross target, with a third file for a target this toolchain cannot build |
