@@ -29,6 +29,13 @@ class CodecChecks(unittest.TestCase):
                      + [dict(name=name, source=p["source"], checksum=p["checksum"])
                         for name, p in self.pins.items()]}
 
+    def test_summary_uses_reviewed_test_counts(self):
+        self.assertEqual(CHECK.summary(self.pins),
+                         "88 JSON + 113 HTTP + 19 consumer tests passed")
+        pins = copy.deepcopy(self.pins)
+        pins["httplop"]["tests"] = 114
+        self.assertEqual(CHECK.summary(pins), "88 JSON + 114 HTTP + 19 consumer tests passed")
+
     def test_exact_pins(self):
         CHECK.validate_lock(self.manifest, self.pins, self.lock)
 

@@ -166,8 +166,10 @@ to fix.
 
 `codecs/` pins JSON/HTTP source commits and archive digests, without adding the
 libraries to std. `scripts/codec-check.py` runs their real suites and the public
-consumer in a fresh store; see `codecs/README.md` for network, lock and cross
-execution rules. `scripts/codec-check-test.py` supplies fast offline identity/
+consumer in a fresh store (88 JSON, 113 HTTP, 19 consumer tests). The external
+reader regressions cover fragmented binary input, pipeline cursors, method
+context, limits and EOF/failure states; see `codecs/README.md` for network, lock
+and cross execution rules. `scripts/codec-check-test.py` supplies fast offline identity/
 ELF/test-count refusal controls, not evidence that the actual packages ran.
 
 Hosted `codec-matrix` runs the real external suites and consumer in all four
