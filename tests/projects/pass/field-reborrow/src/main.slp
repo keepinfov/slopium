@@ -1,0 +1,85 @@
+(take core:option Option)
+(take core:string equals)
+(take core:panic assert)
+(take std:io println)
+
+(struct Holder ((value (Option i64|)
+(enum Cell
+  (Full ((value (Option i64|)
+(enum Mode
+  First
+  Second)
+(struct Inner ((text String)))
+(struct State ((text String) (items (List i64)) (inner Inner) (number i64) (mode Mode)))
+
+; An invalid stale enum tag must not accidentally count as a truthy bool.
+(fn observed ((value &(Option i64))) -> i64
+  (match value
+    ((Option:None) -1)
+    ((Option:Some number) (clone number))
+    (_ -2)))
+
+(fn replace-option ((holder &mut Holder)) -> unit
+  (match holder
+    ((Holder :value value)
+      (set value (Option:Some 42))
+      (assert (= (observed value) 42) &"read the replacement owner")
+      (set value (Option:None))
+      (assert (= (observed value) -1) &"read the empty replacement")
+      (let mut index 0)
+      (while (< index 12)
+        (if (= (bit-and index 1) 0)
+          (set value (Option:Some (+ index 100)))
+          (set value (Option:Some (+ index 200))))
+        (assert (= (observed value) (+ index (if (= (bit-and index 1) 0) 100 200)))
+                &"read the branch and loop replacement")
+        (set index (+ index 1|)
+
+(fn replace-enum ((cell &mut Cell)) -> unit
+  (match cell
+    ((Cell:Full value)
+      (set value (Option:Some 99))
+      (assert (= (observed value) 99) &"read an enum payload replacement")
+      (set value (Option:None))
+      (assert (= (observed value) -1) &"read an empty enum payload"|)
+
+(fn inner-text ((inner &Inner)) -> String
+  (match inner
+    ((Inner :text text) (clone text|)
+
+(fn replace-aggregates ((state &mut State)) -> unit
+  (match state
+    ((State :text text :items items :inner inner :number number :mode mode)
+      (set text "replacement")
+      (assert (equals text &"replacement") &"share the current String")
+      (assert (equals &(clone text) &"replacement") &"clone the current String")
+      (set items (list 7 8))
+      (push items 9)
+      (assert (and (= (len items) 3) (= (get items 2) 9))
+              &"mutably reborrow the current List")
+      (set inner (Inner :text "nested"))
+      (assert (equals &(inner-text inner) &"nested") &"share the replacement struct")
+      (match inner
+        ((Inner :text nested)
+          (set nested "new nested")
+          (assert (equals nested &"new nested") &"read a nested field replacement")))
+      (set number 42)
+      (assert (= (clone number) 42) &"a scalar still borrows its field address")
+      (set mode (Mode:Second))
+      (assert (= (clone mode) (Mode:Second))
+              &"a fieldless enum still borrows its slot"|)
+
+(fn main () -> i64
+  (let mut holder (Holder :value (Option:None)))
+  (replace-option &mut holder)
+  (let mut cell (Cell:Full (Option:Some 1)))
+  (replace-enum &mut cell)
+  (let mut state
+    (State :text "old"
+           :items (list 1)
+           :inner (Inner :text "old nested")
+           :number 1
+           :mode (Mode:First)))
+  (replace-aggregates &mut state)
+  (println &"field reborrow ok")
+  0)

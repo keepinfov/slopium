@@ -17,6 +17,7 @@ scripts/project-tests.sh
 | --- | --- |
 | `basics` | Scalars, arithmetic, comparisons, recursion, inference, mutation, `if`, `do`, calls with stack arguments, printing, a manifest naming the current `edition` |
 | `ownership-borrows` | Moves, shared/mutable borrows, last-use shortening, strings, structural clone |
+| `field-reborrow` | Current-owner reads after replacing struct/enum fields; nested and repeated shared/mutable reborrows |
 | `aggregates-patterns` | Structs, field access, enums, bool/int/enum match, owned and nested patterns |
 | `collections` | Copy/owned lists, all list operations, `Option`, arrays, slices, clone/drop |
 | `loops` | `while`, `loop`, `break`, `continue` |

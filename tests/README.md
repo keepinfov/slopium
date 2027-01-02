@@ -166,8 +166,10 @@ to fix.
 
 `codecs/` pins JSON/HTTP source commits and archive digests, without adding the
 libraries to std. `scripts/codec-check.py` runs their real suites and the public
-consumer in a fresh store; see `codecs/README.md` for network, lock and cross
-execution rules. `scripts/codec-check-test.py` supplies fast offline identity/
+consumer in a fresh store (88 JSON, 113 HTTP, 19 consumer tests). The external
+reader regressions cover fragmented binary input, pipeline cursors, method
+context, limits and EOF/failure states; see `codecs/README.md` for network, lock
+and cross execution rules. `scripts/codec-check-test.py` supplies fast offline identity/
 ELF/test-count refusal controls, not evidence that the actual packages ran.
 
 Hosted `codec-matrix` runs the real external suites and consumer in all four
@@ -407,3 +409,16 @@ error returns rather than unrelated `errno`, immediate interruption without
 retry and clearing a previous error on success. Native runs include ASan/UBSan,
 leak checks and Valgrind; strict runs require them and actual AArch64 GNU/QEMU
 execution. The real wait checks only its monotonic lower bound.
+
+## Replacement field reborrows
+
+`field_reborrow.rs` checks that MIR reloads a pointer-shaped mutable pattern
+binding after its owner is replaced, before the next reference-valued use.
+The project fixture checks exact scalar observations rather than accepting a
+noncanonical truthy bool from a stale enum tag. It covers struct and enum
+fields, repeated replacement, branches/loops, String clone/shared reads, List
+mutation, nested aggregate reads and scalar/fieldless-enum slot addresses.
+Both native profiles run, both target profiles emit objects, and runtime/cross/
+object gates include the same fixture for memory tools and actual ARM execution.
+The old compiler must fail the new current-owner assertion; existing assertions
+and diagnostic expectations are not changed.

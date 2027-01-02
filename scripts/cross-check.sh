@@ -196,6 +196,8 @@ compiler="$workspace_dir/target/debug/slopic"
   fail "missing operand evaluation-order fixture"
 [[ -f "$projects_dir/pass/call-argument-loans/src/main.slp" ]] ||
   fail "missing receiving-call loans fixture"
+[[ -f "$projects_dir/pass/field-reborrow/src/main.slp" ]] ||
+  fail "missing replacement field reborrow fixture"
 [[ -f "$projects_dir/pass/conditional-temporaries/src/main.slp" ]] ||
   fail "missing conditional borrowed temporary fixture"
 [[ -f "$projects_dir/pass/concrete-generic-fields/src/main.slp" ]] ||
@@ -285,6 +287,8 @@ for profile in dev release; do
         fail "operand evaluation-order fixture must compile in $profile"
       [[ "$name" != call-argument-loans ]] ||
         fail "receiving-call loans fixture must compile in $profile"
+      [[ "$name" != field-reborrow ]] ||
+        fail "replacement field reborrow must compile in $profile"
       [[ "$name" != conditional-temporaries ]] ||
         fail "conditional borrowed temporaries must compile in $profile"
       [[ "$name" != numeric-updates ]] ||

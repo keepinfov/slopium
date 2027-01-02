@@ -38,6 +38,7 @@ programs=(
   "tests/projects/pass/value-order/src/main.slp"
   "tests/projects/pass/conditional-temporaries/src/main.slp"
   "tests/projects/pass/call-argument-loans/src/main.slp"
+  "tests/projects/pass/field-reborrow/src/main.slp"
   "tests/projects/pass/aggregates-patterns/src/main.slp"
   "tests/projects/pass/generic-try/src/main.slp"
   "tests/projects/pass/static-traits/src/main.slp"
@@ -195,6 +196,7 @@ check_target() {
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
+       "$source" != tests/projects/pass/field-reborrow/src/main.slp &&
        "$source" != tests/projects/pass/net-tcp/src/main.slp &&
        "$source" != tests/projects/pass/monotonic-sleep/src/main.slp &&
        "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
@@ -291,6 +293,7 @@ for source in "${programs[@]}"; do
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
+       "$source" != tests/projects/pass/field-reborrow/src/main.slp &&
        "$source" != tests/projects/pass/net-tcp/src/main.slp &&
        "$source" != tests/projects/pass/monotonic-sleep/src/main.slp &&
        "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
@@ -340,6 +343,7 @@ for source in "${programs[@]}"; do
        "$source" != tests/projects/pass/literal-format/src/main.slp &&
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
+       "$source" != tests/projects/pass/field-reborrow/src/main.slp &&
        "$source" != tests/projects/pass/net-tcp/src/main.slp &&
        "$source" != tests/projects/pass/monotonic-sleep/src/main.slp &&
        "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
