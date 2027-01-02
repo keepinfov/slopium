@@ -1,0 +1,149 @@
+(take core:option Option)
+(take core:result Result)
+(take core:string equals to-i64)
+(take core:bytes (new :as buffer))
+(take core:io (Error :as IoError) ErrorKind Operation)
+(take std:process arg)
+(take std:time monotonic)
+(take std:io OwnedFd Pipe ReadOutcome pipe close read)
+(take std:net DialError ResolveError ResolveKind)
+(take httplop:client send limits-default Limits Error)
+(take httplop:lib Request Response Method TargetForm Body FieldList Field request-new
+  request-line-new target-new version-new fields-new response-body body-text)
+(take jsonlop:lib parse-with-limits limits-new required-string)
+
+(fn no-cancel () -> (Option OwnedFd)
+  (Option:None))
+
+(fn request ((method Method) (fields FieldList) (body Body)) -> Request
+  (request-new
+    (request-line-new method (target-new (TargetForm:Origin) "/") (version-new 1 1))
+    fields
+    body))
+
+(fn get-request () -> Request
+  (request (Method:Get) (fields-new) (Body:None)))
+
+(fn rejected ((value (Result Response Error))) -> i64
+  (match value
+    ((Result:Err (Error:InvalidInput _)) 1)
+    ((Result:Err (Error:Limit _)) 2)
+    ((Result:Err (Error:Framing _)) 3)
+    ((Result:Err (Error:Unsupported _)) 4)
+    (_ 0)))
+
+(test "external client rejects negative absolute deadlines"
+  (= (rejected (send &"127.0.0.1" 80 &(get-request) &(limits-default) &(no-cancel) -1))
+     1))
+
+(test "external client validates endpoint before dialing"
+  (= (rejected (send &"127.0.0.1" 0 &(get-request) &(limits-default) &(no-cancel) 0))
+     1))
+
+(test "external client refuses malformed authority before DNS"
+  (= (rejected (send &"bad/name" 80 &(get-request) &(limits-default) &(no-cancel) 0))
+     1))
+
+(test "external zero wire budget is a real limit"
+  (let limits
+    (Limits :request (httplop:lib:limits-default)
+            :response (httplop:lib:limits-default)
+            :max-wire-bytes 0
+            :max-informational 8))
+  (= (rejected (send &"127.0.0.1" 80 &(get-request) &limits &(no-cancel) 0)) 2))
+
+(test "external client preserves original framing conflicts"
+  (let value
+    (request (Method:Post)
+      (FieldList
+        :fields (list (Field :name "Content-Length" :value "1")
+                  (Field :name "Transfer-Encoding" :value "chunked")))
+      (Body:Bytes "a")))
+  (= (rejected (send &"127.0.0.1" 80 &value &(limits-default) &(no-cancel) 0)) 3))
+
+(test "external client does not silently implement tunnels"
+  (let value (request (Method:Connect) (fields-new) (Body:None)))
+  (= (rejected (send &"127.0.0.1" 80 &value &(limits-default) &(no-cancel) 0)) 4))
+
+(fn argument ((index i64)) -> String
+  (match (arg index)
+    ((Option:Some value) value)
+    ((Option:None) "")))
+
+(fn number ((index i64)) -> i64
+  (match (to-i64 &(argument index))
+    ((Option:Some value) value)
+    ((Option:None) -1)))
+
+(fn cancelled ((value (Result Response Error))) -> bool
+  (match value
+    ((Result:Err
+       (Error:Dial
+         (DialError:Resolve
+           (ResolveError :kind (ResolveKind:Cancelled)
+                         :resolver-code _
+                         :system-code _))))
+      true)
+    (_ false)))
+
+(fn main () -> i32
+  (let mode (argument 1))
+  (let now
+    (match (monotonic)
+      ((Result:Ok value) value)
+      ((Result:Err _) (return 1))))
+  (let deadline (+ now (number 2)))
+  (let port (number 0))
+  (when (equals &mode &"cancel")
+    (return
+      (match (pipe)
+        ((Result:Err _) 2)
+        ((Result:Ok (Pipe :reader reader :writer writer))
+          (match (close writer)
+            ((Result:Ok _) (do))
+            ((Result:Err _) (return 3)))
+          (let token (Option:Some reader))
+          (when (not
+                  (cancelled
+                    (send &"127.0.0.1"
+                          port
+                          &(get-request)
+                          &(limits-default)
+                          &token
+                          deadline)))
+            (return 4))
+          (let mut bytes
+            (match (buffer 1)
+              ((Result:Ok value) value)
+              ((Result:Err _) (return 5))))
+          (match &token
+            ((Option:Some descriptor)
+              (match (read descriptor &mut bytes 1)
+                ((Result:Ok (ReadOutcome:Eof)) 0)
+                (_ 6)))
+            (_ 7))))))
+  (let value
+    (if (equals &mode &"binary")
+      (request (Method:Post) (fields-new) (Body:Bytes "a\0\xff"))
+      (get-request)))
+  (match (send &"127.0.0.1" port &value &(limits-default) &(no-cancel) deadline)
+    ((Result:Err
+       (Error:Io
+         (IoError :operation (Operation:Read)
+                  :kind (ErrorKind:TimedOut)
+                  :raw-code raw
+                  :completed completed)))
+      (if (and (equals &mode &"timeout") (= raw 0) (= completed 0)) 0 8))
+    ((Result:Err _) 9)
+    ((Result:Ok response)
+      (let text (body-text &(response-body &response)))
+      (if (equals &mode &"json")
+        (match (parse-with-limits &text &(limits-new 100 2))
+          ((Result:Err _) 10)
+          ((Result:Ok value)
+            (match (required-string &value &"ok")
+              ((Result:Ok value) (if (equals &value &"ready") 0 11))
+              (_ 12))))
+        (if (or (equals &mode &"binary") (equals &mode &"chunked"))
+          (if (equals &text &"a\0\xff") 0 13)
+          14|)

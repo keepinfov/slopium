@@ -1,7 +1,8 @@
 {
   "httplop": {
-    "checksum": "29ebff3544e5826a295aca3557664b786692608b857242c25cf506a71e32504b",
-    "source": "git+https://github.com/keepinfov/httplop.git?rev=dcc20f58cbb2b0f87f76a2dab08f4a1a870a1389#dcc20f58cbb2b0f87f76a2dab08f4a1a870a1389",
+    "checksum": "bf4fdc0a3b9dbc142db0d181107f2d115c579933943ebf96cfd141aa5b5875ec",
+    "client-tests": 169,
+    "source": "git+https://github.com/keepinfov/httplop.git?rev=15529b7f5ec2d05756f44243b747a038b19a1a68#15529b7f5ec2d05756f44243b747a038b19a1a68",
     "tests": 113
   },
   "jsonlop": {
