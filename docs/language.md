@@ -1807,7 +1807,28 @@ plus concrete `print-i64`, `println-i64`, `print-u64`, `println-u64`,
 `(Option String)` without LF/CRLF and `read-i64` returning `(Option i64)`.
 Generic output first renders an owned string and then uses the existing
 length-aware byte-output ABI, including when its input is already a string.
-Current output-error behavior is unchanged.
+Existing stdout output-error behavior is unchanged. `eprint` and `eprintln`
+render borrowed `Display` values to stderr with the same `unit` return type.
+`flush()` and `eflush()` return `(Result unit core:io:Error)` for stdout/stderr,
+using `Operation:Flush` and the captured native cause. They can block; an
+interruption is returned, not silently retried. `completed = 0` does not mean a
+failed stdio flush transmitted nothing, so do not replay buffered output.
+
+`std:io:log:out` and `err` take `&String` and return `(Result unit Error)`. Each
+accepts at most 4095 bytes with no CR/LF, adds LF and performs one immediate
+write. Empty input emits one LF; NUL and high bytes remain intact. Oversize and
+embedded CR/LF are local `ResourceLimit`/`InvalidInput` errors with raw code zero
+and no output. Native errors preserve the cause; short writes report the count
+in `completed` (`WriteZero` for zero, `Other` for positive progress), never retry.
+Successful records cannot interleave with other pipe/FIFO writers on supported
+Linux targets. No such promise is made for sockets, files or multiple calls.
+These functions borrow stdout/stderr, never close them, and do not flush earlier
+stdio: call `flush`/`eflush` before mixing modes, or use records consistently.
+Blocking descriptors can block; this is not a deadline-aware logging service.
+`std:process:spawn` and `capture` flush stdout then stderr before creating a pipe
+or forking, and return a process error without starting a child if either fails.
+The internal raw resolver child never runs application stdio and does not flush,
+so the single DNS/connect deadline remains unchanged (`D-205`).
 
 The older boolean helpers keep their digit spelling: `(println-bool true)`
 writes `1`, while `(println &true)` writes `true`. Numeric helpers still take

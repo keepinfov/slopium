@@ -14,7 +14,8 @@
   Connect
   Local
   Peer
-  Shutdown)
+  Shutdown
+  Flush)
 (enum ErrorKind
   WouldBlock
   Interrupted

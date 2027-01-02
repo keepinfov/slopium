@@ -725,6 +725,7 @@ for fixture in monotonic-sleep generic-try unit-value-slots field-reborrow linea
   done
 done
 
+"$workspace_dir/scripts/stdio-check.sh"
 "$workspace_dir/scripts/time-check.sh"
 "$workspace_dir/scripts/net-resolver-check.sh"
 "$workspace_dir/scripts/net-tcp-check.sh"

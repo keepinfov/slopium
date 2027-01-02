@@ -439,3 +439,21 @@ tool is an explicit skip, and `SLOPIUM_STRICT=1` refuses that skip.
 unknown/cyclic definitions, default inheritance, target-alias entry protection
 and lock-format migration. Core
 `feature_imports` tests retain `SL0450` spans and check namespace/subtree hints.
+
+## Checked standard streams and pipe records
+
+`scripts/runtime-check.sh` runs `stdio-check.sh` for both profiles and both GNU
+targets, including actual AArch64/QEMU when available (mandatory in strict mode).
+The C oracle injects flush failure, interruption, zero/short writes and checks
+exactly one record syscall, byte identity and no fork/pipe after flush failure.
+Real non-TTY pipes prove explicit visibility, binary stderr, preserved pending
+SIGPIPE and 128 full-size records from four simultaneous processes without
+interleaving. The public Slopium oracle checks typed operation/kind/raw cause and
+partial progress even when allocation clobbers the status slot. A separate
+fixture keeps binary stdout expectations, rejects newline injection/overflow and
+is also run by project/cross/object gates. Native ASan/UBSan and Valgrind all-FD
+checks retain the existing explicit stdio baseline; raw test children close only
+their known inherited standard streams, never sweep arbitrary descriptors.
+The native oracle also rejects two deliberately broken runtime copies in both
+profiles: skipping pre-spawn flush and omitting the record's final LF. Each must
+fail the precise flush-order or exact-write assertion, not merely exit nonzero.

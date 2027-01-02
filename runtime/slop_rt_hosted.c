@@ -97,6 +97,17 @@ void sl_rt_print_bytes(const char *bytes, int64_t len) {
     fwrite(bytes, 1, (size_t)len, stdout);
 }
 
+void sl_rt_eprintln_bytes(const char *bytes, int64_t len) {
+    fwrite(bytes, 1, (size_t)len, stderr);
+    fputc('\n', stderr);
+}
+
+void sl_rt_eprint_bytes(const char *bytes, int64_t len) {
+    fwrite(bytes, 1, (size_t)len, stderr);
+}
+
+int64_t sl_rt_stdio_flush(int64_t descriptor);
+
 SlString *sl_rt_read_line(void) {
     sl_last_error = 0;
     uint64_t length = 0;
@@ -475,6 +486,15 @@ int64_t sl_rt_process_spawn(const char *program, int64_t program_len,
     }
     argv[at] = NULL;
 
+    /* A child must not overtake buffered startup output. The resolver's raw
+     * fork is deliberately separate: its _exit child never uses stdio. */
+    if (sl_rt_stdio_flush(1) < 0 || sl_rt_stdio_flush(2) < 0) {
+        free(name);
+        free(blob);
+        free(argv);
+        return 0;
+    }
+
     int channel[2] = {-1, -1};
     if (capture != 0 && pipe(channel) != 0) {
         sl_last_error = errno;
@@ -685,28 +705,31 @@ int64_t sl_rt_io_read(int64_t descriptor, uint64_t *words, int64_t count,
     return (int64_t)got;
 }
 
-int64_t sl_rt_io_write(int64_t descriptor, const char *bytes, int64_t length,
-                       int64_t offset, int64_t count) {
-    sl_last_error = 0;
-    if (descriptor < 0 || descriptor > INT_MAX) return sl_io_failure(EBADF);
-    if (length < 0 || offset < 0 || count < 0 || offset > length ||
-        count > length - offset || (length && !bytes)) return sl_io_failure(EINVAL);
-    if (count == 0) return 0;
-    sigset_t blocked, previous, pending;
+/* Scoped SIGPIPE handling is shared by descriptor writes and stdio flushes:
+ * neither operation may change the process-wide disposition or consume a
+ * signal that was pending before it began (`D-196`, `D-205`). */
+static int sl_pipe_guard_begin(sigset_t *previous, int *was_pending) {
+    sigset_t blocked, pending;
     if (sigemptyset(&blocked) != 0 || sigaddset(&blocked, SIGPIPE) != 0)
-        return sl_io_failure(errno);
-    if (sigprocmask(SIG_BLOCK, &blocked, &previous) != 0)
-        return sl_io_failure(errno);
+        return (int)sl_io_failure(errno);
+    if (sigprocmask(SIG_BLOCK, &blocked, previous) != 0)
+        return (int)sl_io_failure(errno);
     if (sigpending(&pending) != 0) {
         int saved = errno;
-        if (sigprocmask(SIG_SETMASK, &previous, NULL) != 0)
+        if (sigprocmask(SIG_SETMASK, previous, NULL) != 0)
             RT_FAIL("cannot restore the signal mask after pipe write");
-        return sl_io_failure(saved);
+        return (int)sl_io_failure(saved);
     }
-    int was_pending = sigismember(&pending, SIGPIPE);
-    ssize_t wrote = write((int)descriptor, bytes + offset, (size_t)count);
-    int saved = errno;
-    if (wrote < 0 && saved == EPIPE && !was_pending) {
+    *was_pending = sigismember(&pending, SIGPIPE);
+    return 0;
+}
+
+static void sl_pipe_guard_end(const sigset_t *previous, int was_pending,
+                               int error) {
+    if (error == EPIPE && !was_pending) {
+        sigset_t blocked;
+        if (sigemptyset(&blocked) != 0 || sigaddset(&blocked, SIGPIPE) != 0)
+            RT_FAIL("cannot prepare to drain the pipe write signal");
         struct timespec zero = {0, 0};
         int received;
         do { received = sigtimedwait(&blocked, NULL, &zero); }
@@ -716,11 +739,53 @@ int64_t sl_rt_io_write(int64_t descriptor, const char *bytes, int64_t length,
         if (received != SIGPIPE && !(received < 0 && errno == EAGAIN))
             RT_FAIL("cannot drain the pipe write signal");
     }
-    if (sigprocmask(SIG_SETMASK, &previous, NULL) != 0)
+    if (sigprocmask(SIG_SETMASK, previous, NULL) != 0)
         RT_FAIL("cannot restore the signal mask after pipe write");
+}
+
+int64_t sl_rt_io_write(int64_t descriptor, const char *bytes, int64_t length,
+                       int64_t offset, int64_t count) {
+    sl_last_error = 0;
+    if (descriptor < 0 || descriptor > INT_MAX) return sl_io_failure(EBADF);
+    if (length < 0 || offset < 0 || count < 0 || offset > length ||
+        count > length - offset || (length && !bytes)) return sl_io_failure(EINVAL);
+    if (count == 0) return 0;
+    sigset_t previous;
+    int was_pending;
+    if (sl_pipe_guard_begin(&previous, &was_pending) < 0) return -1;
+    ssize_t wrote = write((int)descriptor, bytes + offset, (size_t)count);
+    int saved = errno;
+    sl_pipe_guard_end(&previous, was_pending, wrote < 0 ? saved : 0);
     errno = saved;
     if (wrote < 0) return sl_io_failure(saved);
     return (int64_t)wrote;
+}
+
+int64_t sl_rt_stdio_flush(int64_t descriptor) {
+    sl_last_error = 0;
+    if (descriptor != 1 && descriptor != 2) return sl_io_failure(EINVAL);
+    sigset_t previous;
+    int was_pending;
+    if (sl_pipe_guard_begin(&previous, &was_pending) < 0) return -1;
+    errno = 0;
+    int result = fflush(descriptor == 1 ? stdout : stderr);
+    int saved = result == 0 ? 0 : (errno ? errno : EIO);
+    sl_pipe_guard_end(&previous, was_pending, saved);
+    if (result != 0) return sl_io_failure(saved);
+    return 0;
+}
+
+int64_t sl_rt_log_bytes(int64_t descriptor, const char *bytes, int64_t length) {
+    sl_last_error = 0;
+    if ((descriptor != 1 && descriptor != 2) || length < 0 || (length && !bytes))
+        return sl_io_failure(EINVAL);
+    if (length > 4095) return sl_io_failure(EOVERFLOW);
+    if (length && (memchr(bytes, '\r', (size_t)length) ||
+                   memchr(bytes, '\n', (size_t)length))) return sl_io_failure(EINVAL);
+    char record[4096];
+    if (length) memcpy(record, bytes, (size_t)length);
+    record[length] = '\n';
+    return sl_rt_io_write(descriptor, record, length + 1, 0, length + 1);
 }
 
 /* Private fixed classification codes, not Slopium enum ordinals. Pure so the

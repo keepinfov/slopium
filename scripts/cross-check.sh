@@ -184,6 +184,8 @@ fi
 cargo build --quiet --workspace --manifest-path "$workspace_dir/Cargo.toml"
 compiler="$workspace_dir/target/debug/slopic"
 
+[[ -f "$projects_dir/pass/stdio/src/main.slp" ]] ||
+  fail "missing checked stdio fixture"
 [[ -f "$projects_dir/pass/monotonic-sleep/src/main.slp" ]] ||
   fail "missing monotonic sleep fixture"
 [[ -f "$projects_dir/pass/net-resolver/src/main.slp" ]] ||
@@ -261,6 +263,8 @@ for profile in dev release; do
         fail "generic try must compile in $profile"
       [[ "$name" != literal-format ]] ||
         fail "literal format must compile in $profile"
+      [[ "$name" != stdio ]] ||
+        fail "checked stdio must compile in $profile"
       [[ "$name" != descriptor-io ]] ||
         fail "descriptor I/O must compile in $profile"
       [[ "$name" != descriptor-wait ]] ||

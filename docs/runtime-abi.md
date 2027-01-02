@@ -527,6 +527,10 @@ automatic descriptor owner by calling these new primitives.
 ```c
 void sl_rt_println_bytes(const char *bytes, int64_t len);
 void sl_rt_print_bytes(const char *bytes, int64_t len);
+void sl_rt_eprintln_bytes(const char *bytes, int64_t len);
+void sl_rt_eprint_bytes(const char *bytes, int64_t len);
+int64_t sl_rt_stdio_flush(int64_t descriptor);
+int64_t sl_rt_log_bytes(int64_t descriptor, const char *bytes, int64_t length);
 SlString *sl_rt_read_line(void);
 ```
 
@@ -534,6 +538,24 @@ The bytes are borrowed for the call and written whole, embedded NUL bytes
 included (`D-079`). `sl_rt_read_line` returns a string the caller owns; at end
 of input it returns an empty string and sets the slot to `-1`, because an
 empty line is a value and the slot is what tells them apart (`D-087`).
+
+Printing uses buffered libc streams, returns no error, and does not promise
+that the bytes have already reached the underlying descriptor. The `eprint`
+variants use stderr with the same borrowed length-aware payload contract.
+`sl_rt_stdio_flush` accepts only 1 (stdout) or 2 (stderr), returns 0 or -1 and
+captures the native error in the status slot; an invalid selector is `EINVAL`.
+It does not retry `EINTR` or report a reliable partial byte count. Both flushing
+and records use the scoped `SIGPIPE` mask/pending policy of `D-196`.
+
+`sl_rt_log_bytes` borrows fd1 or fd2 without closing either. Reject invalid
+selectors, negative lengths, missing nonempty payloads or CR/LF with `EINVAL`,
+and lengths above 4095 with `EOVERFLOW`, before copying or transmitting. Append
+one LF in a fixed stack buffer and issue exactly one descriptor write, returning
+its count or -1 plus the native cause. A zero-length payload still writes LF;
+NUL/high bytes are preserved. No allocation, stdio flush or write-all retry is
+implicit. Successful records are atomic on Linux pipes/FIFOs, whose `PIPE_BUF`
+is at least 4096 on both admitted targets, not on arbitrary sinks. A short count
+is exposed to the SDK and must not be blindly replayed (`D-205`).
 
 ### Process and environment
 
@@ -632,3 +654,10 @@ that descriptor is the caller's to close with `sl_rt_process_close`, while
 child something killed, or `-1` with the slot saying why the wait itself
 failed. `sl_rt_process_read` drains the descriptor to end of input and returns
 a string the caller owns.
+
+After validating arguments and preparing their storage, spawn flushes stdout and
+then stderr before opening a capture pipe or calling fork. Failure prevents the
+spawn, leaves `output` at -1 and preserves the flush cause. This can block on a
+blocking sink. It does not change the managed resolver's raw fork: that child
+uses no application stdio, exits with `_exit`, and never adds an unbounded flush
+to the shared connection deadline (`D-199`, `D-205`).
