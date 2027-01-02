@@ -165,7 +165,8 @@ messages are that kind, deliberately (`D-071`).
 - `SL1032`: a published package depends on something it may not — a directory,
   a repository, or a registry it names by a local nickname (`D-054`);
 - `SL1033`: a fetched package's manifest disagrees with the index entry that
-  selected it (`D-055`);
+  selected it (`D-055`), including feature definitions and inactive optional
+  edge sources, requests and optionality (`D-204`);
 - `SL1034`: a downloaded archive does not hash to what the index published;
 - `SL1035`: every version that would satisfy a requirement is yanked;
 - `SL1036`: an index file is malformed;
@@ -190,7 +191,9 @@ The manifest, the workspace, the graph, the lock, the build, and the fixer:
 - `SL1052`: `workspace = true` cannot be satisfied — there is no workspace, no
   entry to inherit, or a source is named alongside it;
 - `SL1053`: a manifest field is missing or has the wrong shape, including a
-  package with no `entry` where a module to start from is needed;
+  package with no `entry` where a module to start from is needed, or invalid
+  feature definitions/requests (unknown names, cycles, overlapping module owners
+  or entry-module gating);
 - `SL1054`: a `[source.*]` table in `.slopium/config.toml` is incomplete or
   points at nothing;
 - `SL1055`: a manifest names an edition this toolchain does not have; the

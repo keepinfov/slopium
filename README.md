@@ -331,6 +331,11 @@ slopic examples/match.slp --emit exe --test -o /tmp/match-tests
 
 `slopic` не читает `Slopium.toml`, не ищет проект и не управляет кэшем.
 
+Для внутренних вызовов manager передаёт `slopic` список исключённых модулей
+и `--disabled-feature MODULE=FEATURE` для подсказок к ошибкам импорта. Этот
+флаг сам ничего не включает: выбор features принадлежит manifest/resolver,
+а не компилятору. Протокол взаимодействия manager/compiler — 10.
+
 ## Использование `slopium`
 
 ### Новый проект
@@ -551,6 +556,61 @@ pass. `debug` управляет DWARF line tables; если поле не ук�
 В `release` функция, выбранная в ветках `if` и возвращённая вызывающему,
 сохраняет свой объект замыкания: её можно вызвать и освободить так же, как
 в `dev`.
+
+### Опциональные компоненты пакета
+
+Features включают целые поддеревья модулей и явно optional-зависимости, а не
+отдельные функции. Базовые модули доступны всегда; например, codec может
+оставить чистый разбор HTTP в базе, а клиент подключать отдельно:
+
+```toml
+# Manifest самого codec:
+[features]
+default = []
+
+[features.client]
+modules = ["client"]
+
+# В manifest потребителя, в таблице [dependencies]:
+# codec = { version = "^1", features = ["client"] }
+```
+
+`client` включает и `client:tests`, но не `client2`. Выключенные модули не
+парсятся, не компилируются и не предлагаются LSP. При импорте такого модуля
+`SL0450` подсказывает включающую feature. `default-features = false` в записи
+зависимости отказывается от defaults только этого ребра: запросы всех активных
+потребителей объединяются. `requires` в feature добавляет другие features,
+`dependencies` включает перечисленные зависимости с `optional = true`.
+Неактивные optional-зависимости не загружаются и не опрашивают registry.
+Входной модуль нельзя спрятать за feature, в том числе через его target-алиас.
+
+Workspace использует общий набор активных features и один lockfile; каждый
+member получает только достижимые ему пакеты. Архив и подпись всегда описывают
+пакет целиком. Формат lockfile — 3: он хранит effective features; формат 2
+читается для сохранения pins и обновляется обычной командой, но
+`--locked`/`--frozen` такую миграцию и устаревшую активацию отклоняют.
+
+Для корневого пакета `build`, `check`, `run`, `test` и `tree` принимают
+`--features client,wire` (можно повторять), `--all-features` и
+`--no-default-features`. `--all-features` нельзя сочетать с `--features`.
+В workspace флаги относятся только к выбранному `-p NAME` пакету или каждому
+member при `--workspace`; каждое указанное имя должно существовать у каждого
+выбранного member. Остальные members сохраняют свои defaults. Например:
+
+```sh
+slopium test -p codec --features client
+slopium check -p codec --no-default-features
+slopium test -p codec --all-features --no-default-features
+```
+
+Обычный вызов без флагов возвращается к defaults; CLI-выбор не «прилипает».
+Lockfile отдельно хранит корневые запросы и итоговую активацию; при повторном
+`--frozen` нужны те же флаги. LSP и `check --read-only` без явных feature-флагов
+используют записанные корневые запросы, чтобы диагностика при сохранении видела
+тот же граф, что последняя сборка. Проверка только читает этот выбор, не меняя
+lockfile и не скачивая зависимости. Команды работы с архивами и источниками
+(`package`, `publish`, `vendor`, `verify`, `update`, `add`, `remove`) сохраняют
+записанный выбор; `fmt`, `fix` и `clean` feature-флагов не принимают.
 
 ### `Slopium.lock`
 
@@ -784,6 +844,10 @@ trusted-keys = ["ed25519:1a2b…"]
 превращает каждую запись registry в fixed-output derivation с тем же checksum и
 собирает `--offline --locked`. Разрешение при этом не выполняется вовсе, поэтому
 Cargo и Nix собирают буквально один и тот же граф.
+Features зависимостей берутся из manifest без дополнительных настроек bridge.
+Если lock создан с корневыми CLI-флагами, их нужно повторить в существующем
+`buildPhase` override, сохранив `--offline --locked` и выбранный профиль;
+стандартный build phase выбирает defaults и откажется от чужого root intent.
 
 Подробности — в `docs/packaging.md` и `docs/security.md`.
 

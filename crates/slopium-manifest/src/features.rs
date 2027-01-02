@@ -28,15 +28,23 @@ pub struct Feature {
     pub unknown: BTreeMap<String, toml::Value>,
 }
 
+fn defaults_are_enabled(value: &bool) -> bool {
+    *value
+}
+
 fn defaults_enabled() -> bool {
     true
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct FeatureRequest {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub features: BTreeSet<String>,
-    #[serde(default = "defaults_enabled", rename = "default-features")]
+    #[serde(
+        default = "defaults_enabled",
+        rename = "default-features",
+        skip_serializing_if = "defaults_are_enabled"
+    )]
     pub default_features: bool,
 }
 
@@ -50,6 +58,10 @@ impl Default for FeatureRequest {
 }
 
 impl FeatureRequest {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
     /// A declining edge cannot undo another edge's default request.
     pub fn merge(&mut self, other: &Self) -> bool {
         let before = self.features.len();
@@ -91,6 +103,10 @@ impl Activation {
 }
 
 impl Features {
+    pub fn is_empty(&self) -> bool {
+        self.default.is_empty() && self.named.is_empty()
+    }
+
     /// Validate inactive definitions too: selection must not hide a bad graph.
     pub fn validate(
         &self,

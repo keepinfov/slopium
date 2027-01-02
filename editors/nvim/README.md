@@ -90,6 +90,16 @@ outside a manifest is checked as an editor module with bundled std, not as a
 new executable. The actual executable entry of a package is still validated.
 Resolution errors are reported as context errors rather than unknown imports.
 
+Package features use the same offline workspace activation as the manager.
+LSP analysis and saved `check --read-only` diagnostics reuse root feature requests
+recorded by the latest build/check/test/tree selection in `Slopium.lock`.
+Inactive module subtrees are excluded before their files are read or indexed;
+they do not appear in completions or navigation. Opening an excluded source does
+not fall back to standalone semantic diagnostics or reactivate that component.
+Changing root selection means
+running the manager with the intended feature flags and saving/reopening the
+source; the editor does not fetch dependencies or rewrite the lock.
+
 Virtual diagnostic text, signs and underlining are configured only for Slopium
 namespaces. `setup({ diagnostics = { virtual_text = false } })` opts out and
 updates existing Slopium clients too. Other languages and global preferences are

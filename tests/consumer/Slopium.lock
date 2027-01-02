@@ -1,10 +1,11 @@
 # Written by slopium. Do not edit by hand.
-version = 2
+version = 3
 
 [[package]]
 name = "consumer"
 version = "0.1.0"
 source = "path+."
+features = []
 dependencies = [
     "geometry",
     "std",
@@ -15,6 +16,7 @@ name = "core"
 version = "0.18.2"
 source = "toolchain"
 checksum = "7299650a15e4a54b65895bd5d575e2c33f04797d23011459c0b782c67a068bd3"
+features = []
 dependencies = []
 
 [[package]]
@@ -22,6 +24,7 @@ name = "geometry"
 version = "1.0.0"
 source = "registry+../registry"
 checksum = "d1eeede41bb394e313f1687c350abfaca5b086551f943ea1daef8fa4b6a68a3e"
+features = []
 dependencies = []
 
 [[package]]
@@ -29,6 +32,7 @@ name = "std"
 version = "0.18.2"
 source = "toolchain"
 checksum = "6939ad8b89cd3c48ac87527227b3bc2346188bb1369133c11eed863420057e58"
+features = []
 dependencies = [
     "core",
 ]

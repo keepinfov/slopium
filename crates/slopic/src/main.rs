@@ -31,6 +31,11 @@ struct Cli {
     #[arg(long = "exclude-module", value_name = "MODULE")]
     exclude_modules: Vec<String>,
 
+    /// Add an enabling-feature note for imports of a disabled module subtree.
+    /// Dependency module names are qualified by their namespace.
+    #[arg(long = "disabled-feature", value_name = "MODULE=FEATURE")]
+    disabled_features: Vec<String>,
+
     /// The same, for a module of a dependency.
     ///
     /// Named by alias rather than qualified into one string, because a module
@@ -236,6 +241,26 @@ fn main() {
             .or_default()
             .push(module.to_owned());
     }
+    let mut disabled_features = BTreeMap::new();
+    for value in &cli.disabled_features {
+        let Some((module, feature)) = value.split_once('=') else {
+            eprintln!("slopic: invalid disabled feature `{value}`; expected MODULE=FEATURE");
+            std::process::exit(2);
+        };
+        if module.is_empty() || feature.is_empty() || feature.contains('=') {
+            eprintln!(
+                "slopic: invalid disabled feature `{value}`; module and feature are required"
+            );
+            std::process::exit(2);
+        }
+        if disabled_features
+            .insert(module.to_owned(), feature.to_owned())
+            .is_some()
+        {
+            eprintln!("slopic: duplicate disabled feature module `{module}`");
+            std::process::exit(2);
+        }
+    }
     let dependencies = match cli
         .dependencies
         .iter()
@@ -299,6 +324,7 @@ fn main() {
         optimize: cli.optimize,
         codegen_module: cli.codegen_module,
         language_items,
+        disabled_features,
         validate_entry_point: !cli.library,
         debug: cli.debug,
         panic_abort: cli.panic_abort,
@@ -378,6 +404,31 @@ fn render(diagnostic: &Diagnostic, source: &str, format: DiagnosticFormat) {
                 "{}",
                 serde_json::to_string(diagnostic).expect("diagnostic serializes")
             )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_completions_include_disabled_feature_context() {
+        for shell in [
+            Shell::Bash,
+            Shell::Fish,
+            Shell::Zsh,
+            Shell::Elvish,
+            Shell::PowerShell,
+        ] {
+            let mut bytes = Vec::new();
+            generate(shell, &mut Cli::command(), "slopic", &mut bytes);
+            let text = String::from_utf8(bytes).unwrap();
+            let prefix = if shell == Shell::Fish { "-l " } else { "--" };
+            assert!(
+                text.contains(&format!("{prefix}disabled-feature")),
+                "{shell:?}"
+            );
         }
     }
 }

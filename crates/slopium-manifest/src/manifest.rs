@@ -6,6 +6,7 @@
 //! must agree about belongs outside both (`D-025`).
 
 use crate::codes;
+use crate::features::{Activation, FeatureRequest, Features};
 use crate::source::{GitReference, SourceSpec, DEFAULT_REGISTRY};
 use crate::version::{Version, VersionReq};
 use serde::de::{self, MapAccess, Visitor};
@@ -44,6 +45,8 @@ pub struct Manifest {
     /// on hash iteration order.
     #[serde(default)]
     pub dependencies: BTreeMap<String, DependencySpec>,
+    #[serde(default)]
+    pub features: Features,
     #[serde(default, rename = "language-items")]
     pub language_items: LanguageItemSection,
     #[serde(default)]
@@ -74,6 +77,9 @@ impl Manifest {
         collect(&mut keys, "", &self.unknown);
         if let Some(package) = &self.package {
             collect(&mut keys, "package", &package.unknown);
+        }
+        for (name, feature) in &self.features.named {
+            collect(&mut keys, &format!("features.{name}"), &feature.unknown);
         }
         collect(&mut keys, "language-items", &self.language_items.unknown);
         collect(&mut keys, "build", &self.build.unknown);
@@ -299,6 +305,9 @@ pub struct DependencySpec {
     pub version: Option<VersionReq>,
     /// `workspace = true`: take this entry from `[workspace.dependencies]`.
     pub workspace: Option<bool>,
+    pub optional: bool,
+    pub features: std::collections::BTreeSet<String>,
+    pub default_features: Option<bool>,
     /// What this entry held that the toolchain does not know (`D-128`).
     pub unknown: BTreeMap<String, toml::Value>,
 }
@@ -319,6 +328,12 @@ struct DependencyTable {
     registry: Option<String>,
     version: Option<VersionReq>,
     workspace: Option<bool>,
+    #[serde(default)]
+    optional: bool,
+    #[serde(default)]
+    features: std::collections::BTreeSet<String>,
+    #[serde(rename = "default-features")]
+    default_features: Option<bool>,
 }
 
 impl<'de> Deserialize<'de> for DependencySpec {
@@ -352,6 +367,9 @@ impl<'de> Deserialize<'de> for DependencySpec {
                     registry: table.registry,
                     version: table.version,
                     workspace: table.workspace,
+                    optional: table.optional,
+                    features: table.features,
+                    default_features: table.default_features,
                     unknown: table.unknown,
                 })
             }
@@ -362,6 +380,13 @@ impl<'de> Deserialize<'de> for DependencySpec {
 }
 
 impl DependencySpec {
+    pub fn request(&self) -> FeatureRequest {
+        FeatureRequest {
+            features: self.features.clone(),
+            default_features: self.default_features.unwrap_or(true),
+        }
+    }
+
     /// What a refusal adds when the entry also carried keys nobody knows.
     ///
     /// An entry that names no source and sets `pth` is a typo rather than a
@@ -465,6 +490,20 @@ impl DependencySpec {
                             codes::WORKSPACE_INHERITANCE
                         )
                     })?;
+                if spec.optional {
+                    return Err(format!(
+                        "{}: `[workspace.dependencies.{name}]` cannot be optional; put `optional = true` on the member's dependency",
+                        codes::WORKSPACE_INHERITANCE
+                    ));
+                }
+                if self.default_features == Some(false) && spec.default_features != Some(false) {
+                    return Err(format!("{}: dependency `{name}` cannot disable workspace defaults; set `default-features = false` in `[workspace.dependencies.{name}]`", codes::WORKSPACE_INHERITANCE));
+                }
+                spec.features.extend(self.features.iter().cloned());
+                if self.default_features == Some(true) {
+                    spec.default_features = Some(true);
+                }
+                spec.optional = self.optional;
                 spec.path = spec.path.map(|path| inheritance.root.join(path));
                 Ok(spec)
             }
@@ -727,12 +766,32 @@ impl RawManifest {
             .clone();
         let mut dependencies = BTreeMap::new();
         for (name, spec) in &self.manifest.dependencies {
+            validate_package_name(name)?;
             dependencies.insert(
                 name.clone(),
                 spec.inherit(name, inheritance)
                     .map_err(|error| format!("`{}`: {error}", self.manifest_path.display()))?,
             );
         }
+        for (name, spec) in &dependencies {
+            spec.source(name)?;
+        }
+        let features = self.manifest.features.clone();
+        let entry_module =
+            feature_entry_module(package.entry.as_deref(), package.source.as_deref());
+        let optional = dependencies
+            .iter()
+            .filter(|(_, spec)| spec.optional)
+            .map(|(name, _)| name.clone())
+            .collect();
+        features
+            .validate(&optional, Some(&entry_module))
+            .map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    feature_location(&self.manifest_source, &self.manifest_path)
+                )
+            })?;
         let config = load_local_config(&self.root)?;
         let c_sources = validate_c_sources(&package.c_sources)
             .map_err(|error| format!("`{}`: {error}", self.manifest_path.display()))?;
@@ -743,6 +802,28 @@ impl RawManifest {
             let modules = validate_target_modules(triple, &section.modules)
                 .map_err(|error| format!("`{}`: {error}", self.manifest_path.display()))?;
             target_modules.insert(triple.clone(), modules);
+        }
+        let implicit_entry = package
+            .source
+            .as_deref()
+            .unwrap_or_else(|| Path::new("src"))
+            .join(LIBRARY_ENTRY);
+        let entry = package.entry.as_ref().unwrap_or(&implicit_entry);
+        for modules in target_modules.values() {
+            for (module, path) in modules {
+                // The compiler retains its entry even when other inputs exclude it.
+                // Reject gating its logical alias before editor/build selection diverges.
+                if path == entry {
+                    features
+                        .validate(&optional, Some(module))
+                        .map_err(|error| {
+                            format!(
+                                "{}: {error}",
+                                feature_location(&self.manifest_source, &self.manifest_path)
+                            )
+                        })?;
+                }
+            }
         }
         Ok(Project {
             root: self.root,
@@ -758,8 +839,51 @@ impl RawManifest {
             c_sources,
             linker_script,
             target_modules,
+            features,
             dependencies,
         })
+    }
+}
+
+fn feature_entry_module(entry: Option<&Path>, source: Option<&Path>) -> String {
+    let Some(entry) = entry else {
+        return "lib".into();
+    };
+    let root = source
+        .or_else(|| entry.parent())
+        .unwrap_or_else(|| Path::new("src"));
+    entry
+        .strip_prefix(root)
+        .unwrap_or(entry)
+        .with_extension("")
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn feature_location(source: &str, path: &Path) -> String {
+    #[derive(Deserialize)]
+    struct Shell {
+        #[serde(default)]
+        features: BTreeMap<String, toml::Spanned<toml::Value>>,
+    }
+    let start = toml::from_str::<Shell>(source).ok().and_then(|shell| {
+        shell
+            .features
+            .values()
+            .map(|value| value.span().start)
+            .min()
+    });
+    match start {
+        Some(start) => {
+            let line = source[..start].matches('\n').count() + 1;
+            let column = source[..start]
+                .rfind('\n')
+                .map_or(start + 1, |newline| start - newline);
+            format!("{}:{line}:{column}", path.display())
+        }
+        None => path.display().to_string(),
     }
 }
 
@@ -960,11 +1084,30 @@ pub struct Project {
     /// which of a package's own files it is made of. A library with a module
     /// per target is the case this exists for.
     pub target_modules: BTreeMap<String, BTreeMap<String, PathBuf>>,
+    pub features: Features,
     /// `[dependencies]` with workspace inheritance applied.
     pub dependencies: BTreeMap<String, DependencySpec>,
 }
 
 impl Project {
+    pub fn activation(&self, request: &FeatureRequest) -> Result<Activation, String> {
+        let optional = self
+            .dependencies
+            .iter()
+            .filter(|(_, spec)| spec.optional)
+            .map(|(name, _)| name.clone())
+            .collect();
+        let entry = feature_entry_module(self.entry.as_deref(), self.source.as_deref());
+        self.features
+            .activate(request, &optional, Some(&entry))
+            .map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    feature_location(&self.manifest_source, &self.manifest_path)
+                )
+            })
+    }
+
     /// Root of the path-derived module tree.
     pub fn source_root(&self) -> Result<PathBuf, String> {
         let relative = self
@@ -1471,7 +1614,7 @@ mod tests {
             licence = "MIT"
 
             [dependencies]
-            geometry = { path = "../geometry", features = ["fast"] }
+            geometry = { path = "../geometry", features = ["fast"], future = true }
 
             [language-items]
             future = "core:future:Future"
@@ -1491,7 +1634,7 @@ mod tests {
                 "package.licence".to_owned(),
                 "language-items.future".to_owned(),
                 "build.emit".to_owned(),
-                "dependencies.geometry.features".to_owned(),
+                "dependencies.geometry.future".to_owned(),
                 "profile.dev.lto".to_owned(),
             ]
         );
@@ -1516,7 +1659,7 @@ mod tests {
             licence = "MIT"
 
             [workspace.dependencies]
-            geometry = { path = "../geometry", optional = true }
+            geometry = { path = "../geometry", optional = true, future = true }
             "#,
         )
         .unwrap();
@@ -1525,7 +1668,7 @@ mod tests {
             vec![
                 "workspace.resolver".to_owned(),
                 "workspace.package.licence".to_owned(),
-                "workspace.dependencies.geometry.optional".to_owned(),
+                "workspace.dependencies.geometry.future".to_owned(),
             ]
         );
     }
@@ -1610,5 +1753,131 @@ linker = \"lld\"
         assert!(validate_package_name("").is_err());
         assert!(validate_package_name("has space").is_err());
         assert!(validate_package_name("colon:name").is_err());
+    }
+
+    #[test]
+    fn feature_fields_are_known_and_dependency_defaults_are_explicit() {
+        let parsed = manifest(r#"
+            [package]
+            name = "codec"
+            version = "1.0.0"
+            [dependencies]
+            transport = { path = "../transport", optional = true, features = ["wait"], default-features = false }
+            [features]
+            default = ["client"]
+            [features.client]
+            modules = ["client"]
+            dependencies = ["transport"]
+            typo = true
+        "#).unwrap();
+        assert_eq!(parsed.unknown_keys(), ["features.client.typo"]);
+        let spec = &parsed.dependencies["transport"];
+        assert!(spec.optional);
+        assert!(!spec.request().default_features);
+        assert!(spec.features.contains("wait"));
+    }
+
+    #[test]
+    fn inherited_feature_requests_add_without_disabling_workspace_defaults() {
+        let section: WorkspaceSection = toml::from_str(
+            r#"
+            [dependencies]
+            codec = { path = "codec", features = ["wire"] }
+        "#,
+        )
+        .unwrap();
+        let local: DependencySpec = toml::from_str(
+            r#"
+            workspace = true
+            optional = true
+            features = ["client"]
+        "#,
+        )
+        .unwrap();
+        let inherited = local
+            .inherit(
+                "codec",
+                Some(Inheritance {
+                    section: &section,
+                    root: Path::new("/workspace"),
+                }),
+            )
+            .unwrap();
+        assert!(inherited.optional && inherited.request().default_features);
+        assert_eq!(
+            inherited
+                .features
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["client", "wire"]
+        );
+        assert_eq!(inherited.path.unwrap(), Path::new("/workspace/codec"));
+    }
+
+    #[test]
+    fn invalid_feature_definitions_point_at_the_manifest_table() {
+        let error = project_from("[package]\nname = \"demo\"\nversion = \"1.0.0\"\n[features.bad]\nmodules = [\"lib\"]\n").unwrap_err();
+        assert!(error.contains("SL1053"), "{error}");
+        assert!(error.contains("Slopium.toml:4:"), "{error}");
+        assert!(error.contains("entry module"), "{error}");
+    }
+    #[test]
+    fn inheriting_does_not_restore_declined_workspace_defaults() {
+        let section: WorkspaceSection = toml::from_str(
+            "[dependencies]\ncodec = { path = \"codec\", default-features = false }\n",
+        )
+        .unwrap();
+        let inherited: DependencySpec =
+            toml::from_str("workspace = true\nfeatures = [\"client\"]\n").unwrap();
+        let result = inherited
+            .inherit(
+                "codec",
+                Some(Inheritance {
+                    section: &section,
+                    root: Path::new("/workspace"),
+                }),
+            )
+            .unwrap();
+        assert!(!result.request().default_features);
+        assert!(result.features.contains("client"));
+        let section: WorkspaceSection =
+            toml::from_str("[dependencies]\ncodec = { path = \"codec\" }\n").unwrap();
+        let declined: DependencySpec =
+            toml::from_str("workspace = true\ndefault-features = false\n").unwrap();
+        let error = declined
+            .inherit(
+                "codec",
+                Some(Inheritance {
+                    section: &section,
+                    root: Path::new("/workspace"),
+                }),
+            )
+            .unwrap_err();
+        assert!(
+            error.starts_with(codes::WORKSPACE_INHERITANCE) && error.contains("cannot disable"),
+            "{error}"
+        );
+    }
+    #[test]
+    fn feature_definitions_cannot_hide_a_logical_entry_alias() {
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            for (settings, path) in [
+                (
+                    "source = \"src\"\nentry = \"src/main.slp\"\n",
+                    "src/main.slp",
+                ),
+                ("source = \"libsrc\"\n", "libsrc/lib.slp"),
+                ("", "src/lib.slp"),
+            ] {
+                let manifest = format!(
+                    "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n{settings}[features.client]\nmodules = [\"arch\"]\n[target.\"{target}\".modules]\n\"arch:entry\" = \"{path}\"\n"
+                );
+                let error = project_from(&manifest).unwrap_err();
+                assert!(error.contains("SL1053"), "{error}");
+                assert!(error.contains("Slopium.toml:"), "{error}");
+                assert!(error.contains("entry module `arch:entry`"), "{error}");
+            }
+        }
     }
 }

@@ -22,6 +22,7 @@
 //! was never a network operation.
 
 use crate::codes;
+use crate::features::{FeatureRequest, Features};
 use crate::manifest::{validate_package_name, LocalConfig};
 use crate::sha256::{sha256, Digest};
 use crate::signature::{PublicKey, Signature, SIGNATURE_EXTENSION};
@@ -57,14 +58,17 @@ pub struct IndexDependency {
     pub name: String,
     pub requirement: VersionReq,
     pub source: IndexSource,
+    pub optional: bool,
+    pub request: FeatureRequest,
 }
 
 /// One published version: one line of one index file.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IndexEntry {
     pub name: String,
     pub version: Version,
     pub dependencies: Vec<IndexDependency>,
+    pub features: Features,
     /// What `packages/<name>/<name>-<version>.sl.tar` must hash to.
     pub checksum: Digest,
     /// A yanked version is not selected, but is still built when a lock
@@ -86,6 +90,8 @@ struct RawEntry {
     version: String,
     #[serde(default)]
     dependencies: Vec<RawDependency>,
+    #[serde(default, skip_serializing_if = "Features::is_empty")]
+    features: Features,
     checksum: String,
     #[serde(default)]
     yanked: bool,
@@ -99,6 +105,10 @@ struct RawDependency {
     requirement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    optional: bool,
+    #[serde(default, flatten, skip_serializing_if = "FeatureRequest::is_default")]
+    request: FeatureRequest,
 }
 
 impl IndexEntry {
@@ -113,12 +123,15 @@ impl IndexEntry {
                 .map(|dependency| RawDependency {
                     name: dependency.name.clone(),
                     requirement: dependency.requirement.to_string(),
+                    optional: dependency.optional,
+                    request: dependency.request.clone(),
                     source: match &dependency.source {
                         IndexSource::SameIndex => None,
                         IndexSource::Toolchain => Some("toolchain".to_owned()),
                     },
                 })
                 .collect(),
+            features: self.features.clone(),
             checksum: self.checksum.to_string(),
             yanked: self.yanked,
             signature: self.signature.map(|signature| signature.to_string()),
@@ -153,9 +166,28 @@ impl IndexEntry {
                     }
                 },
                 name: dependency.name,
+                optional: dependency.optional,
+                request: dependency.request,
             });
         }
+        let optional = dependencies
+            .iter()
+            .filter(|dependency| dependency.optional)
+            .map(|dependency| dependency.name.clone())
+            .collect();
+        raw.features.validate(&optional, None).map_err(malformed)?;
+        let mut names = std::collections::BTreeSet::new();
+        for dependency in &dependencies {
+            validate_package_name(&dependency.name).map_err(malformed)?;
+            if !names.insert(&dependency.name) {
+                return Err(malformed(format!(
+                    "duplicate dependency `{}`",
+                    dependency.name
+                )));
+            }
+        }
         Ok(Self {
+            features: raw.features,
             version: Version::parse(&raw.version).map_err(malformed)?,
             checksum: Digest::parse(&raw.checksum).map_err(malformed)?,
             signature: raw
@@ -733,13 +765,18 @@ mod tests {
                     name: "std".to_owned(),
                     requirement: VersionReq::parse("^0.4").unwrap(),
                     source: IndexSource::Toolchain,
+                    optional: false,
+                    request: FeatureRequest::default(),
                 },
                 IndexDependency {
                     name: "units".to_owned(),
                     requirement: VersionReq::parse("^2").unwrap(),
                     source: IndexSource::SameIndex,
+                    optional: false,
+                    request: FeatureRequest::default(),
                 },
             ],
+            features: Features::default(),
             checksum: crate::sha256::sha256(b"geometry"),
             yanked: false,
             signature: None,
@@ -836,5 +873,44 @@ mod tests {
         let error = Registries::default().named("default").unwrap_err();
         assert!(error.contains("SL1030"), "{error}");
         assert!(error.contains("ships no registry URL"), "{error}");
+    }
+
+    #[test]
+    fn activation_metadata_round_trips_without_changing_plain_index_bytes() {
+        let plain = entry();
+        let line = plain.render().unwrap();
+        assert!(
+            !line.contains("features") && !line.contains("optional"),
+            "{line}"
+        );
+        let mut selected = plain.clone();
+        selected.features =
+            toml::from_str("[client]\nmodules = [\"client\"]\ndependencies = [\"units\"]\n")
+                .unwrap();
+        selected.dependencies[1].optional = true;
+        selected.dependencies[1]
+            .request
+            .features
+            .insert("metric".into());
+        selected.dependencies[1].request.default_features = false;
+        assert_eq!(
+            IndexEntry::parse(&selected.render().unwrap(), "index").unwrap(),
+            selected
+        );
+        assert_eq!(IndexEntry::parse(&line, "index").unwrap(), plain);
+    }
+
+    #[test]
+    fn malformed_inactive_index_features_and_duplicate_edges_are_refused() {
+        let mut selected = entry();
+        selected.features = toml::from_str("[client]\nrequires = [\"absent\"]\n").unwrap();
+        let error = IndexEntry::parse(&selected.render().unwrap(), "index").unwrap_err();
+        assert!(error.starts_with(codes::INDEX_MALFORMED), "{error}");
+        let mut duplicated = entry();
+        duplicated
+            .dependencies
+            .push(duplicated.dependencies[0].clone());
+        let error = IndexEntry::parse(&duplicated.render().unwrap(), "index").unwrap_err();
+        assert!(error.contains("duplicate dependency"), "{error}");
     }
 }

@@ -12,10 +12,12 @@
 //! keystroke.
 
 use crate::codes;
+use crate::features::FeatureRequest;
 use crate::resolve::ResolvedPackage;
 use crate::sha256::Digest;
 use crate::source::SourceId;
 use crate::version::Version;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
@@ -23,8 +25,8 @@ use std::path::{Component, Path, PathBuf};
 pub const LOCK_FILE: &str = "Slopium.lock";
 
 /// The lockfile format version, bumped when the shape of the file changes.
-/// Version 2 added `checksum`.
-pub const LOCK_FORMAT: u32 = 2;
+/// Version 2 added `checksum`; version 3 records effective package features.
+pub const LOCK_FORMAT: u32 = 3;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LockedPackage {
@@ -32,6 +34,7 @@ pub struct LockedPackage {
     pub version: Version,
     pub source: String,
     pub dependencies: Vec<String>,
+    pub features: Vec<String>,
     /// Absent for a working tree, which has no bytes to pin.
     pub checksum: Option<Digest>,
 }
@@ -39,6 +42,8 @@ pub struct LockedPackage {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Lockfile {
     pub format: u32,
+    /// Root intent is distinct from features enabled by incoming edges.
+    pub root_features: BTreeMap<String, FeatureRequest>,
     /// Sorted by name; a name is unique in a resolved graph (`D-036`).
     pub packages: Vec<LockedPackage>,
 }
@@ -69,12 +74,14 @@ impl Lockfile {
                     names.dedup();
                     names
                 },
+                features: package.activation.features.iter().cloned().collect(),
                 checksum: package.checksum,
             })
             .collect::<Vec<_>>();
         packages.sort_by(|left, right| left.name.cmp(&right.name));
         Self {
             format: LOCK_FORMAT,
+            root_features: BTreeMap::new(),
             packages,
         }
     }
@@ -86,6 +93,20 @@ impl Lockfile {
             "# Written by slopium. Do not edit by hand.\nversion = {}",
             self.format
         );
+        for (name, request) in &self.root_features {
+            let features = request
+                .features
+                .iter()
+                .map(|name| quote(name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(
+                output,
+                "\n[root-features.{}]\nfeatures = [{features}]\ndefault-features = {}",
+                quote(name),
+                request.default_features
+            );
+        }
         for package in &self.packages {
             let _ = write!(
                 output,
@@ -96,6 +117,15 @@ impl Lockfile {
             );
             if let Some(checksum) = &package.checksum {
                 let _ = writeln!(output, "checksum = {}", quote(&checksum.to_string()));
+            }
+            if self.format >= 3 {
+                let features = package
+                    .features
+                    .iter()
+                    .map(|name| quote(name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(output, "features = [{features}]");
             }
             if package.dependencies.is_empty() {
                 let _ = writeln!(output, "dependencies = []");
@@ -129,13 +159,64 @@ impl Lockfile {
                     codes::LOCK_MALFORMED
                 )
             })?;
-        if format != i64::from(LOCK_FORMAT) {
+        if format != 2 && format != i64::from(LOCK_FORMAT) {
             return Err(format!(
                 "{}: `{LOCK_FILE}` is version {format} and this slopium writes version {LOCK_FORMAT}",
                 codes::LOCK_FORMAT
             ));
         }
 
+        let mut root_features = BTreeMap::new();
+        if let Some(value) = document.get("root-features") {
+            if format < 3 {
+                return Err(format!(
+                    "{}: `{LOCK_FILE}` version 2 cannot describe root features",
+                    codes::LOCK_MALFORMED
+                ));
+            }
+            let table = value.as_table().ok_or_else(|| {
+                format!(
+                    "{}: `{LOCK_FILE}` root-features must be a table",
+                    codes::LOCK_MALFORMED
+                )
+            })?;
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct RootRequest {
+                features: Vec<String>,
+                #[serde(rename = "default-features")]
+                default_features: bool,
+            }
+            for (name, value) in table {
+                crate::manifest::validate_package_name(name).map_err(|error| {
+                    format!("{}: `{LOCK_FILE}`: {error}", codes::LOCK_MALFORMED)
+                })?;
+                let request: RootRequest = value.clone().try_into().map_err(|error| {
+                    format!(
+                        "{}: `{LOCK_FILE}` root request `{name}`: {error}",
+                        codes::LOCK_MALFORMED
+                    )
+                })?;
+                for feature in &request.features {
+                    crate::manifest::validate_package_name(feature).map_err(|error| {
+                        format!("{}: `{LOCK_FILE}`: {error}", codes::LOCK_MALFORMED)
+                    })?;
+                }
+                if request.features.windows(2).any(|pair| pair[0] >= pair[1]) {
+                    return Err(format!(
+                        "{}: `{LOCK_FILE}` root features must be sorted and unique",
+                        codes::LOCK_MALFORMED
+                    ));
+                }
+                root_features.insert(
+                    name.clone(),
+                    FeatureRequest {
+                        features: request.features.into_iter().collect(),
+                        default_features: request.default_features,
+                    },
+                );
+            }
+        }
         let mut packages = Vec::new();
         for entry in document
             .get("package")
@@ -164,6 +245,45 @@ impl Lockfile {
                     codes::LOCK_MALFORMED
                 )
             })?;
+            let features = if format >= 3 {
+                let values = entry
+                    .get("features")
+                    .and_then(toml::Value::as_array)
+                    .ok_or_else(|| {
+                        format!(
+                            "{}: `{LOCK_FILE}`: package `{name}` has no `features` array",
+                            codes::LOCK_MALFORMED
+                        )
+                    })?;
+                let mut features = Vec::new();
+                for value in values {
+                    let feature = value.as_str().ok_or_else(|| {
+                        format!(
+                            "{}: `{LOCK_FILE}`: package `{name}` has a non-string feature",
+                            codes::LOCK_MALFORMED
+                        )
+                    })?;
+                    crate::manifest::validate_package_name(feature).map_err(|error| {
+                        format!("{}: `{LOCK_FILE}`: {error}", codes::LOCK_MALFORMED)
+                    })?;
+                    if features
+                        .last()
+                        .is_some_and(|last: &String| last.as_str() >= feature)
+                    {
+                        return Err(format!("{}: `{LOCK_FILE}`: package `{name}` features must be sorted and unique", codes::LOCK_MALFORMED));
+                    }
+                    features.push(feature.to_owned());
+                }
+                features
+            } else {
+                if entry.get("features").is_some() {
+                    return Err(format!(
+                        "{}: `{LOCK_FILE}` version 2 cannot describe features",
+                        codes::LOCK_MALFORMED
+                    ));
+                }
+                Vec::new()
+            };
             let dependencies = entry
                 .get("dependencies")
                 .and_then(toml::Value::as_array)
@@ -201,12 +321,14 @@ impl Lockfile {
                 version,
                 source,
                 dependencies,
+                features,
                 checksum,
             });
         }
         packages.sort_by(|left, right| left.name.cmp(&right.name));
         Ok(Self {
-            format: LOCK_FORMAT,
+            format: format as u32,
+            root_features,
             packages,
         })
     }
@@ -270,6 +392,7 @@ mod tests {
 
     fn package(name: &str, version: &str, source: &str, dependencies: &[&str]) -> LockedPackage {
         LockedPackage {
+            features: Vec::new(),
             name: name.to_owned(),
             version: Version::parse(version).unwrap(),
             source: source.to_owned(),
@@ -281,6 +404,7 @@ mod tests {
     fn sample() -> Lockfile {
         Lockfile {
             format: LOCK_FORMAT,
+            root_features: BTreeMap::new(),
             packages: vec![
                 package("application", "1.0.0", "path+.", &["mathlib", "std"]),
                 package("foundation", "1.2.0", "path+../foundation", &[]),
@@ -309,11 +433,12 @@ mod tests {
     fn the_rendered_shape_is_the_documented_one() {
         let lock = Lockfile {
             format: LOCK_FORMAT,
+            root_features: BTreeMap::new(),
             packages: vec![package("std", "0.3.7", "toolchain", &[])],
         };
         assert_eq!(
             lock.render(),
-            "# Written by slopium. Do not edit by hand.\nversion = 2\n\n[[package]]\nname = \"std\"\nversion = \"0.3.7\"\nsource = \"toolchain\"\nchecksum = \"a7f5397443359ea76c50be82c77f1f893a060925b51a332cc5da906f83d3344e\"\ndependencies = []\n"
+            "# Written by slopium. Do not edit by hand.\nversion = 3\n\n[[package]]\nname = \"std\"\nversion = \"0.3.7\"\nsource = \"toolchain\"\nchecksum = \"a7f5397443359ea76c50be82c77f1f893a060925b51a332cc5da906f83d3344e\"\nfeatures = []\ndependencies = []\n"
         );
     }
 
@@ -322,6 +447,7 @@ mod tests {
         let text = sample().render();
         let reversed = Lockfile {
             format: LOCK_FORMAT,
+            root_features: BTreeMap::new(),
             packages: sample().packages.into_iter().rev().collect(),
         };
         assert_eq!(Lockfile::parse(&reversed.render()).unwrap().render(), text);
@@ -367,5 +493,80 @@ mod tests {
             )),
             "vendor/thing"
         );
+    }
+
+    #[test]
+    fn format_two_retains_pins_but_requires_explicit_migration() {
+        let mut old = sample();
+        old.format = 2;
+        let parsed = Lockfile::parse(&old.render()).unwrap();
+        assert_eq!(parsed, old);
+        assert_ne!(parsed, sample());
+        assert!(parsed
+            .packages
+            .iter()
+            .all(|package| package.features.is_empty()));
+    }
+
+    #[test]
+    fn feature_selection_round_trips_and_changes_lock_identity() {
+        let mut active = sample();
+        active.packages[0].features = vec!["client".into(), "wire".into()];
+        assert_ne!(active, sample());
+        assert_eq!(Lockfile::parse(&active.render()).unwrap(), active);
+    }
+
+    #[test]
+    fn malformed_feature_lists_cannot_be_silently_discarded() {
+        let lock = sample();
+        let text = lock.render();
+        for replacement in [
+            "features = [false]",
+            "features = [\"wire\", \"client\"]",
+            "features = [\"client\", \"client\"]",
+            "features = \"client\"",
+        ] {
+            let error =
+                Lockfile::parse(&text.replacen("features = []", replacement, 1)).unwrap_err();
+            assert!(error.starts_with("SL1080"), "{error}");
+        }
+        assert!(Lockfile::parse(&text.replacen("features = []\n", "", 1)).is_err());
+    }
+    #[test]
+    fn root_intent_round_trips_separately_from_effective_features() {
+        let mut active = sample();
+        active.root_features.insert(
+            "application".into(),
+            FeatureRequest {
+                features: ["client".into(), "wire".into()].into_iter().collect(),
+                default_features: false,
+            },
+        );
+        assert_eq!(Lockfile::parse(&active.render()).unwrap(), active);
+        assert_ne!(active, sample());
+        assert_eq!(active.packages, sample().packages);
+        assert!(active.render().contains("[root-features.\"application\"]"));
+    }
+
+    #[test]
+    fn malformed_root_intent_cannot_be_silently_discarded() {
+        for table in [
+            "root-features = false",
+            "[root-features.app]\nfeatures = [false]\ndefault-features = false",
+            "[root-features.app]\nfeatures = [\"wire\", \"client\"]\ndefault-features = false",
+            "[root-features.app]\nfeatures = [\"client\", \"client\"]\ndefault-features = false",
+            "[root-features.app]\nfeatures = [\"not/a/feature\"]\ndefault-features = false",
+            "[root-features.app]\nfeatures = []",
+            "[root-features.app]\nfeatures = []\ndefault-features = false\nfuture = true",
+            "[root-features.\"not/a/member\"]\nfeatures = []\ndefault-features = false",
+        ] {
+            let error = Lockfile::parse(&format!("version = 3\n{table}\n")).unwrap_err();
+            assert!(error.starts_with("SL1080"), "{error}");
+        }
+        assert!(Lockfile::parse(
+            "version = 2\n[root-features.app]\nfeatures = []\ndefault-features = false\n"
+        )
+        .unwrap_err()
+        .starts_with("SL1080"));
     }
 }

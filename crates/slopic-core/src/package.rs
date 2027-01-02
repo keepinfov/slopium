@@ -209,7 +209,13 @@ pub fn analyze_package(input: &PackageInput, options: &CompileOptions) -> Packag
     let edges = dependency_edges(&units, &module_indices);
     reject_cycles(&units, &edges, &mut diagnostics);
     let exports = resolve_exports(&units, &module_indices, &mut diagnostics);
-    resolve_imports(&mut units, &module_indices, &exports, &mut diagnostics);
+    resolve_imports(
+        &mut units,
+        &module_indices,
+        &exports,
+        &options.disabled_features,
+        &mut diagnostics,
+    );
     let module_functions = visible_functions(&units, &input.entry_module);
     if !diagnostics.is_empty() {
         return PackageAnalysis {
@@ -907,6 +913,7 @@ fn resolve_imports(
     units: &mut [ModuleUnit],
     module_indices: &HashMap<String, usize>,
     exports: &[HashMap<String, String>],
+    disabled_features: &std::collections::BTreeMap<String, String>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for unit in units {
@@ -919,12 +926,28 @@ fn resolve_imports(
         {
             let module = module_path_for_unit(unit, &module, module_indices);
             let Some(_target) = module_indices.get(&module).copied() else {
-                diagnostics.push(Diagnostic::error(
+                let mut diagnostic = Diagnostic::error(
                     codes::MODULE,
                     &unit.path,
                     span,
                     format!("unknown module `{module}`"),
-                ));
+                );
+                let local = unit
+                    .namespace
+                    .as_ref()
+                    .map(|namespace| format!("{namespace}:{module}"));
+                if let Some((root, feature)) = disabled_features.iter().find(|(root, _)| {
+                    let covers = |name: &str| {
+                        name == root.as_str()
+                            || name
+                                .strip_prefix(root.as_str())
+                                .is_some_and(|tail| tail.starts_with(':'))
+                    };
+                    covers(&module) || local.as_deref().is_some_and(covers)
+                }) {
+                    diagnostic = diagnostic.with_note(format!("module subtree `{root}` is disabled; enable package feature `{feature}` in `Slopium.toml`"));
+                }
+                diagnostics.push(diagnostic);
                 continue;
             };
             for item in items {

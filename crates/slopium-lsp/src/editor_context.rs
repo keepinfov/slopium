@@ -109,13 +109,19 @@ pub(super) fn build_standalone(
 pub(super) struct ProjectModules {
     named: HashMap<PathBuf, String>,
     candidates: HashSet<PathBuf>,
+    activation: slopium_manifest::features::Activation,
 }
 impl ProjectModules {
-    pub(super) fn new(project: &Project, target: &str) -> Result<Self, String> {
+    pub(super) fn new(
+        project: &Project,
+        target: &str,
+        activation: &slopium_manifest::features::Activation,
+    ) -> Result<Self, String> {
         let root = project.source_root()?;
         let mut selection = Self {
             named: HashMap::new(),
             candidates: HashSet::new(),
+            activation: activation.clone(),
         };
         for (triple, modules) in &project.target_modules {
             for (name, path) in modules {
@@ -141,12 +147,21 @@ impl ProjectModules {
     }
     pub(super) fn name(&self, root: &Path, path: &Path) -> Result<Option<String>, String> {
         if let Some(name) = self.named.get(path) {
-            return Ok(Some(name.clone()));
+            return Ok(self
+                .activation
+                .required_feature(name)
+                .is_none()
+                .then(|| name.clone()));
         }
         if self.candidates.contains(path) {
             return Ok(None);
         }
-        module_from_source_path(root, path).map(Some)
+        let name = module_from_source_path(root, path)?;
+        Ok(self
+            .activation
+            .required_feature(&name)
+            .is_none()
+            .then_some(name))
     }
 }
 
