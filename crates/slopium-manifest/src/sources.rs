@@ -39,6 +39,7 @@ pub struct GitPin {
 /// What the lockfile says about one package.
 #[derive(Clone, Debug)]
 pub struct Pin {
+    pub features: BTreeSet<String>,
     pub source: SourceId,
     pub version: Version,
     pub checksum: Option<Digest>,
@@ -66,6 +67,7 @@ pub struct Sources {
     locked: bool,
     /// What the lockfile pinned, by package name.
     pins: BTreeMap<String, Pin>,
+    lock_format: Option<u32>,
     registries: Registries,
     refresh: Refresh,
     /// Versions `--precise` demands, by package name.
@@ -82,6 +84,7 @@ impl Sources {
             access,
             locked,
             pins: BTreeMap::new(),
+            lock_format: None,
             registries: Registries::default(),
             refresh: Refresh::Nothing,
             precise: BTreeMap::new(),
@@ -156,6 +159,7 @@ impl Sources {
     /// exactly the state resolution already knows how to be in.
     pub fn with_lock(mut self, lock: Option<&Lockfile>) -> Self {
         let Some(lock) = lock else { return self };
+        self.lock_format = Some(lock.format);
         for package in &lock.packages {
             let Ok(source) = SourceId::from_lock_field(&package.source) else {
                 continue;
@@ -163,6 +167,7 @@ impl Sources {
             self.pins.insert(
                 package.name.clone(),
                 Pin {
+                    features: package.features.iter().cloned().collect(),
                     source,
                     version: package.version.clone(),
                     checksum: package.checksum,
@@ -170,6 +175,29 @@ impl Sources {
             );
         }
         self
+    }
+
+    pub(crate) fn check_features(
+        &self,
+        name: &str,
+        active: &BTreeSet<String>,
+        complete: bool,
+    ) -> Result<(), String> {
+        if !self.locked {
+            return Ok(());
+        }
+        let current = self.lock_format == Some(crate::lock::LOCK_FORMAT);
+        let matches = self.pinned(name).is_some_and(|pin| {
+            if complete {
+                pin.features == *active
+            } else {
+                active.is_subset(&pin.features)
+            }
+        });
+        if current && matches {
+            return Ok(());
+        }
+        Err(format!("{}: `{}` is out of date for package `{name}` feature selection and --locked was given; run without it to update", codes::LOCKED, crate::lock::LOCK_FILE))
     }
 
     pub fn store(&self) -> &Store {
@@ -492,7 +520,9 @@ mod tests {
     fn lock(source: &str, checksum: Option<Digest>) -> Lockfile {
         Lockfile {
             format: crate::lock::LOCK_FORMAT,
+            root_features: BTreeMap::new(),
             packages: vec![LockedPackage {
+                features: Vec::new(),
                 name: "geometry".to_owned(),
                 version: Version::new(1, 4, 0),
                 source: source.to_owned(),

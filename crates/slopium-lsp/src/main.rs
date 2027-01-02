@@ -16,16 +16,17 @@ use slopic_core::package::{
 };
 use slopic_core::syntax::SyntaxKind;
 use slopic_core::CompileOptions;
+use slopium_manifest::features::FeatureRequest;
 use slopium_manifest::lock::Lockfile;
 use slopium_manifest::manifest::Project;
-use slopium_manifest::resolve::{resolve, Resolution};
+use slopium_manifest::resolve::{resolve_workspace_with_features, Resolution};
 use slopium_manifest::source::SourceId;
 use slopium_manifest::sources::Sources;
 use slopium_manifest::std_library::toolchain_package;
 use slopium_manifest::store::{Access, Store};
 use slopium_manifest::version::Version;
 use slopium_manifest::workspace::{load_project, load_workspace, Workspace as PackageWorkspace};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1027,19 +1028,28 @@ fn workspace_span_for_uri(symbol: &WorkspaceSymbol, uri: &str) -> Option<Span> {
 /// predict. What it can use is what a build already put in the store, pinned by
 /// the lock — so a dependency the project has never built is reported as one,
 /// which is the honest answer.
-fn editor_sources(workspace: &PackageWorkspace) -> Result<Sources, String> {
+fn editor_sources(
+    workspace: &PackageWorkspace,
+) -> Result<(Sources, BTreeMap<String, FeatureRequest>), String> {
     let lock = match fs::read_to_string(workspace.lock_path()) {
         Ok(text) => Some(Lockfile::parse(&text)?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(format!("cannot read package lock: {error}")),
     };
     let store = Store::open().unwrap_or_else(|_| Store::at(workspace.target_dir().join("store")));
-    Ok(Sources::new(store, Access::Offline, false)
-        .with_lock(lock.as_ref())
-        .with_registries(slopium_manifest::registry::Registries::from_config(
-            &workspace.config,
-            &workspace.root,
-        )?))
+    let requests = lock
+        .as_ref()
+        .map(|lock| lock.root_features.clone())
+        .unwrap_or_default();
+    Ok((
+        Sources::new(store, Access::Offline, false)
+            .with_lock(lock.as_ref())
+            .with_registries(slopium_manifest::registry::Registries::from_config(
+                &workspace.config,
+                &workspace.root,
+            )?),
+        requests,
+    ))
 }
 
 /// Whether this package's entry module must define `main`.
@@ -1080,7 +1090,16 @@ fn build_workspace(
         .ok()
         .or_else(|| project.manifest.build.target.clone())
         .unwrap_or_else(|| slopic_core::codegen::DEFAULT_TARGET.into());
-    let selection = ProjectModules::new(&project, &target)?;
+    let toolchain_version = Version::parse(slopic_core::STANDARD_LIBRARY_VERSION)?;
+    let (policy, requests) = editor_sources(&loaded)?;
+    let workspace_resolution =
+        resolve_workspace_with_features(&loaded, &toolchain_version, &policy, &requests)?;
+    let resolution = workspace_resolution.member(&project.name)?;
+    let selection = ProjectModules::new(
+        &project,
+        &target,
+        &resolution.packages[&project.name].activation,
+    )?;
     let raw_entry = match project.entry_path() {
         Ok(entry) => entry,
         Err(error) if project.entry.is_none() && project.is_library() => {
@@ -1135,7 +1154,12 @@ fn build_workspace(
 
     let mut files = HashMap::new();
     let mut sources = Vec::new();
+    let mut excluded_uris = Vec::new();
     for canonical in source_paths {
+        let Some(module) = selection.name(&source_root, &canonical)? else {
+            excluded_uris.push(overlays.uri(&canonical));
+            continue;
+        };
         let uri = overlays.uri(&canonical);
         let text = match overlays.get(&canonical) {
             Some((_, document)) => document.text.clone(),
@@ -1143,9 +1167,6 @@ fn build_workspace(
                 .map_err(|error| format!("cannot read `{}`: {error}", canonical.display()))?,
         };
         files.insert(uri, WorkspaceFile { text: text.clone() });
-        let Some(module) = selection.name(&source_root, &canonical)? else {
-            continue;
-        };
         sources.push(PackageSource {
             path: canonical.display().to_string(),
             namespace: namespace.clone(),
@@ -1153,12 +1174,9 @@ fn build_workspace(
             source: text,
         });
     }
-    let toolchain_version = Version::parse(slopic_core::STANDARD_LIBRARY_VERSION)?;
-    let policy = editor_sources(&loaded)?;
-    let resolution = resolve(&project, &loaded, &toolchain_version, &policy)?;
-    let language_items = language_items_from(&resolution);
+    let language_items = language_items_from(resolution);
     add_resolved_dependencies(
-        &resolution,
+        resolution,
         &policy,
         &target,
         &overlays,
@@ -1170,17 +1188,36 @@ fn build_workspace(
         entry_module,
         files: sources,
     };
-    Ok(index_context(
+    let mut context = index_context(
         input,
         files,
         CompileOptions {
             target,
             language_items,
+            disabled_features: resolution
+                .packages
+                .values()
+                .flat_map(|package| {
+                    package.activation.disabled.iter().map(|(module, feature)| {
+                        let module = if package.id == resolution.root {
+                            module.clone()
+                        } else {
+                            format!("{}:{module}", package.namespace())
+                        };
+                        (module, feature.clone())
+                    })
+                })
+                .collect(),
             validate_entry_point: validates_entry_point(&project),
             ..CompileOptions::default()
         },
         &overlays,
-    ))
+    );
+    // An explicit exclusion is not a missing context to analyze standalone.
+    for uri in excluded_uris {
+        context.diagnostics.insert(uri, Vec::new());
+    }
+    Ok(context)
 }
 
 fn index_context(
@@ -1551,7 +1588,7 @@ fn add_resolved_dependencies(
                 Some(project),
             ) => {
                 let source_root = project.source_root()?;
-                let selection = ProjectModules::new(project, target)?;
+                let selection = ProjectModules::new(project, target, &package.activation)?;
                 let mut paths = Vec::new();
                 collect_workspace_sources(&source_root, &mut paths)?;
                 paths.extend(
@@ -1574,6 +1611,9 @@ fn add_resolved_dependencies(
                 paths.sort();
                 paths.dedup();
                 for canonical in paths {
+                    let Some(module) = selection.name(&source_root, &canonical)? else {
+                        continue;
+                    };
                     let uri = overlays.uri(&canonical);
                     let text = match overlays.get(&canonical) {
                         Some((_, document)) => document.text.clone(),
@@ -1582,9 +1622,6 @@ fn add_resolved_dependencies(
                         })?,
                     };
                     files.insert(uri, WorkspaceFile { text: text.clone() });
-                    let Some(module) = selection.name(&source_root, &canonical)? else {
-                        continue;
-                    };
                     sources.push(PackageSource {
                         path: canonical.display().to_string(),
                         namespace: Some(namespace.clone()),
@@ -4770,6 +4807,194 @@ mod tests {
         };
         assert!(workspace_span_for_uri(&symbol, "file:///b.slp").is_none());
         assert!(workspace_span_for_uri(&symbol, "file:///a.slp").is_some());
+    }
+
+    #[test]
+    fn disabled_feature_sources_are_not_read_parsed_or_offered() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("slopium-lsp-features-{}-{id}", std::process::id()));
+        fs::create_dir_all(root.join("src/client")).unwrap();
+        fs::write(root.join("Slopium.toml"), "[package]\nname = \"editor-features\"\nversion = \"1.0.0\"\nsource = \"src\"\nentry = \"src/main.slp\"\n[features.client]\nmodules = [\"client\"]\n").unwrap();
+        fs::write(root.join("src/main.slp"), "(fn main () -> i32 0)\n").unwrap();
+        fs::write(root.join("src/client.slp"), [255, 254]).unwrap();
+        fs::write(root.join("src/client/nested.slp"), "(not syntax").unwrap();
+        fs::write(root.join("src/client2.slp"), "(fn available () -> i32 1)\n").unwrap();
+        let uri = path_file_uri(&root.join("src/main.slp").canonicalize().unwrap());
+        let workspace = build_workspace(&root.join("Slopium.toml"), &HashMap::new(), &uri).unwrap();
+        assert!(workspace.module_names.contains(&"client2".into()));
+        assert!(!workspace
+            .module_names
+            .iter()
+            .any(|name| name == "client" || name.starts_with("client:")));
+        assert!(workspace
+            .diagnostics
+            .values()
+            .flatten()
+            .all(|diag| diag.severity != slopic_core::diagnostic::Severity::Error));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dependency_features_use_the_same_module_selection_in_editor_analysis() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "slopium-lsp-dep-features-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("app/src")).unwrap();
+        fs::create_dir_all(root.join("codec/src")).unwrap();
+        let manifest = root.join("app/Slopium.toml");
+        let base = "[package]\nname = \"app\"\nversion = \"1.0.0\"\nsource = \"src\"\nentry = \"src/main.slp\"\n[dependencies]\ncodec = { path = \"../codec\" }\n";
+        fs::write(&manifest, base).unwrap();
+        fs::write(root.join("codec/Slopium.toml"), "[package]\nname = \"codec\"\nversion = \"1.0.0\"\nsource = \"src\"\n[features.client]\nmodules = [\"client\"]\n").unwrap();
+        fs::write(
+            root.join("app/src/main.slp"),
+            "(take codec:lib value)\n(fn main () -> i32 (value))\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("codec/src/lib.slp"),
+            "(export value)\n(fn value () -> i32 0)\n",
+        )
+        .unwrap();
+        fs::write(root.join("codec/src/client.slp"), [255, 254]).unwrap();
+        let uri = path_file_uri(&root.join("app/src/main.slp").canonicalize().unwrap());
+        let workspace = build_workspace(&manifest, &HashMap::new(), &uri).unwrap();
+        assert!(workspace.module_names.contains(&"codec:lib".into()));
+        assert!(!workspace.module_names.contains(&"codec:client".into()));
+        assert!(workspace
+            .diagnostics
+            .values()
+            .flatten()
+            .all(|diag| diag.severity != slopic_core::diagnostic::Severity::Error));
+        fs::write(
+            &manifest,
+            base.replace(
+                "path = \"../codec\"",
+                "path = \"../codec\", features = [\"client\"]",
+            ),
+        )
+        .unwrap();
+        assert!(build_workspace(&manifest, &HashMap::new(), &uri).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn editor_reuses_recorded_root_intent_and_never_rewrites_the_lock() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "slopium-lsp-root-features-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        let manifest = root.join("Slopium.toml");
+        fs::write(&manifest, "[package]\nname = \"codec\"\nversion = \"1.0.0\"\nsource = \"src\"\nentry = \"src/main.slp\"\n[features.client]\nmodules = [\"client\"]\n").unwrap();
+        let entry = root.join("src/main.slp");
+        fs::write(&entry, "(take client value)\n(fn main () -> i32 (value))\n").unwrap();
+        fs::write(
+            root.join("src/client.slp"),
+            "(export value)\n(fn value () -> i32 0)\n",
+        )
+        .unwrap();
+        let uri = path_file_uri(&entry.canonicalize().unwrap());
+        let disabled = build_workspace(&manifest, &HashMap::new(), &uri).unwrap();
+        assert!(!disabled.module_names.contains(&"client".into()));
+        assert!(disabled
+            .diagnostics
+            .values()
+            .flatten()
+            .any(|diag| diag.severity == slopic_core::diagnostic::Severity::Error));
+        let loaded = load_workspace(Some(manifest.clone())).unwrap();
+        let (policy, _) = editor_sources(&loaded).unwrap();
+        let requests = [(
+            "codec".into(),
+            FeatureRequest {
+                features: ["client".into()].into_iter().collect(),
+                default_features: true,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let resolution = resolve_workspace_with_features(
+            &loaded,
+            &Version::parse(slopic_core::STANDARD_LIBRARY_VERSION).unwrap(),
+            &policy,
+            &requests,
+        )
+        .unwrap();
+        let mut lock = Lockfile::from_packages(&resolution.packages, &loaded.root);
+        lock.root_features = resolution.root_features;
+        let before = lock.render();
+        fs::write(loaded.lock_path(), &before).unwrap();
+        let active = build_workspace(&manifest, &HashMap::new(), &uri).unwrap();
+        assert!(active.module_names.contains(&"client".into()));
+        assert!(active
+            .diagnostics
+            .values()
+            .flatten()
+            .all(|diag| diag.severity != slopic_core::diagnostic::Severity::Error));
+        assert_eq!(fs::read_to_string(loaded.lock_path()).unwrap(), before);
+        // Root intent, not the package's old effective feature list, selects code.
+        lock.root_features
+            .get_mut("codec")
+            .unwrap()
+            .features
+            .clear();
+        lock.root_features
+            .get_mut("codec")
+            .unwrap()
+            .default_features = false;
+        fs::write(loaded.lock_path(), lock.render()).unwrap();
+        fs::write(&entry, "(fn main () -> i32 0)\n").unwrap();
+        fs::write(root.join("src/client.slp"), [255, 254]).unwrap();
+        let disabled = build_workspace(&manifest, &HashMap::new(), &uri).unwrap();
+        assert!(!disabled.module_names.contains(&"client".into()));
+        assert!(disabled
+            .diagnostics
+            .values()
+            .flatten()
+            .all(|diag| diag.severity != slopic_core::diagnostic::Severity::Error));
+        assert_eq!(
+            fs::read_to_string(loaded.lock_path()).unwrap(),
+            lock.render()
+        );
+        lock.root_features
+            .insert("unknown-member".into(), FeatureRequest::default());
+        fs::write(loaded.lock_path(), lock.render()).unwrap();
+        assert!(build_workspace(&manifest, &HashMap::new(), &uri)
+            .err()
+            .unwrap()
+            .contains("SL1061"));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn opening_a_disabled_source_does_not_publish_standalone_errors() {
+        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "slopium-lsp-open-disabled-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("Slopium.toml"), "[package]\nname = \"codec\"\nversion = \"1.0.0\"\nsource = \"src\"\nentry = \"src/main.slp\"\n[features.client]\nmodules = [\"client\"]\n").unwrap();
+        fs::write(root.join("src/main.slp"), "(fn main () -> i32 0)\n").unwrap();
+        let text = "(fn unavailable () -> MissingType (unknown-call))";
+        let path = root.join("src/client.slp");
+        fs::write(&path, text).unwrap();
+        let uri = path_file_uri(&path.canonicalize().unwrap());
+        let mut server = Server::default();
+        server.update(uri.clone(), 1, text.into());
+        assert!(!server.documents[&uri].analysis.diagnostics.is_empty());
+        let workspace = server.workspace_for(&uri).unwrap();
+        assert!(!workspace.module_names.contains(&"client".into()));
+        assert!(!workspace.files.contains_key(&uri));
+        assert!(!workspace.module_sources.contains_key("client"));
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        server.publish(&sender, &uri).unwrap();
+        let Message::Notification(message) = receiver.recv().unwrap() else {
+            panic!("expected diagnostics")
+        };
+        assert_eq!(message.params["diagnostics"], json!([]));
+        fs::remove_dir_all(root).unwrap();
     }
 }
 

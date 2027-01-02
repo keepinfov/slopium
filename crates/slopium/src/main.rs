@@ -12,6 +12,7 @@ use slopic_core::syntax::{
 use slopic_core::{lexer, parser, reader};
 use slopium_manifest::archive::{package_archive, ARCHIVE_EXTENSION};
 use slopium_manifest::codes;
+use slopium_manifest::features::{Activation, FeatureRequest};
 use slopium_manifest::lock::{Lockfile, LOCK_FILE};
 use slopium_manifest::manifest::{
     load_local_config, validate_package_name, LocalConfig, Profile, Project, EDITIONS,
@@ -22,7 +23,7 @@ use slopium_manifest::registry::{
     signature_path as published_signature_path, IndexDependency, IndexEntry, IndexSource,
     Registries, INDEX_DIRECTORY,
 };
-use slopium_manifest::resolve::{resolve_workspace, Resolution, WorkspaceResolution};
+use slopium_manifest::resolve::{resolve_workspace_with_features, Resolution, WorkspaceResolution};
 use slopium_manifest::sha256::Digest;
 use slopium_manifest::signature::PrivateKey;
 use slopium_manifest::source::{SourceId, SourceSpec, DEFAULT_REGISTRY};
@@ -204,6 +205,8 @@ enum Commands {
         #[arg(long)]
         duplicates: bool,
         #[command(flatten)]
+        features: FeatureArgs,
+        #[command(flatten)]
         resolve: ResolveArgs,
         #[command(flatten)]
         select: SelectArgs,
@@ -251,6 +254,8 @@ struct TargetArgs {
     resolve: ResolveArgs,
     #[command(flatten)]
     select: SelectArgs,
+    #[command(flatten)]
+    features: FeatureArgs,
 }
 
 #[derive(Args, Clone)]
@@ -265,6 +270,51 @@ struct BuildArgs {
     resolve: ResolveArgs,
     #[command(flatten)]
     select: SelectArgs,
+    #[command(flatten)]
+    features: FeatureArgs,
+}
+
+/// Root requests are applied only to the command's selected members.
+#[derive(Args, Clone, Default)]
+struct FeatureArgs {
+    /// Enable these local features of every selected package (repeatable).
+    #[arg(long, value_name = "NAME", value_delimiter = ',', value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    features: Vec<String>,
+    /// Decline default features of the selected packages.
+    #[arg(long)]
+    no_default_features: bool,
+    /// Enable every named feature of the selected packages.
+    #[arg(long, conflicts_with = "features")]
+    all_features: bool,
+}
+
+impl FeatureArgs {
+    fn explicit(&self) -> bool {
+        !self.features.is_empty() || self.no_default_features || self.all_features
+    }
+
+    fn requests(
+        &self,
+        workspace: &Workspace,
+        select: &SelectArgs,
+    ) -> Result<BTreeMap<String, FeatureRequest>, String> {
+        select
+            .all(workspace)?
+            .into_iter()
+            .map(|project| {
+                let request = FeatureRequest {
+                    features: if self.all_features {
+                        project.manifest.features.named.keys().cloned().collect()
+                    } else {
+                        self.features.iter().cloned().collect()
+                    },
+                    default_features: !self.no_default_features,
+                };
+                project.activation(&request)?;
+                Ok((project.name.clone(), request))
+            })
+            .collect()
+    }
 }
 
 /// Which packages of a workspace a command acts on.
@@ -335,11 +385,13 @@ fn main() {
     let result = match cli.command {
         Commands::New { name, path, lib } => create_project(&name, path, lib),
         Commands::Check(args) => {
-            let session = if args.read_only {
-                Session::open_read_only(cli.manifest_path, args.target.resolve)
-            } else {
-                Session::open(cli.manifest_path, args.target.resolve)
-            };
+            let session = Session::open_selected(
+                cli.manifest_path,
+                args.target.resolve,
+                &args.target.features,
+                &args.target.select,
+                args.read_only,
+            );
             session.and_then(|session| {
                 for project in args.target.select.all(&session.workspace)? {
                     check(&session, project, &args.target, &args.diagnostic_format)?;
@@ -347,18 +399,30 @@ fn main() {
                 Ok(())
             })
         }
-        Commands::Build(args) => {
-            Session::open(cli.manifest_path, args.resolve).and_then(|session| {
-                for project in args.select.all(&session.workspace)? {
-                    build(&session, project, &args, false)?;
-                }
-                Ok(())
-            })
-        }
+        Commands::Build(args) => Session::open_selected(
+            cli.manifest_path,
+            args.resolve,
+            &args.features,
+            &args.select,
+            false,
+        )
+        .and_then(|session| {
+            for project in args.select.all(&session.workspace)? {
+                build(&session, project, &args, false)?;
+            }
+            Ok(())
+        }),
         Commands::Run {
             build: args,
             args: program_args,
-        } => Session::open(cli.manifest_path, args.resolve).and_then(|session| {
+        } => Session::open_selected(
+            cli.manifest_path,
+            args.resolve,
+            &args.features,
+            &args.select,
+            false,
+        )
+        .and_then(|session| {
             let project = args.select.one(&session.workspace, "run")?;
             if project.is_library() {
                 return Err(format!(
@@ -370,20 +434,25 @@ fn main() {
                 .ok_or_else(|| format!("`{}` produced no executable", project.name))?;
             run_artifact(&artifact, &program_args)
         }),
-        Commands::Test(args) => {
-            Session::open(cli.manifest_path, args.resolve).and_then(|session| {
-                for project in args.select.all(&session.workspace)? {
-                    let Some(artifact) = build(&session, project, &args, true)? else {
-                        continue;
-                    };
-                    let status = Command::new(&artifact)
-                        .status()
-                        .map_err(|error| format!("cannot execute tests: {error}"))?;
-                    status_result(status, "tests")?;
-                }
-                Ok(())
-            })
-        }
+        Commands::Test(args) => Session::open_selected(
+            cli.manifest_path,
+            args.resolve,
+            &args.features,
+            &args.select,
+            false,
+        )
+        .and_then(|session| {
+            for project in args.select.all(&session.workspace)? {
+                let Some(artifact) = build(&session, project, &args, true)? else {
+                    continue;
+                };
+                let status = Command::new(&artifact)
+                    .status()
+                    .map_err(|error| format!("cannot execute tests: {error}"))?;
+                status_result(status, "tests")?;
+            }
+            Ok(())
+        }),
         Commands::Fmt { check, select } => {
             open_workspace(cli.manifest_path).and_then(|workspace| {
                 let mut differences = Vec::new();
@@ -503,14 +572,16 @@ fn main() {
         Commands::Tree {
             depth,
             duplicates,
+            features,
             resolve,
             select,
-        } => Session::open(cli.manifest_path, resolve).and_then(|session| {
-            for project in select.all(&session.workspace)? {
-                tree(&session, project, depth, duplicates)?;
-            }
-            Ok(())
-        }),
+        } => Session::open_selected(cli.manifest_path, resolve, &features, &select, false)
+            .and_then(|session| {
+                for project in select.all(&session.workspace)? {
+                    tree(&session, project, depth, duplicates)?;
+                }
+                Ok(())
+            }),
         Commands::Targets => {
             for spec in TARGETS {
                 let note = if spec.triple == DEFAULT_TARGET {
@@ -1139,15 +1210,32 @@ struct Update {
 
 impl Session {
     fn open(manifest_path: Option<PathBuf>, args: ResolveArgs) -> Result<Self, String> {
-        Self::load(manifest_path, args, true, None, true)
+        Self::load(manifest_path, args, true, None, true, None)
     }
 
-    fn open_read_only(
+    #[cfg(test)]
+    fn open_read_only(manifest_path: Option<PathBuf>, args: ResolveArgs) -> Result<Self, String> {
+        Self::open_selected(
+            manifest_path,
+            args,
+            &FeatureArgs::default(),
+            &SelectArgs::default(),
+            true,
+        )
+    }
+
+    fn open_selected(
         manifest_path: Option<PathBuf>,
         mut args: ResolveArgs,
+        features: &FeatureArgs,
+        select: &SelectArgs,
+        read_only: bool,
     ) -> Result<Self, String> {
-        args.offline = true;
-        Self::load(manifest_path, args, true, None, false)
+        if read_only {
+            args.offline = true;
+        }
+        let selection = (!read_only || features.explicit()).then_some((features, select));
+        Self::load(manifest_path, args, true, None, !read_only, selection)
     }
 
     fn open_updating(
@@ -1155,7 +1243,7 @@ impl Session {
         args: ResolveArgs,
         update: &Update,
     ) -> Result<Self, String> {
-        Self::load(manifest_path, args, true, Some(update), true)
+        Self::load(manifest_path, args, true, Some(update), true, None)
     }
 
     /// The workspace resolved as if nothing had been vendored.
@@ -1169,7 +1257,7 @@ impl Session {
         manifest_path: Option<PathBuf>,
         args: ResolveArgs,
     ) -> Result<Self, String> {
-        Self::load(manifest_path, args, false, None, true)
+        Self::load(manifest_path, args, false, None, true, None)
     }
 
     fn load(
@@ -1178,6 +1266,7 @@ impl Session {
         replacements: bool,
         update: Option<&Update>,
         write_lock: bool,
+        selection: Option<(&FeatureArgs, &SelectArgs)>,
     ) -> Result<Self, String> {
         let mut workspace = open_workspace(manifest_path)?;
         if !replacements {
@@ -1195,6 +1284,24 @@ impl Session {
             }
         };
         let existing = read_lock(&workspace, read_args)?;
+        let mut requests = match selection {
+            Some((features, select)) => features.requests(&workspace, select)?,
+            None => existing
+                .as_ref()
+                .map(|lock| lock.root_features.clone())
+                .unwrap_or_default(),
+        };
+        requests.retain(|_, request| !request.is_default());
+        if args.locked()
+            && existing
+                .as_ref()
+                .is_some_and(|lock| lock.root_features != requests)
+        {
+            return Err(format!(
+                "{}: `{LOCK_FILE}` is out of date (root features); run without --locked to update",
+                codes::LOCKED
+            ));
+        }
         let mut sources = Sources::new(Store::open()?, args.access(), args.locked())
             .with_lock(existing.as_ref())
             .with_registries(Registries::from_config(&workspace.config, &workspace.root)?);
@@ -1217,7 +1324,8 @@ impl Session {
             }
         }
         let toolchain_version = Version::parse(slopic_core::STANDARD_LIBRARY_VERSION)?;
-        let resolution = resolve_workspace(&workspace, &toolchain_version, &sources)?;
+        let resolution =
+            resolve_workspace_with_features(&workspace, &toolchain_version, &sources, &requests)?;
         if write_lock || args.locked() {
             synchronize_lock(&workspace, &resolution, existing, args)?;
         }
@@ -1226,6 +1334,15 @@ impl Session {
             resolution,
             sources,
         })
+    }
+
+    fn selection(&self, project: &Project, target: &str) -> Result<TargetSelection, String> {
+        let resolution = self.resolution.member(&project.name)?;
+        activated_selection(
+            project,
+            target,
+            &resolution.packages[&project.name].activation,
+        )
     }
 
     /// What one member compiles against.
@@ -1245,7 +1362,7 @@ fn check(
     let source = source_path(project)?;
     let source_root = project.source_root()?;
     let dependencies = session.dependencies(project, &target)?;
-    let selection = target_selection(project, &target)?;
+    let selection = session.selection(project, &target)?;
     let mut command = slopic_command(project, &target, args.cc.clone())?;
     command.arg(&source).arg("--source-root").arg(&source_root);
     add_selection_args(&mut command, &selection);
@@ -1292,6 +1409,7 @@ fn build(
                 cc: args.cc.clone(),
                 resolve: args.resolve,
                 select: SelectArgs::default(),
+                features: args.features.clone(),
             },
             "human",
         )?;
@@ -1322,7 +1440,7 @@ fn build(
     let source = source_path(project)?;
     let source_root = project.source_root()?;
     let dependencies = session.dependencies(project, &target)?;
-    let selection = target_selection(project, &target)?;
+    let selection = session.selection(project, &target)?;
     let profile_name = if args.release { "release" } else { "dev" };
     let profile = project.manifest.profile.get(profile_name);
     // One `target/` for the whole workspace, so members share compiled
@@ -2495,6 +2613,8 @@ struct ResolvedDependency {
 #[derive(Clone, Debug, Default)]
 struct Dependencies {
     packages: Vec<ResolvedDependency>,
+    features: std::collections::BTreeMap<String, Vec<String>>,
+    disabled_features: BTreeMap<String, String>,
     language_items: Vec<(String, String)>,
     /// Every dependency's `c-sources`, made absolute. A library that declares
     /// an `extern` carries the C that defines it, and the link that consumes
@@ -2540,7 +2660,7 @@ fn dependencies_of(
             }
         };
         let selection = match &package.project {
-            Some(project) => target_selection(project, target)?,
+            Some(project) => activated_selection(project, target, &package.activation)?,
             None => TargetSelection::default(),
         };
         packages.push(ResolvedDependency {
@@ -2555,6 +2675,25 @@ fn dependencies_of(
         });
     }
     Ok(Dependencies {
+        disabled_features: resolution
+            .dependencies()
+            .into_iter()
+            .flat_map(|package| {
+                package.activation.disabled.iter().map(|(module, feature)| {
+                    (format!("{}:{module}", package.namespace()), feature.clone())
+                })
+            })
+            .collect(),
+        features: resolution
+            .packages
+            .iter()
+            .map(|(name, package)| {
+                (
+                    name.clone(),
+                    package.activation.features.iter().cloned().collect(),
+                )
+            })
+            .collect(),
         packages,
         language_items: resolution.language_items.clone(),
         c_sources,
@@ -2577,6 +2716,7 @@ fn c_source_paths(project: &Project) -> Vec<PathBuf> {
 /// (`D-135`).
 #[derive(Default)]
 struct TargetSelection {
+    disabled_features: BTreeMap<String, String>,
     /// Modules left out, by the name the compiler would have derived from the
     /// path — which is how it knows them, since it names a module by where it
     /// found it.
@@ -2584,6 +2724,37 @@ struct TargetSelection {
     /// The file each named module is, for the target being built. The compiler
     /// is told the name because the path no longer decides it.
     named: Vec<(String, PathBuf)>,
+}
+
+/// Expand disabled feature subtrees to the compiler's exact module inputs.
+fn activated_selection(
+    project: &Project,
+    target: &str,
+    activation: &Activation,
+) -> Result<TargetSelection, String> {
+    let mut selection = target_selection(project, target)?;
+    selection.disabled_features = activation.disabled.clone();
+    if !activation.disabled.is_empty() {
+        let root = project.source_root()?;
+        let mut paths = Vec::new();
+        collect_cache_sources(&root, &mut paths)?;
+        for path in paths {
+            let module = selection
+                .named
+                .iter()
+                .find(|(_, named)| *named == path)
+                .map(|(name, _)| name.clone())
+                .or_else(|| slopic_core::module_from_path(&root, &path));
+            if let Some(module) = module {
+                if activation.required_feature(&module).is_some() {
+                    selection.excluded.push(module);
+                }
+            }
+        }
+        selection.excluded.sort();
+        selection.excluded.dedup();
+    }
+    Ok(selection)
 }
 
 /// Reads `[target."<triple>"]` for one package and one target (`D-135`).
@@ -2875,12 +3046,15 @@ fn published_entry(project: &Project, checksum: Digest) -> Result<IndexEntry, St
             name: name.clone(),
             requirement: spec.requirement(),
             source,
+            optional: spec.optional,
+            request: spec.request(),
         });
     }
     Ok(IndexEntry {
         name: project.name.clone(),
         version: project.version.clone(),
         dependencies,
+        features: project.features.clone(),
         checksum,
         yanked: false,
         signature: None,
@@ -3171,6 +3345,13 @@ fn read_lock(workspace: &Workspace, args: ResolveArgs) -> Result<Option<Lockfile
         // and carrying on beats making somebody delete a file by hand — but
         // `--locked` asked for exactly the opposite, so there it is an error.
         Ok(text) => match Lockfile::parse(&text) {
+            Ok(lock) if args.locked() && lock.format != slopium_manifest::lock::LOCK_FORMAT => {
+                Err(format!(
+                    "{}: `{LOCK_FILE}` is out of date (format {}); run without --locked to migrate",
+                    codes::LOCKED,
+                    lock.format
+                ))
+            }
             Ok(lock) => Ok(Some(lock)),
             Err(error) if args.locked() => Err(error),
             Err(error) => {
@@ -3191,7 +3372,8 @@ fn synchronize_lock(
     args: ResolveArgs,
 ) -> Result<(), String> {
     let path = workspace.lock_path();
-    let resolved = Lockfile::from_packages(&resolution.packages, &workspace.root);
+    let mut resolved = Lockfile::from_packages(&resolution.packages, &workspace.root);
+    resolved.root_features = resolution.root_features.clone();
     if existing.as_ref() == Some(&resolved) {
         return Ok(());
     }
@@ -3214,6 +3396,11 @@ fn synchronize_lock(
 /// Tells the compiler which of the root package's modules this build is not
 /// made of, and which file each named one is (`D-135`).
 fn add_selection_args(command: &mut Command, selection: &TargetSelection) {
+    for (module, feature) in &selection.disabled_features {
+        command
+            .arg("--disabled-feature")
+            .arg(format!("{module}={feature}"));
+    }
     for module in &selection.excluded {
         command.arg("--exclude-module").arg(module);
     }
@@ -3225,6 +3412,11 @@ fn add_selection_args(command: &mut Command, selection: &TargetSelection) {
 }
 
 fn add_dependency_args(command: &mut Command, dependencies: &Dependencies) {
+    for (module, feature) in &dependencies.disabled_features {
+        command
+            .arg("--disabled-feature")
+            .arg(format!("{module}={feature}"));
+    }
     for dependency in &dependencies.packages {
         match &dependency.source {
             ResolvedDependencySource::Path(path) => {
@@ -3345,6 +3537,9 @@ struct CacheInputs<'a> {
 fn cache_key(input: CacheInputs<'_>) -> Result<String, String> {
     let mut hasher = Fnv1a::default();
     hasher.write(input.project.manifest_source.as_bytes());
+    hasher.write(
+        &serde_json::to_vec(&input.dependencies.features).expect("feature selection serializes"),
+    );
     let mut sources = Vec::new();
     collect_cache_sources(input.source_root, &mut sources)?;
     sources.sort();
@@ -3434,6 +3629,9 @@ fn module_cache_key(
     let mut hasher = Fnv1a::default();
     hasher.write(b"slopium-object-cache-v3");
     hasher.write(input.project.manifest_source.as_bytes());
+    hasher.write(
+        &serde_json::to_vec(&input.dependencies.features).expect("feature selection serializes"),
+    );
     hasher.write(input.target.as_bytes());
     hasher.write(input.profile_name.as_bytes());
     hasher.write(&[u8::from(input.test)]);
@@ -4155,6 +4353,339 @@ mod tests {
         let last = damaged.len() - 1;
         damaged[last] ^= 0xff;
         assert!(round_trips(&damaged, &digest).is_err());
+    }
+
+    #[test]
+    fn feature_selection_excludes_descendants_before_module_parsing() {
+        let root =
+            std::env::temp_dir().join(format!("slopium-feature-selection-{}", std::process::id()));
+        fs::create_dir_all(root.join("src/client")).unwrap();
+        fs::write(root.join("Slopium.toml"), "[package]\nname = \"codec\"\nversion = \"1.0.0\"\nsource = \"src\"\n[features.client]\nmodules = [\"client\"]\n").unwrap();
+        fs::write(root.join("src/lib.slp"), "(fn base () -> i32 1)\n").unwrap();
+        fs::write(root.join("src/client2.slp"), "(fn base2 () -> i32 2)\n").unwrap();
+        fs::write(root.join("src/client.slp"), "(broken").unwrap();
+        fs::write(root.join("src/client/nested.slp"), "(broken").unwrap();
+        let session =
+            Session::open(Some(root.join("Slopium.toml")), ResolveArgs::default()).unwrap();
+        let project = session.workspace.member("codec").unwrap();
+        let selection = session
+            .selection(project, "x86_64-unknown-linux-gnu")
+            .unwrap();
+        assert_eq!(selection.excluded, ["client", "client:nested"]);
+        let dependencies = session
+            .dependencies(project, "x86_64-unknown-linux-gnu")
+            .unwrap();
+        let units = codegen_module_units(project, &dependencies, &selection).unwrap();
+        assert_eq!(
+            units
+                .iter()
+                .map(|unit| unit.name.as_str())
+                .collect::<Vec<_>>(),
+            ["client2", "lib"]
+        );
+        let activation = project
+            .activation(&slopium_manifest::features::FeatureRequest {
+                features: ["client".into()].into_iter().collect(),
+                default_features: true,
+            })
+            .unwrap();
+        let selection =
+            activated_selection(project, "x86_64-unknown-linux-gnu", &activation).unwrap();
+        assert!(selection.excluded.is_empty());
+        assert!(codegen_module_units(project, &dependencies, &selection).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn effective_features_invalidate_artifact_and_object_cache_keys() {
+        let root =
+            std::env::temp_dir().join(format!("slopium-feature-cache-{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Slopium.toml"),
+            "[package]\nname = \"feature-cache\"\nversion = \"1.0.0\"\nsource = \"src\"\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/lib.slp"), "(fn base () -> i32 0)\n").unwrap();
+        let project = load_project(Some(root.join("Slopium.toml"))).unwrap();
+        let source_root = project.source_root().unwrap();
+        let compiler = std::env::current_exe().unwrap();
+        let dependencies = Dependencies::default();
+        let input = CacheInputs {
+            project: &project,
+            source_root: &source_root,
+            dependencies: &dependencies,
+            target: "x86_64-unknown-linux-gnu",
+            profile_name: "dev",
+            profile: None,
+            test: false,
+            compiler: &compiler,
+            runtimes: &[],
+            cc: "cc",
+        };
+        let mut selected = dependencies.clone();
+        selected
+            .features
+            .insert(project.name.clone(), vec!["client".into()]);
+        let changed = CacheInputs {
+            dependencies: &selected,
+            ..input
+        };
+        let unit = ModuleCacheUnit {
+            name: "lib".into(),
+            source: "(fn base () -> i32 0)".into(),
+            interface: "fn base()->i32".into(),
+            has_generics: false,
+        };
+        assert_ne!(cache_key(input).unwrap(), cache_key(changed).unwrap());
+        assert_ne!(
+            module_cache_key(input, &unit, &[]).unwrap(),
+            module_cache_key(changed, &unit, &[]).unwrap()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn feature_flags_are_scoped_to_graph_selection_commands() {
+        for command in ["check", "build", "run", "test", "tree"] {
+            assert!(
+                Cli::try_parse_from([
+                    "slopium",
+                    command,
+                    "--features",
+                    "client,wire",
+                    "--features",
+                    "extra",
+                    "--no-default-features"
+                ])
+                .is_ok(),
+                "{command}"
+            );
+            assert!(
+                Cli::try_parse_from([
+                    "slopium",
+                    command,
+                    "--all-features",
+                    "--no-default-features"
+                ])
+                .is_ok(),
+                "{command}"
+            );
+            assert!(Cli::try_parse_from([
+                "slopium",
+                command,
+                "--all-features",
+                "--features",
+                "client"
+            ])
+            .is_err());
+            assert!(Cli::try_parse_from(["slopium", command, "--features", ""]).is_err());
+        }
+        for command in [
+            "fmt", "fix", "clean", "package", "verify", "update", "vendor",
+        ] {
+            assert!(
+                Cli::try_parse_from(["slopium", command, "--all-features"]).is_err(),
+                "{command}"
+            );
+        }
+        let cli = Cli::try_parse_from([
+            "slopium",
+            "build",
+            "--features",
+            "client,wire",
+            "--features",
+            "extra",
+        ])
+        .unwrap();
+        let Commands::Build(args) = cli.command else {
+            panic!("expected build")
+        };
+        assert_eq!(args.features.features, ["client", "wire", "extra"]);
+    }
+
+    #[test]
+    fn cli_root_requests_share_workspace_and_read_only_analysis_without_becoming_sticky() {
+        let root = std::env::temp_dir().join(format!(
+            "slopium-cli-features-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("app/src")).unwrap();
+        fs::create_dir_all(root.join("codec/src")).unwrap();
+        fs::write(
+            root.join("Slopium.toml"),
+            "[workspace]\nmembers = [\"app\", \"codec\"]\n",
+        )
+        .unwrap();
+        fs::write(root.join("app/Slopium.toml"), "[package]\nname = \"app\"\nversion = \"1.0.0\"\nsource = \"src\"\n[dependencies]\ncodec = { path = \"../codec\", default-features = false }\n[features]\ndefault = [\"wire\"]\n[features.wire]\n[features.client]\n").unwrap();
+        fs::write(root.join("app/src/main.slp"), "(fn main () -> i32 0)\n").unwrap();
+        fs::write(root.join("codec/Slopium.toml"), "[package]\nname = \"codec\"\nversion = \"1.0.0\"\nsource = \"src\"\n[dependencies]\nmissing = { path = \"../missing\", optional = true }\n[features]\ndefault = [\"wire\"]\n[features.wire]\n[features.client]\nmodules = [\"client\"]\n[features.broken]\ndependencies = [\"missing\"]\n").unwrap();
+        fs::write(root.join("codec/src/lib.slp"), "(fn base () -> i32 0)\n").unwrap();
+        let manifest = Some(root.join("app/Slopium.toml"));
+        let select = SelectArgs {
+            package: Some("codec".into()),
+            workspace: false,
+        };
+        let flags = FeatureArgs {
+            features: vec!["client".into()],
+            no_default_features: true,
+            all_features: false,
+        };
+        let requests = flags
+            .requests(&open_workspace(manifest.clone()).unwrap(), &select)
+            .unwrap();
+        assert_eq!(
+            requests.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["codec"]
+        );
+        let session = Session::open_selected(
+            manifest.clone(),
+            ResolveArgs::default(),
+            &flags,
+            &select,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            session.resolution.packages["codec"].activation.features,
+            ["client".into()].into_iter().collect()
+        );
+        assert_eq!(
+            session.resolution.packages["app"].activation.features,
+            ["wire".into()].into_iter().collect()
+        );
+        let lock_path = root.join("Slopium.lock");
+        let before = fs::read(&lock_path).unwrap();
+        let lock = Lockfile::parse(std::str::from_utf8(&before).unwrap()).unwrap();
+        assert_eq!(lock.root_features, requests);
+        let editor = Session::open_selected(
+            manifest.clone(),
+            ResolveArgs::default(),
+            &FeatureArgs::default(),
+            &select,
+            true,
+        )
+        .unwrap();
+        assert_eq!(editor.resolution.root_features, requests);
+        assert_eq!(fs::read(&lock_path).unwrap(), before);
+        let maintenance = Session::open(manifest.clone(), ResolveArgs::default()).unwrap();
+        assert_eq!(maintenance.resolution.root_features, requests);
+        let locked = ResolveArgs {
+            frozen: true,
+            ..ResolveArgs::default()
+        };
+        Session::open_selected(manifest.clone(), locked, &flags, &select, false).unwrap();
+        let error = Session::open_selected(
+            manifest.clone(),
+            locked,
+            &FeatureArgs::default(),
+            &select,
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            error.starts_with("SL1082") && error.contains("root features"),
+            "{error}"
+        );
+        let broken = FeatureArgs {
+            features: vec!["broken".into()],
+            ..FeatureArgs::default()
+        };
+        let error =
+            Session::open_selected(manifest.clone(), locked, &broken, &select, false).unwrap_err();
+        assert!(error.starts_with("SL1082"), "{error}");
+        assert!(!root.join("missing").exists());
+        let no_defaults = FeatureArgs {
+            no_default_features: true,
+            ..FeatureArgs::default()
+        };
+        let temporary = Session::open_selected(
+            manifest.clone(),
+            ResolveArgs::default(),
+            &no_defaults,
+            &select,
+            true,
+        )
+        .unwrap();
+        assert!(temporary.resolution.packages["codec"]
+            .activation
+            .features
+            .is_empty());
+        assert_eq!(fs::read(&lock_path).unwrap(), before);
+        let defaults = Session::open_selected(
+            manifest.clone(),
+            ResolveArgs::default(),
+            &FeatureArgs::default(),
+            &select,
+            false,
+        )
+        .unwrap();
+        assert!(defaults.resolution.root_features.is_empty());
+        assert_eq!(
+            defaults.resolution.packages["codec"].activation.features,
+            ["wire".into()].into_iter().collect()
+        );
+        // Same effective closure, different root intent is still a frozen change.
+        let explicit_wire = FeatureArgs {
+            features: vec!["wire".into()],
+            ..FeatureArgs::default()
+        };
+        let error =
+            Session::open_selected(manifest.clone(), locked, &explicit_wire, &select, false)
+                .unwrap_err();
+        assert!(error.starts_with("SL1082"), "{error}");
+        let workspace = open_workspace(manifest.clone()).unwrap();
+        let every = SelectArgs {
+            workspace: true,
+            ..SelectArgs::default()
+        };
+        assert_eq!(flags.requests(&workspace, &every).unwrap().len(), 2);
+        let all = FeatureArgs {
+            all_features: true,
+            ..FeatureArgs::default()
+        };
+        assert_eq!(
+            all.requests(&workspace, &select).unwrap()["codec"].features,
+            ["broken".into(), "client".into(), "wire".into()]
+                .into_iter()
+                .collect()
+        );
+        let unknown = FeatureArgs {
+            features: vec!["broken".into()],
+            ..FeatureArgs::default()
+        };
+        let error = unknown.requests(&workspace, &every).unwrap_err();
+        assert!(
+            error.contains("SL1053")
+                && error.contains("Slopium.toml:")
+                && error.contains("unknown feature `broken`"),
+            "{error}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn generated_completions_include_root_feature_flags() {
+        for shell in [
+            Shell::Bash,
+            Shell::Fish,
+            Shell::Zsh,
+            Shell::Elvish,
+            Shell::PowerShell,
+        ] {
+            let mut bytes = Vec::new();
+            generate(shell, &mut Cli::command(), "slopium", &mut bytes);
+            let text = String::from_utf8(bytes).unwrap();
+            let prefix = if shell == Shell::Fish { "-l " } else { "--" };
+            for name in ["features", "all-features", "no-default-features"] {
+                assert!(
+                    text.contains(&format!("{prefix}{name}")),
+                    "{shell:?}: {name}"
+                );
+            }
+        }
     }
 }
 

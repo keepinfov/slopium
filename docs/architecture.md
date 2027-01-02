@@ -639,7 +639,8 @@ SDK declaration and exact private extern rows with std package provenance;
 package analysis rejects FD-bearing SDK exports before wrappers can expose raw
 adoption. Construction and record patterns are refused. Structural Clone's
 fixed point marks the leaf impossible, propagating only through stored fields.
-The compiler protocol is `9`, invalidating caches made before this ABI rule.
+The descriptor ABI entered in compiler protocol `9`; current protocol `10` also
+carries explicit disabled-module diagnostic origins (`D-204`).
 
 MIR retains normal affine liveness and `D-185`'s initialized-owner flags. Zero
 is a valid active descriptor, never a heap-null test. A borrow is a slot address
@@ -1138,3 +1139,34 @@ remain unchanged. Full-operation tests compile the real wrapper for both
 profiles/targets; mutated wrappers reset budgets or change error domains and
 must fail the same native oracle. This is sequential bounded fallback, not
 parallel address racing, a new runtime or an HTTP timeout implementation.
+
+## Package feature selection
+
+`D-204` adds whole-module component activation to the manifest layer. One
+backtracking workspace search unions active incoming feature/default requests,
+closes acyclic prerequisites and adds newly enabled optional edges until the
+graph settles. Each member receives its reachable projection of that same
+activated graph. Inactive optional sources are not fetched or queried. Registry
+index metadata carries the definitions and edge requests; all of it, including
+inactive edges and source identities, is checked against the selected archive.
+
+The manager expands disabled logical module subtrees into exact compiler module
+exclusions before module-interface parsing and object generation. Both artifact
+and object cache identities include sorted effective feature sets. LSP resolves
+the same workspace graph offline and filters source files before reading,
+parsing or indexing them. Named target modules are selected by their logical
+name before feature gating, so renaming a file cannot bypass exclusion.
+
+The lock stores non-default root requests separately from effective feature
+closures. Normal graph-selection commands construct requests for selected roots;
+source-maintenance commands preserve the recorded requests. LSP and read-only
+saved diagnostics reuse that same intent, rather than trying to infer it from
+the unioned effective feature sets. Frozen checks compare root intent before
+following any newly activated optional source and final activation afterwards.
+
+The compiler still never reads a manifest or resolves dependencies. Its source
+inputs already contain the selected graph. `CompileOptions.disabled_features`
+and CLI `--disabled-feature MODULE=FEATURE` add diagnostic origins only: an
+`SL0450` missing-module error retains its import span and names the enabling
+feature when an explicitly disabled subtree matches. The map does not activate
+modules, affect typechecking, or introduce a feature predicate into the language.

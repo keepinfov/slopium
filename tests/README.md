@@ -422,3 +422,20 @@ Both native profiles run, both target profiles emit objects, and runtime/cross/
 object gates include the same fixture for memory tools and actual ARM execution.
 The old compiler must fail the new current-owner assertion; existing assertions
 and diagnostic expectations are not changed.
+
+## Package feature activation
+
+`scripts/features-check.sh` runs from the packaging gate with its own workspace,
+store and numbered logs under `target/features-check`. Actual native dev/release
+builds cover disabled malformed subtrees, shared workspace activation, exact
+root-package test counts, optional source admission, frozen growth/removal,
+cache freshness, root CLI/default selection, read-only editor selection and the
+disabled-import diagnostic span/note. Dependency suites
+are not run from the application: the test gate selects the codec member itself.
+With the cross C toolchain and qemu, the same gate builds and executes the
+base/client/base transitions as actual AArch64 ELF in dev and release. A missing
+tool is an explicit skip, and `SLOPIUM_STRICT=1` refuses that skip.
+`slopium-manifest` unit tests additionally cover registry metadata, backtracking,
+unknown/cyclic definitions, default inheritance, target-alias entry protection
+and lock-format migration. Core
+`feature_imports` tests retain `SL0450` spans and check namespace/subtree hints.

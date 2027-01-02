@@ -11,8 +11,8 @@ project's decision log.
 ## The freeze
 
 What this document describes is version 1 of the package format, and version 1
-is frozen: the archive's shape (`D-039`, `D-045`), the lockfile at format 2
-(`D-045`), the index layout (`D-052`) and the signature statement
+is frozen: the archive's shape (`D-039`, `D-045`), the index layout (`D-052`)
+and the signature statement
 `slopium-package-v1` (`D-056`) do not change under it. A package published
 today unpacks, verifies and builds under every later toolchain. The committed
 archive under `tests/frozen` is that promise as bytes — an archive an older
@@ -24,9 +24,8 @@ add is already in it:
 
 - a manifest key this toolchain does not know is reported and skipped
   (`D-128`, `SL1200`). That rule is itself part of the promise rather than a
-  leniency: it is what lets `features`, dev-dependencies and target-specific
-  dependencies exist after 1.0 without every new package breaking every older
-  toolchain;
+  leniency: it leaves room for future manifest keys without changing the
+  archive container. Package features are now known keys (`D-204`);
 - an unknown field in an index entry is ignored (`D-052`), so an index can
   come to say more without an older client refusing to read it.
 
@@ -403,6 +402,82 @@ The archive carries every target's file, because a package is one thing wherever
 it is built. What a build leaves out is decided when it runs, not when it is
 packaged.
 
+### Optional package components
+
+Package features select complete logical module subtrees and explicitly optional
+dependency edges (`D-204`); they are not expression predicates or conditional
+reexports. Modules not owned by a feature are always enabled. For example:
+
+```toml
+[dependencies]
+transport = { version = "^1", optional = true }
+
+[features]
+default = []
+
+[features.client]
+modules = ["client"]
+dependencies = ["transport"]
+requires = ["wire"]
+
+[features.wire]
+modules = ["wire"]
+```
+
+A consumer requests `codec = { version = "^1", features = ["client"] }`.
+`default-features = false` declines that dependency edge's default request.
+Requests union across active incoming edges: one edge cannot turn off another
+edge's request. Prerequisites only add features, must exist and must be acyclic.
+Optional edges have no implicit feature names. Module ownership must not overlap,
+and a feature cannot hide the entry module, including a logical target alias
+of an explicit or implicit entry file. `client` includes `client:tests` but
+not `client2`. Enabled modules cannot unconditionally import a disabled one.
+
+Workspace members share activation and one lock; each compiles only its reachable
+graph. An inherited dependency takes its source from `[workspace.dependencies]`
+and adds member feature requests. Optionality belongs on the member's entry.
+Decline inherited defaults on the workspace entry itself; a member cannot turn
+them off. An absent member override preserves the workspace setting.
+
+Disabled optional edges cause no source fetch or registry query. The archive,
+store tree, digest and signature still cover the whole package, not a feature
+variant. Index entries carry feature definitions plus dependency optionality and
+requests, omitting ordinary defaults for backwards-compatible plain index bytes.
+Before compilation, the selected manifest must agree with all that metadata,
+including inactive edges, sources and requests.
+
+Lock format 3 records sorted effective `features` for every active package. A
+selection change can change the active graph and is a lock change. Format 2
+remains readable for source/version pins but is not current: ordinary resolution
+migrates it, and locked/frozen operations refuse migration. Locked resolution
+rejects feature growth before following newly enabled optional edges, then
+checks exact final activation so feature removal cannot be silently ignored.
+
+Root selection flags on `build`, `check`, `run`, `test` and `tree` apply to the
+members selected by `-p` or `--workspace`. `--features client,wire` is repeatable;
+`--all-features` selects every named feature and conflicts with `--features`.
+`--no-default-features` declines only the selected roots' defaults, never another
+active incoming edge's request. Each named feature must exist in every selected
+member. Unselected members retain defaults. An ordinary invocation without root
+feature flags selects defaults again rather than replaying the previous CLI.
+
+Non-default root intent is recorded separately from effective package features:
+
+```toml
+[root-features.codec]
+features = ["client"]
+default-features = false
+```
+
+These sorted tables distinguish explicit root intent from incoming edge unions;
+absence means default requests. Frozen commands reject changes to either intent
+or effective activation, even when two requests produce the same closure. LSP
+and `check --read-only` reuse recorded root intent unless explicit feature flags
+are supplied to the read-only check, and never write selection back. Archive and
+source maintenance (`package`, `publish`, `vendor`, `verify`, `update`, `add`,
+`remove`) preserve recorded root intent, without exposing root selection flags.
+Formatting, fixing and cleaning do not resolve features or accept their flags.
+
 ### The edition a package is written in
 
 ```toml
@@ -566,6 +641,24 @@ That is what makes "Cargo and Nix resolve identical locked graphs" true by
 construction rather than by comparison: there is one resolver, it ran once, and
 both builds read what it wrote.
 
+Dependency feature requests need no extra bridge configuration: the manifest
+selects them and the lock pins their effective graph. Non-default root CLI
+requests still require the same flags as an ordinary frozen build (`D-204`).
+The bridge's default build phase selects defaults, not recorded CLI intent.
+For such a root variant, use the existing `buildPhase` override, retaining
+`--offline --locked` and the selected profile, for example:
+
+```nix
+buildPhase = ''
+  runHook preBuild
+  slopium build --offline --locked --release --features client
+  runHook postBuild
+'';
+```
+
+A different root request fails as a stale lock; the bridge does not silently
+change the graph or infer command-line intent from effective package features.
+
 Two limits. A git entry is refused by name (`SL1044`) — its checksum is the
 digest of an archive the toolchain normalizes out of an exported tree, which Nix
 cannot reproduce without running the toolchain, so no fixed-output derivation
@@ -577,7 +670,7 @@ copy of it.
 
 ## Checksums in the lock
 
-`Slopium.lock` is format 2 and records a `checksum` for every package whose
+`Slopium.lock` is format 3 (`D-204`) and records a `checksum` for every package whose
 bytes cannot change under it — the bundled library, a git commit, and a
 published version:
 
@@ -587,6 +680,7 @@ name = "std"
 version = "0.6.1"
 source = "toolchain"
 checksum = "6dbbb0a51db54af6b2e0382db44b087098353f301709a3ee1c9179b365552072"
+features = []
 dependencies = [
     "core",
 ]

@@ -5386,3 +5386,99 @@ from their original absolute monotonic deadline, not restart the old duration.
 The return code from `clock_nanosleep`, not unrelated `errno`, populates the
 existing last-error slot. No language syntax, freestanding hook or dependency
 changes are needed.
+
+## D-204 — activate package components before resolving their optional edges
+
+Status: approved · 2027-01-02 · clarifies `D-136`
+
+Package features select whole module subtrees and explicitly optional dependency
+edges, not expressions or declarations. `[features] default = []` and named
+feature tables such as `[features.client] modules = ["client"]` keep a protocol
+codec and pure reader available without its waiting client. A dependency asks
+for `features = ["client"]`; `default-features = false` declines that edge's
+default request. Feature tables may name `requires` features and `dependencies`
+optional edges. Unknown names, feature cycles, overlapping module ownership and
+exclusion of a package entry are errors. There is no implicit feature for a
+dependency, negation, mutually exclusive mode or conditional reexport. An
+unconditional module cannot import a disabled one. `D-136` still supplies only
+target annotations; no feature predicate or new language form is introduced.
+
+Activation is additive per resolved package identity. Union the feature and
+default requests from active incoming edges, close feature prerequisites, and
+only then follow newly active optional dependencies. A request cannot turn off
+another active request. Archive/store identity always describes the complete
+source package and never changes with selection. Lock the active graph and
+sorted effective features, not a speculative superset. A changed activation is
+a lock change; locked/frozen operations refuse stale selection. An inactive
+optional edge must not fetch its source or consult its registry. Registry
+metadata must describe activation faithfully and be checked against fetched
+manifests, rather than treating an optional dependency as unconditionally needed.
+
+The manager owns selection and passes explicit source/module inputs to the
+compiler, which still reads no manifest and performs no networking. Cache keys,
+build/check/test and LSP share the effective graph. Disabled-module diagnostics
+name the enabling feature; editor completions and navigation use the same
+selection. Disabled sources are absent before semantic analysis and codegen,
+not merely removed by the linker. The first client feature is opt-in in the
+current network milestone; no optional transport is added to the base codec.
+
+Workspace activation is shared across all members, because their lock describes
+one graph. Seed one search with every member as a fixed root, union requests on
+that graph, and give each member its reachable projection. A member compiled
+alone still uses the shared workspace selection. Root requests select named
+features of selected members; unselected members retain their defaults. An
+inherited dependency takes its source from the workspace, adds the member's
+feature requests, and may be optional in the member. Defaults on the workspace
+entry cannot be disabled by an inheriting member; decline them on the workspace
+entry itself; an attempt to disable inherited defaults is an error. Optionality belongs to members, not `[workspace.dependencies]`.
+
+Lock format 3 records effective features for every active package. Format 2
+remains readable as input for source/version pins but is not a current lock:
+ordinary resolution rewrites it, while locked/frozen operations refuse the
+migration. Registry entries missing activation fields mean no package features,
+required dependencies and default requests, preserving existing index bytes
+when no selection metadata is needed. Compare all dependency sources, requests,
+optionality and feature definitions against fetched manifests, including
+inactive edges; selection cannot hide a metadata disagreement.
+
+Disabled-module origins reach the compiler as diagnostic context, not feature
+predicates: qualified module subtree roots map to their enabling feature names.
+They do not change source discovery or activate anything. The compiler retains
+`SL0450` and the import's source span, adding an enable-feature note when a
+missing module belongs to an explicitly disabled subtree. The CLI carries this
+context with `--disabled-feature MODULE=FEATURE`; manager/compiler protocol 10
+prevents a new manager from silently invoking a compiler lacking that input.
+
+Root feature flags belong to `build`, `check`, `run`, `test` and `tree`, not to
+source-only formatting, fixing or cleaning. `--features` accepts repeatable,
+comma-separated local feature names; `--all-features` selects every named
+feature and conflicts with `--features`. `--no-default-features` declines the
+selected roots' defaults. Flags apply to each member selected by `-p` or
+`--workspace`; names must exist in each selected member. Without these flags,
+ordinary build/check/run/test/tree invocations select defaults, not sticky CLI
+state. All unselected members retain default requests; incoming active edges
+may still enable features of a selected member.
+
+The lock additionally records non-default root requests in sorted
+`[root-features.<member>]` tables, separately from effective package features.
+This preserves the distinction between root intent and incoming edge unions.
+LSP analysis and `check --read-only` without explicit feature flags reuse these
+requests; explicit flags on a read-only check override the root selection without
+writing it. Commands that maintain or inspect stored sources (`update`, `add`,
+`remove`, `package`, `publish`, `vendor`, `verify`) preserve the recorded root
+requests and expose no root feature flags. Effective feature equality alone is
+not enough for a frozen lock: changed root intent is also a lock change. Old
+format-3 locks without root tables mean default root requests. Unknown member
+requests and malformed root tables are refused rather than silently ignored.
+
+Opening an explicitly excluded source file does not reactivate it through the
+editor's standalone-analysis fallback. Its valid project context records an
+empty diagnostic result while retaining the file outside package inputs and
+indexes; context-resolution errors remain visible. Editing a disabled component
+therefore cannot produce false missing-import or missing-entry errors for an
+activation the manager never selected.
+
+Entry protection includes logical target aliases of the entry file, for both
+explicit executable entries and an implicit library entry. A differently named
+physical file does not permit a feature to exclude the module a package enters
+through; reject that definition while loading the manifest.

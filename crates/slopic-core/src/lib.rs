@@ -32,7 +32,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const COMPILER_PROTOCOL: u32 = 9;
+pub const COMPILER_PROTOCOL: u32 = 10;
 pub const STANDARD_LIBRARY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The half of the runtime a freestanding program can have: strings, lists,
@@ -97,6 +97,8 @@ pub struct CompileOptions {
     pub optimize: bool,
     pub codegen_module: Option<String>,
     pub language_items: LanguageItems,
+    /// Explicit diagnostic origins only; these never select sources (`D-204`).
+    pub disabled_features: std::collections::BTreeMap<String, String>,
     pub validate_entry_point: bool,
     /// Emit DWARF line tables, so a debugger can map an address back to the
     /// expression it came from.
@@ -125,6 +127,7 @@ impl Default for CompileOptions {
             optimize: false,
             codegen_module: None,
             language_items: LanguageItems::default(),
+            disabled_features: std::collections::BTreeMap::new(),
             validate_entry_point: true,
             debug: false,
             panic_abort: false,

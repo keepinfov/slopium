@@ -21,6 +21,8 @@ compiler="$workspace_dir/target/debug/slopic"
 manager="$workspace_dir/target/debug/slopium"
 export SLOPIUM_HOME="$scratch/home"
 
+"$workspace_dir/scripts/features-check.sh" "$compiler" "$manager"
+
 slopium() {
   env SLOPIC="$compiler" "$manager" "$@"
 }
@@ -93,11 +95,12 @@ cmp "$scratch/first.tar" \
 # does not know is reported and ignored rather than refused (`D-128`). The
 # archive carries the key verbatim: what is packaged here is what a later
 # toolchain reads, and rewriting it on the way through would defeat the point.
+# Feature selection is known; `future` deliberately remains an unknown key.
 
 cp "$project/Slopium.toml" "$scratch/manifest.known"
 {
   printf 'edition = "2031"\n\n'
-  sed 's/std = { toolchain = true }/std = { toolchain = true, features = ["io"] }/' \
+  sed 's/std = { toolchain = true }/std = { toolchain = true, future = ["io"] }/' \
     "$scratch/manifest.known"
   printf '\n[profile.dev]\nlto = "thin"\n'
 } >"$project/Slopium.toml"
@@ -107,7 +110,7 @@ slopium check >"$scratch/unknown.out" 2>&1 ||
 if [[ "$(grep --count 'SL1200' "$scratch/unknown.out")" != 3 ]]; then
   fail "the three unknown keys were not each reported once: $(cat "$scratch/unknown.out")"
 fi
-for key in 'edition' 'dependencies.std.features' 'profile.dev.lto'; do
+for key in 'edition' 'dependencies.std.future' 'profile.dev.lto'; do
   grep --quiet "sets .$key." "$scratch/unknown.out" ||
     fail "$key was not named: $(cat "$scratch/unknown.out")"
 done
@@ -116,6 +119,8 @@ slopium package >/dev/null 2>&1
 tar -xOf "$archive" generics-std-0.2.4/Slopium.toml >"$scratch/archived.toml"
 grep --quiet 'edition = "2031"' "$scratch/archived.toml" ||
   fail "the archive dropped a key the toolchain does not know"
+grep --quiet 'future = \["io"\]' "$scratch/archived.toml" ||
+  fail "the archive dropped the unknown dependency key"
 
 cp "$scratch/manifest.known" "$project/Slopium.toml"
 slopium package >/dev/null

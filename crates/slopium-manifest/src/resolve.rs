@@ -19,6 +19,7 @@
 
 use crate::archive::prefix_for;
 use crate::codes;
+use crate::features::{Activation, FeatureRequest, Features};
 use crate::manifest::{validate_package_name, Project, MANIFEST_FILE};
 use crate::registry::{IndexEntry, IndexSource};
 use crate::sha256::Digest;
@@ -28,7 +29,7 @@ use crate::std_library::{language_items_of, std_archive, toolchain_package};
 use crate::store::verify_tree;
 use crate::version::{Version, VersionReq};
 use crate::workspace::{load_project, Workspace};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -59,6 +60,7 @@ pub struct ResolvedPackage {
     /// change underneath the lock. A path dependency is a working tree and has
     /// none: hashing one would rewrite the lock on every keystroke.
     pub checksum: Option<Digest>,
+    pub activation: Activation,
 }
 
 impl ResolvedPackage {
@@ -92,11 +94,11 @@ impl Resolution {
 
 /// Every member of a workspace resolved, and the one graph they agree on.
 ///
-/// Members are resolved separately because each one compiles against its own
-/// dependencies, but they share a lockfile — so the union has to be a function,
-/// not a relation: one name, one version, whichever member reached it.
+/// Members share one search and one additive activation (`D-204`). Each build
+/// receives its reachable projection, not unrelated members or dependencies.
 #[derive(Clone, Debug)]
 pub struct WorkspaceResolution {
+    pub root_features: BTreeMap<String, FeatureRequest>,
     pub members: BTreeMap<String, Resolution>,
     /// Every package any member reaches, unique by name. This is what the lock
     /// records and what "the shared dependency appears once" means.
@@ -117,41 +119,61 @@ pub fn resolve_workspace(
     toolchain_version: &Version,
     sources: &Sources,
 ) -> Result<WorkspaceResolution, String> {
-    let mut members = BTreeMap::new();
-    let mut packages: BTreeMap<String, ResolvedPackage> = BTreeMap::new();
-    let mut reached_by: BTreeMap<String, String> = BTreeMap::new();
+    resolve_workspace_with_features(workspace, toolchain_version, sources, &BTreeMap::new())
+}
 
-    for (name, project) in &workspace.members {
-        let resolution = resolve(project, workspace, toolchain_version, sources)?;
-        for package in resolution.packages.values() {
-            match packages.get(&package.id.name) {
-                Some(existing) if existing.id == package.id => {}
-                Some(existing) if existing.id.version == package.id.version => {
-                    let first = &reached_by[&package.id.name];
-                    return Err(format!(
-                        "{}: `{}` is required from two sources in one workspace: `{}` through `{first}` and `{}` through `{name}`. One lockfile cannot record both",
-                        codes::TWO_SOURCES,
-                        package.id.name, existing.id.source, package.id.source
-                    ));
-                }
-                Some(existing) => {
-                    let first = &reached_by[&package.id.name];
-                    return Err(format!(
-                        "{}: `{}` is required at two versions in one workspace: {} through `{first}` and {} through `{name}`. One lockfile cannot record both",
-                        codes::TWO_VERSIONS,
-                        package.id.name, existing.id.version, package.id.version
-                    ));
-                }
-                None => {
-                    reached_by.insert(package.id.name.clone(), name.clone());
-                    packages.insert(package.id.name.clone(), package.clone());
-                }
-            }
-        }
-        members.insert(name.clone(), resolution);
+/// One selection shared by the workspace lock, projected per member afterwards.
+pub fn resolve_workspace_with_features(
+    workspace: &Workspace,
+    toolchain_version: &Version,
+    sources: &Sources,
+    requests: &BTreeMap<String, FeatureRequest>,
+) -> Result<WorkspaceResolution, String> {
+    for name in requests.keys() {
+        workspace.member(name)?;
     }
-
-    Ok(WorkspaceResolution { members, packages })
+    let context = Context {
+        workspace,
+        toolchain_version,
+        sources,
+    };
+    let mut chosen = BTreeMap::new();
+    let mut pending = VecDeque::new();
+    for (name, project) in &workspace.members {
+        let mut package = context.root_package(project);
+        context.activate(
+            &mut package,
+            requests.get(name).unwrap_or(&FeatureRequest::default()),
+        )?;
+        pending.extend(package.needs.iter().cloned());
+        chosen.insert(name.clone(), package);
+    }
+    let solved = context.solve(pending, chosen)?;
+    let packages = resolved_packages(solved);
+    let mut members = BTreeMap::new();
+    for name in workspace.members.keys() {
+        let root = packages[name].id.clone();
+        let mut reachable = BTreeMap::new();
+        let mut pending = vec![name.clone()];
+        while let Some(name) = pending.pop() {
+            if reachable.contains_key(&name) {
+                continue;
+            }
+            let package = &packages[&name];
+            pending.extend(package.dependencies.iter().cloned());
+            reachable.insert(name, package.clone());
+        }
+        members.insert(name.clone(), resolution(root, reachable)?);
+    }
+    Ok(WorkspaceResolution {
+        root_features: requests
+            .iter()
+            .filter(|(_, request)| !request.is_default())
+            .map(|(name, request)| (name.clone(), request.clone()))
+            .collect(),
+        members,
+        packages,
+    })
 }
 
 /// A source as one requirement names it: the manifest's `SourceSpec` with the
@@ -220,6 +242,7 @@ struct Need {
     name: String,
     requirement: VersionReq,
     want: Want,
+    request: FeatureRequest,
 }
 
 /// One package chosen for a name, and what choosing it demands.
@@ -235,6 +258,8 @@ struct Chosen {
     /// against it once the graph settles (`D-055`).
     entry: Option<IndexEntry>,
     needs: Vec<Need>,
+    request: FeatureRequest,
+    activation: Activation,
 }
 
 impl Chosen {
@@ -294,56 +319,38 @@ pub fn resolve(
     toolchain_version: &Version,
     sources: &Sources,
 ) -> Result<Resolution, String> {
+    resolve_with_features(
+        root,
+        workspace,
+        toolchain_version,
+        sources,
+        &FeatureRequest::default(),
+    )
+}
+
+pub fn resolve_with_features(
+    root: &Project,
+    workspace: &Workspace,
+    toolchain_version: &Version,
+    sources: &Sources,
+    request: &FeatureRequest,
+) -> Result<Resolution, String> {
     let context = Context {
         workspace,
         toolchain_version,
         sources,
     };
-    let root_id = PackageId {
-        name: root.name.clone(),
-        version: root.version.clone(),
-        source: SourceId::Path(root.root.clone()),
-    };
-    let needs = context.needs_of(root, &root_id)?;
+    let mut package = context.root_package(root);
+    context.activate(&mut package, request)?;
+    let root_id = package.id.clone();
+    let pending = VecDeque::from(package.needs.clone());
+    let chosen = BTreeMap::from([(root.name.clone(), package)]);
+    let solved = context.solve(pending, chosen)?;
+    resolution(root_id, resolved_packages(solved))
+}
 
-    let mut chosen = BTreeMap::new();
-    chosen.insert(
-        root_id.name.clone(),
-        Chosen {
-            id: root_id.clone(),
-            checksum: None,
-            project: Some(root.clone()),
-            entry: None,
-            needs: needs.clone(),
-        },
-    );
-
-    let mut failure = Failure::default();
-    let solved = context
-        .search(VecDeque::from(needs.clone()), chosen, 0, &mut failure)?
-        .ok_or_else(|| {
-            failure
-                .reason
-                .unwrap_or_else(|| format!("cannot resolve the dependencies of `{}`", root_id.name))
-        })?;
-    let solved = context.settle(solved)?;
-
-    // Language items come from the root's own direct dependencies, in the order
-    // its manifest lists them, so two of them are reported the same way twice.
-    let mut language_items = Vec::new();
-    let mut language_item_source = None;
-    for need in &needs {
-        let chosen = &solved[&need.name];
-        collect_language_items(
-            &need.name,
-            &chosen.id,
-            chosen.project.as_ref(),
-            &mut language_items,
-            &mut language_item_source,
-        )?;
-    }
-
-    let packages: BTreeMap<String, ResolvedPackage> = solved
+fn resolved_packages(solved: BTreeMap<String, Chosen>) -> BTreeMap<String, ResolvedPackage> {
+    solved
         .into_iter()
         .map(|(name, chosen)| {
             (
@@ -353,20 +360,133 @@ pub fn resolve(
                     id: chosen.id,
                     project: chosen.project,
                     checksum: chosen.checksum,
+                    activation: chosen.activation,
                 },
             )
         })
-        .collect();
-    reject_cycles(&packages, &root_id.name)?;
+        .collect()
+}
 
+fn resolution(
+    root: PackageId,
+    packages: BTreeMap<String, ResolvedPackage>,
+) -> Result<Resolution, String> {
+    reject_cycles(&packages, &root.name)?;
+    let mut language_items = Vec::new();
+    let mut language_item_source = None;
+    for name in &packages[&root.name].dependencies {
+        let package = &packages[name];
+        collect_language_items(
+            name,
+            &package.id,
+            package.project.as_ref(),
+            &mut language_items,
+            &mut language_item_source,
+        )?;
+    }
     Ok(Resolution {
-        root: root_id,
+        root,
         packages,
         language_items,
     })
 }
 
 impl Context<'_> {
+    fn root_package(&self, root: &Project) -> Chosen {
+        Chosen {
+            id: PackageId {
+                name: root.name.clone(),
+                version: root.version.clone(),
+                source: SourceId::Path(root.root.clone()),
+            },
+            checksum: None,
+            project: Some(root.clone()),
+            entry: None,
+            needs: Vec::new(),
+            request: FeatureRequest {
+                default_features: false,
+                ..FeatureRequest::default()
+            },
+            activation: Activation::default(),
+        }
+    }
+
+    fn solve(
+        &self,
+        pending: VecDeque<Need>,
+        chosen: BTreeMap<String, Chosen>,
+    ) -> Result<BTreeMap<String, Chosen>, String> {
+        let mut failure = Failure::default();
+        let solved = self
+            .search(pending, chosen, 0, &mut failure)?
+            .ok_or_else(|| {
+                failure
+                    .reason
+                    .unwrap_or_else(|| "cannot resolve workspace dependencies".into())
+            })?;
+        for package in solved.values() {
+            self.sources
+                .check_features(&package.id.name, &package.activation.features, true)?;
+        }
+        self.settle(solved)
+    }
+
+    fn activate(&self, package: &mut Chosen, request: &FeatureRequest) -> Result<(), String> {
+        package.request.merge(request);
+        let activation = if let Some(project) = &package.project {
+            project.activation(&package.request)?
+        } else {
+            let empty = Features::default();
+            let definitions = package
+                .entry
+                .as_ref()
+                .map_or(&empty, |entry| &entry.features);
+            let optional = package
+                .entry
+                .as_ref()
+                .map(|entry| {
+                    entry
+                        .dependencies
+                        .iter()
+                        .filter(|dependency| dependency.optional)
+                        .map(|dependency| dependency.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            definitions.activate(&package.request, &optional, None)?
+        };
+        self.sources
+            .check_features(&package.id.name, &activation.features, false)?;
+        if let Some(project) = &package.project {
+            package.needs = self.needs_of(project, &package.id, &activation)?;
+        } else if let Some(entry) = &package.entry {
+            let SourceId::Registry { index } = &package.id.source else {
+                unreachable!()
+            };
+            package.needs = entry
+                .dependencies
+                .iter()
+                .filter(|dependency| {
+                    !dependency.optional || activation.dependencies.contains(&dependency.name)
+                })
+                .map(|dependency| Need {
+                    dependent: package.id.name.clone(),
+                    name: dependency.name.clone(),
+                    requirement: dependency.requirement.clone(),
+                    request: dependency.request.clone(),
+                    want: match dependency.source {
+                        IndexSource::SameIndex => Want::Registry {
+                            index: index.clone(),
+                        },
+                        IndexSource::Toolchain => Want::Toolchain,
+                    },
+                })
+                .collect();
+        }
+        package.activation = activation;
+        Ok(())
+    }
+
     /// Satisfy `pending` against `chosen`, or answer that this branch cannot.
     ///
     /// `Err` is a failure of the machinery — an unreadable manifest, a registry
@@ -387,6 +507,21 @@ impl Context<'_> {
             if need.requirement.matches(&existing.id.version)
                 && need.want.matches(&existing.id.source)
             {
+                let mut chosen = chosen;
+                let package = chosen.get_mut(&need.name).unwrap();
+                let previous: BTreeSet<_> =
+                    package.needs.iter().map(|need| need.name.clone()).collect();
+                if let Err(reason) = self.activate(package, &need.request) {
+                    failure.record(depth, reason);
+                    return Ok(None);
+                }
+                pending.extend(
+                    package
+                        .needs
+                        .iter()
+                        .filter(|need| !previous.contains(&need.name))
+                        .cloned(),
+                );
                 return self.search(pending, chosen, depth + 1, failure);
             }
             let options = self.options(&need, false)?;
@@ -434,6 +569,11 @@ impl Context<'_> {
             return Ok(None);
         }
         for candidate in matching {
+            let mut candidate = candidate.clone();
+            if let Err(reason) = self.activate(&mut candidate, &need.request) {
+                failure.record(depth, reason);
+                continue;
+            }
             let mut pending = pending.clone();
             pending.extend(candidate.needs.iter().cloned());
             let mut chosen = chosen.clone();
@@ -534,13 +674,18 @@ impl Context<'_> {
             version: project.version.clone(),
             source: SourceId::Path(project.root.clone()),
         };
-        let needs = self.needs_of(&project, &id)?;
+        let needs = Vec::new();
         Ok(Chosen {
             id,
             checksum: None,
             project: Some(project),
             entry: None,
             needs,
+            request: FeatureRequest {
+                default_features: false,
+                ..FeatureRequest::default()
+            },
+            activation: Activation::default(),
         })
     }
 
@@ -568,7 +713,7 @@ impl Context<'_> {
         // A replacement declares its own needs; the bundled copy's are the
         // table's.
         let needs = match &project {
-            Some(project) => self.needs_of(project, &id)?,
+            Some(_) => Vec::new(),
             None => bundled
                 .dependencies
                 .iter()
@@ -580,6 +725,7 @@ impl Context<'_> {
                     // the source, and the toolchain has exactly one of these.
                     requirement: VersionReq::any(),
                     want: Want::Toolchain,
+                    request: FeatureRequest::default(),
                 })
                 .collect(),
         };
@@ -589,6 +735,11 @@ impl Context<'_> {
             project,
             entry: None,
             needs,
+            request: FeatureRequest {
+                default_features: false,
+                ..FeatureRequest::default()
+            },
+            activation: Activation::default(),
         })
     }
 
@@ -614,13 +765,18 @@ impl Context<'_> {
                 project.version
             ));
         }
-        let needs = self.needs_of(&project, &id)?;
+        let needs = Vec::new();
         Ok(Chosen {
             id,
             checksum: Some(pin.checksum),
             project: Some(project),
             entry: None,
             needs,
+            request: FeatureRequest {
+                default_features: false,
+                ..FeatureRequest::default()
+            },
+            activation: Activation::default(),
         })
     }
 
@@ -645,13 +801,18 @@ impl Context<'_> {
             source: pin.source.clone(),
         };
         let project = self.materialize(&id, &checksum)?;
-        let needs = self.needs_of(&project, &id)?;
+        let needs = Vec::new();
         Ok(Chosen {
             id,
             checksum: Some(checksum),
             project: Some(project),
             entry: None,
             needs,
+            request: FeatureRequest {
+                default_features: false,
+                ..FeatureRequest::default()
+            },
+            activation: Activation::default(),
         })
     }
 
@@ -669,27 +830,18 @@ impl Context<'_> {
                 index: index.to_owned(),
             },
         };
-        let needs = entry
-            .dependencies
-            .iter()
-            .map(|dependency| Need {
-                dependent: id.name.clone(),
-                name: dependency.name.clone(),
-                requirement: dependency.requirement.clone(),
-                want: match dependency.source {
-                    IndexSource::SameIndex => Want::Registry {
-                        index: index.to_owned(),
-                    },
-                    IndexSource::Toolchain => Want::Toolchain,
-                },
-            })
-            .collect();
+        let needs = Vec::new();
         Ok(Chosen {
             id,
             checksum: Some(entry.checksum),
             project: None,
             entry: Some(entry),
             needs,
+            request: FeatureRequest {
+                default_features: false,
+                ..FeatureRequest::default()
+            },
+            activation: Activation::default(),
         })
     }
 
@@ -729,10 +881,11 @@ impl Context<'_> {
                         project.version
                     ));
                 }
-                let declared = self.needs_of(&project, &package.id)?;
-                check_against_index(&package, &declared)?;
-                package.needs = declared;
+                self.needs_of(&project, &package.id, &package.activation)?;
+                check_against_index(&package, &project)?;
                 package.project = Some(project);
+                let request = package.request.clone();
+                self.activate(&mut package, &request)?;
             }
             settled.insert(name, package);
         }
@@ -740,14 +893,23 @@ impl Context<'_> {
     }
 
     /// Every dependency a manifest declares, as requirements to satisfy.
-    fn needs_of(&self, project: &Project, id: &PackageId) -> Result<Vec<Need>, String> {
+    fn needs_of(
+        &self,
+        project: &Project,
+        id: &PackageId,
+        activation: &Activation,
+    ) -> Result<Vec<Need>, String> {
         let mut needs = Vec::new();
         for (declared, spec) in &project.dependencies {
             validate_package_name(declared)?;
+            if spec.optional && !activation.dependencies.contains(declared) {
+                continue;
+            }
             needs.push(Need {
                 dependent: project.name.clone(),
                 name: declared.clone(),
                 requirement: spec.requirement(),
+                request: spec.request(),
                 want: self.want(declared, spec.source(declared)?, project, id)?,
             });
         }
@@ -905,41 +1067,48 @@ fn versions(versions: &[Version]) -> String {
 
 /// `D-055`: the index makes resolution fast and is trusted for nothing else,
 /// so what the archive turns out to declare has to be what selected it.
-fn check_against_index(package: &Chosen, declared: &[Need]) -> Result<(), String> {
+fn check_against_index(package: &Chosen, project: &Project) -> Result<(), String> {
     let Some(entry) = &package.entry else {
         return Ok(());
     };
-    let mut published: Vec<(String, String)> = entry
-        .dependencies
-        .iter()
-        .map(|dependency| (dependency.name.clone(), dependency.requirement.to_string()))
-        .collect();
-    let mut actual: Vec<(String, String)> = declared
-        .iter()
-        .map(|need| (need.name.clone(), need.requirement.to_string()))
-        .collect();
-    published.sort();
-    actual.sort();
-    if published == actual {
+    let mut declared = Vec::new();
+    for (name, spec) in &project.dependencies {
+        let source = match spec.source(name)? {
+            SourceSpec::Toolchain => IndexSource::Toolchain,
+            SourceSpec::Registry { registry } if registry == DEFAULT_REGISTRY => {
+                IndexSource::SameIndex
+            }
+            _ => {
+                return Err(format!(
+                    "{}: `{}` has dependency `{name}` not described by its registry index",
+                    codes::INDEX_DISAGREEMENT,
+                    package.id
+                ))
+            }
+        };
+        declared.push(crate::registry::IndexDependency {
+            name: name.clone(),
+            requirement: spec.requirement(),
+            source,
+            optional: spec.optional,
+            request: spec.request(),
+        });
+    }
+    let mut published = entry.dependencies.clone();
+    published.sort_by(|left, right| left.name.cmp(&right.name));
+    if published == declared && entry.features == project.features {
         return Ok(());
     }
-    let render = |entries: &[(String, String)]| {
-        if entries.is_empty() {
-            "nothing".to_owned()
-        } else {
-            entries
-                .iter()
-                .map(|(name, requirement)| format!("`{name}` {requirement}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        }
+    let names = |dependencies: &[crate::registry::IndexDependency]| {
+        dependencies
+            .iter()
+            .map(|dep| format!("`{}` {}", dep.name, dep.requirement))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     Err(format!(
-        "{}: the index says `{}` requires {}, but its manifest requires {}. The index is what selected it, so the two have to agree",
-        codes::INDEX_DISAGREEMENT,
-        package.id,
-        render(&published),
-        render(&actual)
+        "{}: the index dependency and feature metadata for `{}` disagrees with its manifest (index: {}; manifest: {}); sources, requests, optional edges and definitions must agree, including inactive edges",
+        codes::INDEX_DISAGREEMENT, package.id, names(&published), names(&declared)
     ))
 }
 
@@ -1218,8 +1387,11 @@ mod tests {
                             name: (*name).to_owned(),
                             requirement: VersionReq::parse(requirement).unwrap(),
                             source: IndexSource::SameIndex,
+                            optional: false,
+                            request: FeatureRequest::default(),
                         })
                         .collect(),
+                    features: Features::default(),
                     checksum,
                     yanked: false,
                     signature,
@@ -1801,6 +1973,7 @@ mod tests {
                 name: "geometry".to_owned(),
                 version: Version::new(1, 1, 0),
                 dependencies: Vec::new(),
+                features: Features::default(),
                 checksum,
                 yanked: true,
                 signature: None,
@@ -1835,6 +2008,7 @@ mod tests {
                 name: "geometry".to_owned(),
                 version: Version::new(1, 0, 0),
                 dependencies: Vec::new(),
+                features: Features::default(),
                 checksum,
                 yanked: false,
                 signature: None,
@@ -1865,6 +2039,7 @@ mod tests {
                 name: "geometry".to_owned(),
                 version: Version::new(1, 0, 0),
                 dependencies: Vec::new(),
+                features: Features::default(),
                 checksum,
                 yanked: false,
                 signature: None,
@@ -1970,6 +2145,7 @@ mod tests {
                 name: "geometry".to_owned(),
                 version: Version::new(1, 0, 0),
                 dependencies: Vec::new(),
+                features: Features::default(),
                 checksum,
                 yanked: false,
                 signature: Some(key.sign("units", &Version::new(1, 0, 0), &checksum)),
@@ -2043,5 +2219,391 @@ mod tests {
         );
         let error = workspace.resolve("application").unwrap_err();
         assert!(error.contains("absent"), "{error}");
+    }
+
+    fn feature_names(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).into()).collect()
+    }
+
+    fn append_features(workspace: &Workspace, name: &str, definitions: &str) {
+        let manifest = workspace.root.join(name).join(MANIFEST_FILE);
+        let mut text = fs::read_to_string(&manifest).unwrap();
+        text.push_str(definitions);
+        fs::write(manifest, text).unwrap();
+    }
+
+    #[test]
+    fn inactive_optional_sources_are_not_opened_or_consulted_offline() {
+        let workspace = Workspace::new("features-no-fetch");
+        workspace.package("codec", "1.0.0", "absent = { path = \"../missing\", optional = true }\nremote = { version = \"1\", registry = \"unconfigured\", optional = true }\n");
+        append_features(&workspace, "codec", "\n[features.client]\nmodules = [\"client\"]\ndependencies = [\"absent\", \"remote\"]\n");
+        let loaded =
+            crate::workspace::load_workspace(Some(workspace.root.join("codec/Slopium.toml")))
+                .unwrap();
+        let sources = Sources::new(
+            crate::store::Store::at(workspace.root.join(".offline-store")),
+            crate::store::Access::Offline,
+            false,
+        );
+        let result = super::resolve(
+            loaded.member("codec").unwrap(),
+            &loaded,
+            &Version::new(0, 3, 7),
+            &sources,
+        )
+        .unwrap();
+        assert_eq!(result.packages.len(), 1);
+        assert_eq!(
+            result.packages["codec"]
+                .activation
+                .required_feature("client:extra"),
+            Some("client")
+        );
+        assert!(!workspace.root.join(".offline-store").exists());
+    }
+
+    #[test]
+    fn late_diamond_requests_activate_new_optional_edges() {
+        let workspace = Workspace::new("features-diamond");
+        workspace.package("transport", "1.0.0", "");
+        workspace.package(
+            "codec",
+            "1.0.0",
+            "transport = { path = \"../transport\", optional = true }\n",
+        );
+        append_features(&workspace, "codec", "\n[features.client]\nmodules = [\"client\"]\ndependencies = [\"transport\"]\nrequires = [\"wire\"]\n[features.wire]\nmodules = [\"wire\"]\n");
+        workspace.package(
+            "left",
+            "1.0.0",
+            "codec = { path = \"../codec\", default-features = false }\n",
+        );
+        workspace.package(
+            "right",
+            "1.0.0",
+            "codec = { path = \"../codec\", features = [\"client\"] }\n",
+        );
+        workspace.package(
+            "application",
+            "1.0.0",
+            "left = { path = \"../left\" }\nright = { path = \"../right\" }\n",
+        );
+        let result = workspace.resolve("application").unwrap();
+        assert_eq!(
+            result.packages["codec"].activation.features,
+            feature_names(&["client", "wire"])
+        );
+        assert_eq!(result.packages["codec"].dependencies, ["transport"]);
+        assert_eq!(result.packages.len(), 5);
+    }
+
+    #[test]
+    fn workspace_members_share_activation_but_not_unreachable_packages() {
+        let workspace = Workspace::new("features-workspace");
+        workspace.write_manifest(
+            MANIFEST_FILE,
+            "[workspace]\nmembers = [\"left\", \"right\", \"isolated\"]\n",
+        );
+        workspace.package("transport", "1.0.0", "");
+        workspace.package(
+            "codec",
+            "1.0.0",
+            "transport = { path = \"../transport\", optional = true }\n",
+        );
+        append_features(
+            &workspace,
+            "codec",
+            "\n[features.client]\nmodules = [\"client\"]\ndependencies = [\"transport\"]\n",
+        );
+        workspace.package(
+            "left",
+            "1.0.0",
+            "codec = { path = \"../codec\", default-features = false }\n",
+        );
+        workspace.package(
+            "right",
+            "1.0.0",
+            "codec = { path = \"../codec\", features = [\"client\"] }\n",
+        );
+        workspace.package("isolated", "1.0.0", "");
+        let loaded =
+            crate::workspace::load_workspace(Some(workspace.root.join(MANIFEST_FILE))).unwrap();
+        let result =
+            resolve_workspace(&loaded, &Version::new(0, 3, 7), &workspace.sources()).unwrap();
+        for member in ["left", "right"] {
+            let packages = &result.members[member].packages;
+            assert!(packages["codec"].activation.features.contains("client"));
+            assert!(packages.contains_key("transport"));
+            assert!(!packages.contains_key("isolated"));
+        }
+        assert_eq!(result.members["isolated"].packages.len(), 1);
+    }
+
+    #[test]
+    fn root_requests_control_defaults_and_validate_unknown_names() {
+        let workspace = Workspace::new("features-root");
+        workspace.package("codec", "1.0.0", "");
+        append_features(
+            &workspace,
+            "codec",
+            "\n[features]\ndefault = [\"client\"]\n[features.client]\nmodules = [\"client\"]\n",
+        );
+        assert!(workspace.resolve("codec").unwrap().packages["codec"]
+            .activation
+            .features
+            .contains("client"));
+        let loaded =
+            crate::workspace::load_workspace(Some(workspace.root.join("codec/Slopium.toml")))
+                .unwrap();
+        let root = loaded.member("codec").unwrap();
+        let request = FeatureRequest {
+            features: BTreeSet::new(),
+            default_features: false,
+        };
+        let result = resolve_with_features(
+            root,
+            &loaded,
+            &Version::new(0, 3, 7),
+            &workspace.sources(),
+            &request,
+        )
+        .unwrap();
+        assert!(result.packages["codec"].activation.features.is_empty());
+        let bad = FeatureRequest {
+            features: feature_names(&["absent"]),
+            default_features: false,
+        };
+        let error = resolve_with_features(
+            root,
+            &loaded,
+            &Version::new(0, 3, 7),
+            &workspace.sources(),
+            &bad,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("SL1053") && error.contains("unknown feature `absent`"),
+            "{error}"
+        );
+    }
+
+    fn publish_feature_package(
+        workspace: &Workspace,
+        name: &str,
+        version: &str,
+        table: &str,
+        definitions: &str,
+    ) {
+        let root = workspace.package(name, version, table);
+        append_features(workspace, name, definitions);
+        let project = crate::workspace::load_project(Some(root.join(MANIFEST_FILE))).unwrap();
+        let (bytes, checksum) =
+            crate::archive::directory_archive(&root, &prefix_for(name, &project.version)).unwrap();
+        let dependencies = project
+            .dependencies
+            .iter()
+            .map(|(name, spec)| crate::registry::IndexDependency {
+                name: name.clone(),
+                requirement: spec.requirement(),
+                source: IndexSource::SameIndex,
+                optional: spec.optional,
+                request: spec.request(),
+            })
+            .collect();
+        workspace.serve(
+            name,
+            IndexEntry {
+                name: name.into(),
+                version: project.version,
+                dependencies,
+                features: project.features,
+                checksum,
+                yanked: false,
+                signature: None,
+            },
+            &bytes,
+        );
+    }
+
+    #[test]
+    fn registry_activation_avoids_inactive_optional_index_queries() {
+        let workspace = Workspace::new("features-registry");
+        publish_feature_package(
+            &workspace,
+            "codec",
+            "1.0.0",
+            "absent = { version = \"1\", optional = true }\n",
+            "\n[features.client]\nmodules = [\"client\"]\ndependencies = [\"absent\"]\n",
+        );
+        workspace.package("application", "1.0.0", "codec = \"1\"\n");
+        let base = workspace.resolve("application").unwrap();
+        assert_eq!(base.packages.len(), 2);
+        assert!(!base.packages.contains_key("absent"));
+        workspace.package(
+            "application",
+            "1.0.0",
+            "codec = { version = \"1\", features = [\"client\"] }\n",
+        );
+        let error = workspace.resolve("application").unwrap_err();
+        assert!(error.contains("absent"), "{error}");
+    }
+
+    #[test]
+    fn feature_requirements_participate_in_registry_backtracking() {
+        let workspace = Workspace::new("features-backtrack");
+        publish_feature_package(
+            &workspace,
+            "codec",
+            "1.0.0",
+            "",
+            "\n[features.client]\nmodules = [\"client\"]\n",
+        );
+        workspace.publish("codec", "1.1.0", &[]);
+        workspace.package(
+            "application",
+            "1.0.0",
+            "codec = { version = \"1\", features = [\"client\"] }\n",
+        );
+        let result = workspace.resolve("application").unwrap();
+        assert_eq!(result.packages["codec"].id.version, Version::new(1, 0, 0));
+        assert!(result.packages["codec"]
+            .activation
+            .features
+            .contains("client"));
+    }
+
+    #[test]
+    fn inactive_registry_metadata_is_checked_against_the_fetched_manifest() {
+        let workspace = Workspace::new("features-index-disagreement");
+        let root = workspace.package(
+            "codec",
+            "1.0.0",
+            "absent = { version = \"1\", optional = true }\n",
+        );
+        append_features(
+            &workspace,
+            "codec",
+            "\n[features.client]\nmodules = [\"client\"]\ndependencies = [\"absent\"]\n",
+        );
+        let (bytes, checksum) =
+            crate::archive::directory_archive(&root, &prefix_for("codec", &Version::new(1, 0, 0)))
+                .unwrap();
+        workspace.serve(
+            "codec",
+            IndexEntry {
+                name: "codec".into(),
+                version: Version::new(1, 0, 0),
+                dependencies: Vec::new(),
+                features: Features::default(),
+                checksum,
+                yanked: false,
+                signature: None,
+            },
+            &bytes,
+        );
+        workspace.package("application", "1.0.0", "codec = \"1\"\n");
+        let error = workspace.resolve("application").unwrap_err();
+        assert!(
+            error.contains("SL1033") && error.contains("inactive"),
+            "{error}"
+        );
+    }
+    #[test]
+    fn locked_activation_changes_fail_before_opening_new_optional_sources() {
+        let workspace = Workspace::new("features-locked-admission");
+        workspace.package(
+            "codec",
+            "1.0.0",
+            "absent = { path = \"../missing\", optional = true }\n",
+        );
+        append_features(
+            &workspace,
+            "codec",
+            "\n[features.client]\nmodules = [\"client\"]\ndependencies = [\"absent\"]\n",
+        );
+        let base = workspace.resolve("codec").unwrap();
+        let lock = crate::lock::Lockfile::from_packages(&base.packages, &workspace.root);
+        let loaded =
+            crate::workspace::load_workspace(Some(workspace.root.join("codec/Slopium.toml")))
+                .unwrap();
+        let sources = Sources::new(
+            crate::store::Store::at(workspace.root.join(".locked-store")),
+            crate::store::Access::Offline,
+            true,
+        )
+        .with_lock(Some(&lock));
+        let request = FeatureRequest {
+            features: feature_names(&["client"]),
+            default_features: true,
+        };
+        let error = resolve_with_features(
+            loaded.member("codec").unwrap(),
+            &loaded,
+            &Version::new(0, 3, 7),
+            &sources,
+            &request,
+        )
+        .unwrap_err();
+        assert!(
+            error.starts_with(codes::LOCKED) && error.contains("out of date"),
+            "{error}"
+        );
+        assert!(!workspace.root.join(".locked-store").exists());
+        let mut old = lock;
+        old.format = 2;
+        let sources = sources.with_lock(Some(&old));
+        let error = super::resolve(
+            loaded.member("codec").unwrap(),
+            &loaded,
+            &Version::new(0, 3, 7),
+            &sources,
+        )
+        .unwrap_err();
+        assert!(error.starts_with(codes::LOCKED), "{error}");
+    }
+
+    #[test]
+    fn locked_activation_cannot_silently_drop_effective_features() {
+        let workspace = Workspace::new("features-locked-shrink");
+        workspace.package("codec", "1.0.0", "");
+        append_features(
+            &workspace,
+            "codec",
+            "\n[features.client]\nmodules = [\"client\"]\n",
+        );
+        let loaded =
+            crate::workspace::load_workspace(Some(workspace.root.join("codec/Slopium.toml")))
+                .unwrap();
+        let root = loaded.member("codec").unwrap();
+        let request = FeatureRequest {
+            features: feature_names(&["client"]),
+            default_features: true,
+        };
+        let active = resolve_with_features(
+            root,
+            &loaded,
+            &Version::new(0, 3, 7),
+            &workspace.sources(),
+            &request,
+        )
+        .unwrap();
+        let lock = crate::lock::Lockfile::from_packages(&active.packages, &workspace.root);
+        let sources = Sources::new(
+            crate::store::Store::at(workspace.root.join(".locked-store")),
+            crate::store::Access::Offline,
+            true,
+        )
+        .with_lock(Some(&lock));
+        let error = super::resolve(root, &loaded, &Version::new(0, 3, 7), &sources).unwrap_err();
+        assert!(
+            error.starts_with(codes::LOCKED) && error.contains("out of date"),
+            "{error}"
+        );
+        let accepted =
+            resolve_with_features(root, &loaded, &Version::new(0, 3, 7), &sources, &request)
+                .unwrap();
+        assert_eq!(
+            accepted.packages["codec"].activation,
+            active.packages["codec"].activation
+        );
     }
 }

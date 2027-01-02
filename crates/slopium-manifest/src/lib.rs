@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod codes;
+pub mod features;
 pub mod git;
 pub mod lock;
 pub mod manifest;
