@@ -21,3 +21,5 @@ nvim.log
 /bench/results/
 /bench/rust/Cargo.lock
 /bench/slopium-project/**/Slopium.lock
+# The opt-in source consumer resolves its lock for the toolchain under test.
+/tests/codecs/client/Slopium.lock

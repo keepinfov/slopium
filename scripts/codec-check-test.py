@@ -24,9 +24,11 @@ class CodecChecks(unittest.TestCase):
     def setUp(self):
         self.manifest = tomllib.loads((CHECK.FIXTURE / "Slopium.toml").read_text())
         self.pins = json.loads((CHECK.FIXTURE / "sources.json").read_text())
-        self.lock = {"package": [{"name": name, "source": "toolchain"} for name in ("core", "std")]
-                     + [{"name": "codec-consumer", "source": "path+."}]
-                     + [dict(name=name, source=p["source"], checksum=p["checksum"])
+        self.lock = {"version": 3,
+                     "package": [{"name": name, "source": "toolchain", "features": []}
+                                 for name in ("core", "std")]
+                     + [{"name": "codec-consumer", "source": "path+.", "features": []}]
+                     + [dict(name=name, source=p["source"], checksum=p["checksum"], features=[])
                         for name, p in self.pins.items()]}
 
     def test_summary_uses_reviewed_test_counts(self):
@@ -38,6 +40,72 @@ class CodecChecks(unittest.TestCase):
 
     def test_exact_pins(self):
         CHECK.validate_lock(self.manifest, self.pins, self.lock)
+
+    def test_client_summary_has_separate_reviewed_counts(self):
+        self.assertEqual(CHECK.client_summary(self.pins),
+                         "169 enabled HTTP + 6 client tests + 5 public loopback cases passed")
+        pins = copy.deepcopy(self.pins)
+        pins["httplop"]["client-tests"] = 170
+        self.assertIn("170 enabled HTTP", CHECK.client_summary(pins))
+
+    def test_client_requires_explicit_feature_and_same_source(self):
+        manifest = tomllib.loads((CHECK.FIXTURE / "client/Slopium.toml").read_text())
+        lock = copy.deepcopy(self.lock)
+        next(p for p in lock["package"] if p["name"] == "codec-consumer")["name"] = "codec-client-consumer"
+        http = next(p for p in lock["package"] if p["name"] == "httplop")
+        http["features"] = ["client"]
+        CHECK.validate_lock(manifest, self.pins, lock, client=True)
+        for mode in ("missing", "extra", "duplicate", "wrong-request", "changed-source", "changed-digest"):
+            with self.subTest(mode=mode):
+                changed = copy.deepcopy(lock)
+                request = copy.deepcopy(manifest)
+                package = next(p for p in changed["package"] if p["name"] == "httplop")
+                if mode == "missing":
+                    package["features"] = []
+                elif mode == "extra":
+                    package["features"] += ["other"]
+                elif mode == "duplicate":
+                    package["features"] += ["client"]
+                elif mode == "wrong-request":
+                    request["dependencies"]["httplop"]["features"] = []
+                elif mode == "changed-source":
+                    package["source"] = "path+elsewhere"
+                else:
+                    package["checksum"] = "0" * 64
+                with self.assertRaises(ValueError):
+                    CHECK.validate_lock(request, self.pins, changed, client=True)
+
+    def test_pure_graph_rejects_activation_and_legacy_locks(self):
+        for mode in ("active", "missing-features", "legacy", "sticky-request"):
+            with self.subTest(mode=mode):
+                lock = copy.deepcopy(self.lock)
+                http = next(p for p in lock["package"] if p["name"] == "httplop")
+                if mode == "active":
+                    http["features"] = ["client"]
+                elif mode == "missing-features":
+                    del http["features"]
+                elif mode == "legacy":
+                    lock["version"] = 2
+                else:
+                    lock["root-features"] = {"httplop": {"features": ["client"]}}
+                with self.assertRaises(ValueError):
+                    CHECK.validate_lock(self.manifest, self.pins, lock)
+
+    def test_enabled_count_is_required(self):
+        for value in (None, 0, "169"):
+            with self.subTest(value=value):
+                pins = copy.deepcopy(self.pins)
+                pins["httplop"]["client-tests"] = value
+                with self.assertRaises(ValueError):
+                    CHECK.validate_lock(self.manifest, pins, self.lock)
+
+    def test_extra_failed_test_is_not_hidden_by_success_count(self):
+        with self.assertRaises(ValueError):
+            CHECK.count_tests("test a ... ok\ntest b ... FAILED\n", 1)
+
+    def test_loopback_requires_real_peer_observations(self):
+        with self.assertRaisesRegex(ValueError, "incomplete request/socket cleanup"):
+            CHECK.client_loopback([], lambda *args: "", CHECK.FIXTURE, 1)
 
     def test_no_bytecode_in_checkout(self):
         with tempfile.TemporaryDirectory(prefix="slopium-codec-clean-") as temporary:

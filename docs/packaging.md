@@ -883,6 +883,18 @@ Updating this source-consumer pin does not regenerate the unrelated registry,
 consumer or frozen fixtures, or publish a package version.
 
 
+The public source consumer in `tests/codecs/` also checks explicit feature
+activation against the same pinned package bytes. Its parent graph uses only
+HTTP's default codec/reader; the separate `tests/codecs/client/` graph requests
+`features = ["client"]`. They are intentionally not workspace members, because
+workspace activation would union the request and erase this isolation test.
+Each disposable graph resolves its own format-3 lock before frozen tests, and
+the gate requires an empty HTTP feature list in one and exactly `["client"]` in
+the other. Both retain identical reviewed Git revisions and normalized archive
+digests. No feature-specific archive, store mutation or package release is
+implied by the client's additional integration tests.
+
+
 Release toolchain images follow `D-174` and `containers/README.md`: annotated tag
 context, all source gates, a verified archive draft, real variant smoke and
 pull-by-digest precede OCI provenance verification and version alias promotion.
