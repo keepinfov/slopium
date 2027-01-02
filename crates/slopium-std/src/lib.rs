@@ -82,6 +82,7 @@ pub const TOOLCHAIN_PACKAGES: &[ToolchainPackage] = &[
             ("set", include_str!("../../../std/std/set.slp")),
             ("fmt", include_str!("../../../std/std/fmt.slp")),
             ("io", include_str!("../../../std/std/io.slp")),
+            ("io:log", include_str!("../../../std/std/io/log.slp")),
             ("io:wait", include_str!("../../../std/std/io/wait.slp")),
             ("net", include_str!("../../../std/std/net.slp")),
             ("net:wait", include_str!("../../../std/std/net/wait.slp")),
@@ -149,6 +150,19 @@ mod tests {
             "std/std/io/wait.slp"
         );
         assert_eq!(toolchain_source_path("std", "io"), "std/std/io.slp");
+    }
+
+    #[test]
+    fn pipe_record_module_is_bundled_after_io() {
+        let modules = toolchain_package(STD_PACKAGE).unwrap().modules;
+        let io = modules.iter().position(|(name, _)| *name == "io").unwrap();
+        let log = modules
+            .iter()
+            .position(|(name, _)| *name == "io:log")
+            .unwrap();
+        assert!(io < log);
+        assert_eq!(modules[log].1, include_str!("../../../std/std/io/log.slp"));
+        assert_eq!(toolchain_source_path("std", "io:log"), "std/std/io/log.slp");
     }
 
     #[test]

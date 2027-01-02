@@ -1,0 +1,55 @@
+; One bounded record per write, not buffered stdio or a write-all loop.
+; Successful Linux pipe/FIFO records are atomic; other sinks make no promise.
+(take core:io Error Operation ErrorKind)
+(take core:result Result)
+(take core:string byte-at)
+(export out err)
+
+(extern "sl_rt_log_bytes"
+  (record-raw (descriptor i64) (text &String) (length i64))
+  -> i64)
+(extern "sl_rt_last_error" (last-error) -> i64)
+(extern "sl_rt_io_error_kind" (error-kind-raw (code i64)) -> i64)
+
+(fn failed ((kind ErrorKind) (code i64) (completed i64)) -> (Result unit Error)
+  (Result:Err
+    (Error :operation (Operation:Write)
+           :kind kind
+           :raw-code code
+           :completed completed)))
+
+(fn record ((descriptor i64) (text &String)) -> (Result unit Error)
+  (let length (len text))
+  (when (> length 4095)
+    (return (failed (ErrorKind:ResourceLimit) 0 0)))
+  (let mut index 0)
+  (while (< index length)
+    (let byte (byte-at text index))
+    (when (or (= byte 13) (= byte 10))
+      (return (failed (ErrorKind:InvalidInput) 0 0)))
+    (++ index))
+  (let wrote (record-raw descriptor text length))
+  (let code (last-error))
+  (when (< wrote 0)
+    (let kind
+      (match (error-kind-raw code)
+        (1 (ErrorKind:WouldBlock))
+        (2 (ErrorKind:Interrupted))
+        (3 (ErrorKind:TimedOut))
+        (4 (ErrorKind:Cancelled))
+        (5 (ErrorKind:Closed))
+        (6 (ErrorKind:Reset))
+        (7 (ErrorKind:InvalidInput))
+        (8 (ErrorKind:ResourceLimit))
+        (_ (ErrorKind:Other))))
+    (return (failed kind code 0)))
+  (when (= wrote 0)
+    (return (failed (ErrorKind:WriteZero) 0 0)))
+  (if (= wrote (+ length 1)) (Result:Ok (do)) (failed (ErrorKind:Other) 0 wrote)))
+
+; Standard descriptors are borrowed: no wrapper owns or closes fd1/fd2.
+(fn out ((text &String)) -> (Result unit Error)
+  (record 1 text))
+
+(fn err ((text &String)) -> (Result unit Error)
+  (record 2 text))

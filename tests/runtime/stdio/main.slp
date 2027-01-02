@@ -1,0 +1,52 @@
+(take std:io eprint eprintln flush eflush Error Operation ErrorKind)
+(take std:io:log out err)
+(take core:result Result)
+(take core:panic assert)
+(take core:builder new write-byte build)
+
+(fn accepted ((value (Result unit Error))) -> bool
+  (match value
+    ((Result:Ok _) true)
+    (_ false)))
+
+(fn error-is
+  ((value (Result unit Error))
+    (operation Operation)
+    (expected ErrorKind)
+    (code i64)
+    (progress i64))
+  -> bool
+  (match value
+    ((Result:Err (Error :operation op :kind kind :raw-code raw :completed count))
+      (and (= op operation) (= kind expected) (= raw code) (= count progress)))
+    (_ false)))
+
+(fn long-line () -> String
+  (let mut builder (new))
+  (let mut index 0)
+  (while (< index 4096)
+    (write-byte &mut builder (as u8 120))
+    (++ index))
+  (build builder))
+
+(fn answer ((mode i64)) -> bool
+  (match mode
+    (0 (accepted (out &"A\x00\xFF")))
+    (1 (accepted (err &"")))
+    (2 (error-is (out &(long-line)) (Operation:Write) (ErrorKind:ResourceLimit) 0 0))
+    (3 (error-is (out &"\n") (Operation:Write) (ErrorKind:InvalidInput) 0 0))
+    (4 (error-is (err &"\r") (Operation:Write) (ErrorKind:InvalidInput) 0 0))
+    (5 (error-is (out &"A\x00\xFF") (Operation:Write) (ErrorKind:WouldBlock) 11 0))
+    (6 (error-is (err &"A\x00\xFF") (Operation:Write) (ErrorKind:Interrupted) 4 0))
+    (7 (error-is (out &"A\x00\xFF") (Operation:Write) (ErrorKind:WriteZero) 0 0))
+    (8 (error-is (out &"A\x00\xFF") (Operation:Write) (ErrorKind:Other) 0 2))
+    (9 (error-is (out &"A\x00\xFF") (Operation:Write) (ErrorKind:Closed) 32 0))
+    (10 (error-is (flush) (Operation:Flush) (ErrorKind:Interrupted) 4 0))
+    (11 (accepted (eflush)))
+    (_ false)))
+
+(fn streams () -> unit
+  (eprint &"error\x00\xFF")
+  (eprintln &true)
+  (eprintln &(as i32 -7))
+  (assert (and (accepted (flush)) (accepted (eflush))) &"public flush"))

@@ -18,7 +18,7 @@
 (extern "sl_rt_fd_close" (close-fd (descriptor OwnedFd)) -> i64)
 
 (export OwnedFd print println print-i64 println-i64 print-u64 println-u64 print-bool
-  println-bool read-line read-i64)
+  println-bool eprint eprintln flush eflush read-line read-i64)
 
 ; A `(& String)` crosses the boundary as a pointer with no length, and a
 ; Slopium string may contain a NUL byte, so the length travels beside it
@@ -40,6 +40,30 @@
 (fn println ((T : Display)) ((value &T)) -> unit
   (let text (render value))
   (write-line-bytes &text (len &text)))
+
+(extern "sl_rt_eprint_bytes" (write-error-bytes (bytes &String) (length i64)) -> unit)
+(extern "sl_rt_eprintln_bytes" (write-error-line (bytes &String) (length i64)) -> unit)
+(extern "sl_rt_stdio_flush" (flush-raw (descriptor i64)) -> i64)
+
+(fn eprint ((T : Display)) ((value &T)) -> unit
+  (let text (render value))
+  (write-error-bytes &text (len &text)))
+
+(fn eprintln ((T : Display)) ((value &T)) -> unit
+  (let text (render value))
+  (write-error-line &text (len &text)))
+
+(fn flushed ((descriptor i64)) -> (Result unit Error)
+  (let status (flush-raw descriptor))
+  (let code (last-error))
+  (if (< status 0) (Result:Err (native-error (Operation:Flush) code)) (Result:Ok (do|)
+
+; Flushes can block; neither hides an interruption in an unconditional retry.
+(fn flush () -> (Result unit Error)
+  (flushed 1))
+
+(fn eflush () -> (Result unit Error)
+  (flushed 2))
 
 (fn print-i64 ((value i64)) -> unit
   (let text (from-i64 value))

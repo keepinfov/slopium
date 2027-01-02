@@ -5482,3 +5482,39 @@ Entry protection includes logical target aliases of the entry file, for both
 explicit executable entries and an implicit library entry. A differently named
 physical file does not permit a feature to exclude the module a package enters
 through; reject that definition while loading the manifest.
+
+## D-205 — flush stdio before spawning, and log a bounded pipe record once
+
+Status: approved · 2027-01-02
+
+Keep existing stdout printing buffered and unchecked, and add borrowed `Display`
+`std:io:eprint`/`eprintln` for stderr with the same concrete rendering semantics.
+`flush()` and `eflush()` explicitly flush stdout and stderr, returning
+`Result unit core:io:Error` with `Operation:Flush`. Capture the native cause
+before constructing the error. Buffered stdio cannot reliably expose a failure's
+transmitted byte count, so `completed` is zero, not permission to replay output.
+Flush can block on a blocking sink and returns interruption rather than hiding
+it in retries. Suppress only a newly generated `SIGPIPE` using the scoped signal
+mask and pending-signal preservation of `D-196`, never a global disposition.
+
+`std:io:log:out` and `err` instead borrow standard descriptors and write one
+record, without adopting or closing them. Accept at most 4095 bytes without CR
+or LF, append one LF, and issue exactly one `write`. Preserve NUL and high bytes;
+reject invalid input or excess length before copying or transmitting anything.
+Use a fixed 4096-byte runtime buffer without heap allocation. Linux pipe/FIFO
+`PIPE_BUF` is at least 4096 on both supported targets: a successful record on
+such a sink cannot interleave with another writer's record. This is not a
+regular-file/socket atomicity guarantee or an implicit flush of earlier stdio.
+Flush before mixing buffered printing and records, or use records consistently.
+Report errors as `Operation:Write`; retain a positive short count in `completed`,
+classify zero progress as `WriteZero`, and never retry a partial record. The
+record API is single-attempt, not a bounded waiting or durable logging service.
+
+`std:process:spawn` and `capture` flush stdout, then stderr, before creating
+pipes or forking; a flush failure prevents the spawn and preserves its cause.
+This orders startup output before the child and establishes the checked flush
+rule a future Slopium-running prefork child must follow. The managed resolver
+helper is different: its raw child never runs application stdio and exits with
+`_exit`. Do not add a potentially blocking stdio flush to its shared DNS/connect
+deadline. No public fork, signal handler, application thread or async scheduler
+is introduced by this stdio change.

@@ -1,0 +1,47 @@
+(take std:io print eprint eprintln flush eflush Error Operation ErrorKind)
+(take std:io:log out err)
+(take core:result Result)
+(take core:panic assert)
+(take core:builder new write-byte build)
+
+(fn accepted ((value (Result unit Error))) -> bool
+  (match value
+    ((Result:Ok _) true)
+    (_ false)))
+
+(fn rejected ((value (Result unit Error)) (expected ErrorKind)) -> bool
+  (match value
+    ((Result:Err (Error :operation op :kind kind :raw-code raw :completed count))
+      (and (= op (Operation:Write)) (= kind expected) (= raw 0) (= count 0)))
+    (_ false)))
+
+(fn oversized () -> String
+  (let mut builder (new))
+  (let mut index 0)
+  (while (< index 4096)
+    (write-byte &mut builder (as u8 120))
+    (++ index))
+  (build builder))
+
+(fn main () -> i64
+  (print &"buffered\x00\xFF")
+  (assert (accepted (flush)) &"flush stdout")
+  (assert (accepted (out &"record")) &"stdout record")
+  (assert (accepted (out &"")) &"empty record")
+  (assert (rejected (out &"injected\nline") (ErrorKind:InvalidInput)) &"LF refusal")
+  (assert (rejected (err &"carriage\rreturn") (ErrorKind:InvalidInput)) &"CR refusal")
+  (assert (rejected (out &(oversized)) (ErrorKind:ResourceLimit)) &"bounded record")
+  ; Empty stderr calls exercise generic Display without adding fixture output.
+  (eprint &"")
+  (assert (accepted (eflush)) &"flush stderr")
+  0)
+
+(test "record refuses embedded line feeds before output"
+  (rejected (out &"one\ntwo") (ErrorKind:InvalidInput)))
+
+(test "record refuses CR and oversized stderr before output"
+  (and (rejected (err &"\r") (ErrorKind:InvalidInput))
+       (rejected (err &(oversized)) (ErrorKind:ResourceLimit|)
+
+(test "stdout and stderr flush succeed"
+  (and (accepted (flush)) (accepted (eflush|)
