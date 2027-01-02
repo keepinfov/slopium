@@ -32,6 +32,7 @@ host_target="x86_64-unknown-linux-gnu"
 cross_target="aarch64-unknown-linux-gnu"
 
 programs=(
+  "tests/projects/pass/monotonic-sleep/src/main.slp"
   "tests/projects/pass/basics/src/main.slp"
   "tests/projects/pass/loops/src/main.slp"
   "tests/projects/pass/value-order/src/main.slp"
@@ -195,6 +196,7 @@ check_target() {
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
        "$source" != tests/projects/pass/net-tcp/src/main.slp &&
+       "$source" != tests/projects/pass/monotonic-sleep/src/main.slp &&
        "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
       --source-root "$(dirname "$source")" --toolchain-dependency std)
     for profile in dev release; do
@@ -290,6 +292,7 @@ for source in "${programs[@]}"; do
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
        "$source" != tests/projects/pass/net-tcp/src/main.slp &&
+       "$source" != tests/projects/pass/monotonic-sleep/src/main.slp &&
        "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
   "$slopic" --emit exe "${modules[@]}" -o "$scratch/ours.out" "$source" >/dev/null
@@ -338,6 +341,7 @@ for source in "${programs[@]}"; do
        "$source" != tests/projects/pass/display/src/main.slp &&
        "$source" != tests/projects/pass/call-argument-loans/src/main.slp &&
        "$source" != tests/projects/pass/net-tcp/src/main.slp &&
+       "$source" != tests/projects/pass/monotonic-sleep/src/main.slp &&
        "$source" != tests/projects/pass/net-dial/src/main.slp ]] || modules=(
     --source-root "$(dirname "$source")" --toolchain-dependency std)
   "$slopic" --emit exe "${modules[@]}" --cc "$cross_cc" --target "$cross_target" \

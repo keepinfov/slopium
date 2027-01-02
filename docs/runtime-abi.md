@@ -590,6 +590,7 @@ failure.
 ```c
 int64_t sl_rt_time_monotonic(void);
 int64_t sl_rt_time_realtime(void);
+int64_t sl_rt_time_sleep(int64_t nanoseconds);
 int64_t sl_rt_random_bytes(int64_t *elements, int64_t count);
 ```
 
@@ -598,6 +599,17 @@ set when the clock failed. `sl_rt_random_bytes` fills a buffer the caller
 already sized and may not resize (`D-124`), one word per byte (`D-107`), and
 returns how many bytes it wrote, which the library compares against what it
 asked for.
+
+`sl_rt_time_sleep` waits for a relative monotonic nanosecond duration (`D-203`).
+It returns zero with a clear last-error slot on success, including a zero
+no-op; negative input returns -1 with `EINVAL` before a syscall. Positive
+input is split into normalized seconds/nanoseconds for
+`clock_nanosleep(CLOCK_MONOTONIC, 0, ..., NULL)`. Any nonzero return from that
+call, notably `EINTR`, is copied directly to the last-error slot and returns -1.
+It is not read from `errno` and is not retried. No handler is installed and no
+remaining duration is returned; a bounded retry recomputes from the caller's
+original absolute deadline. Scheduling can delay a successful return beyond the
+requested duration; a successful sleep does not finish early.
 
 ### Child processes
 

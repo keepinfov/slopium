@@ -692,9 +692,9 @@ fi
 # List traversal additionally moves nested/string/captured owners in order.
 # Conditional temporaries cover selected owners and abandoned receiving calls.
 # Clone capability exercises core-owned generic helpers and cloned Fn environments.
-for fixture in generic-try unit-value-slots linear-list static-traits clone-capability conditional-temporaries display literal-format call-argument-loans net-resolver net-tcp net-dial; do
+for fixture in monotonic-sleep generic-try unit-value-slots linear-list static-traits clone-capability conditional-temporaries display literal-format call-argument-loans net-resolver net-tcp net-dial; do
   modules=()
-  [[ "$fixture" != clone-capability && "$fixture" != static-traits && "$fixture" != literal-format && "$fixture" != display && "$fixture" != call-argument-loans && "$fixture" != net-resolver && "$fixture" != net-tcp && "$fixture" != net-dial ]] || modules=(
+  [[ "$fixture" != monotonic-sleep && "$fixture" != clone-capability && "$fixture" != static-traits && "$fixture" != literal-format && "$fixture" != display && "$fixture" != call-argument-loans && "$fixture" != net-resolver && "$fixture" != net-tcp && "$fixture" != net-dial ]] || modules=(
     --source-root "$workspace_dir/tests/projects/pass/$fixture/src"
     --toolchain-dependency std)
   for profile in dev release; do
@@ -725,6 +725,7 @@ for fixture in generic-try unit-value-slots linear-list static-traits clone-capa
   done
 done
 
+"$workspace_dir/scripts/time-check.sh"
 "$workspace_dir/scripts/net-resolver-check.sh"
 "$workspace_dir/scripts/net-tcp-check.sh"
 "$workspace_dir/scripts/net-tcp-public-check.sh"
