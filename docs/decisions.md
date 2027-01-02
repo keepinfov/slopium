@@ -5362,3 +5362,38 @@ Admit only the exact nongeneric canonical public `dial` SDK signature, with no
 new raw adoption hook, C ABI or FFI relaxation. Whole-operation tests must prove
 candidate order, unchanged budgets, separate causes and descriptor cleanup;
 negative controls must reject deadline resets and resolver/errno confusion.
+
+## D-204 — activate package components before resolving their optional edges
+
+Status: approved · 2027-01-02 · clarifies `D-136`
+
+Package features select whole module subtrees and explicitly optional dependency
+edges, not expressions or declarations. `[features] default = []` and named
+feature tables such as `[features.client] modules = ["client"]` keep a protocol
+codec and pure reader available without its waiting client. A dependency asks
+for `features = ["client"]`; `default-features = false` declines that edge's
+default request. Feature tables may name `requires` features and `dependencies`
+optional edges. Unknown names, feature cycles, overlapping module ownership and
+exclusion of a package entry are errors. There is no implicit feature for a
+dependency, negation, mutually exclusive mode or conditional reexport. An
+unconditional module cannot import a disabled one. `D-136` still supplies only
+target annotations; no feature predicate or new language form is introduced.
+
+Activation is additive per resolved package identity. Union the feature and
+default requests from active incoming edges, close feature prerequisites, and
+only then follow newly active optional dependencies. A request cannot turn off
+another active request. Archive/store identity always describes the complete
+source package and never changes with selection. Lock the active graph and
+sorted effective features, not a speculative superset. A changed activation is
+a lock change; locked/frozen operations refuse stale selection. An inactive
+optional edge must not fetch its source or consult its registry. Registry
+metadata must describe activation faithfully and be checked against fetched
+manifests, rather than treating an optional dependency as unconditionally needed.
+
+The manager owns selection and passes explicit source/module inputs to the
+compiler, which still reads no manifest and performs no networking. Cache keys,
+build/check/test and LSP share the effective graph. Disabled-module diagnostics
+name the enabling feature; editor completions and navigation use the same
+selection. Disabled sources are absent before semantic analysis and codegen,
+not merely removed by the linker. The first client feature is opt-in in the
+current network milestone; no optional transport is added to the base codec.
